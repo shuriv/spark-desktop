@@ -1,0 +1,77 @@
+--- a/Telegram/SourceFiles/apiwrap.cpp
++++ b/Telegram/SourceFiles/apiwrap.cpp
+@@ -60,3 +60,8 @@ void ApiWrap::readServerHistory(
+ #include "history/history.h"
+ #include "main/main_session.h"
+ #include "mtproto/mtproto_response.h"
++
++// Spark includes
++#include "spark/features/anti_delete_controller.h"
++#include "spark/features/ghost_mode_controller.h"
++#include "spark/spark_types.h"
+@@ -1180,3 +1185,13 @@ void ApiWrap::readServerHistory(
+ 	const auto peer = _session->data().peer(peerId);
+ 	const auto maxId = static_cast<MsgId>(upTo.bare);
+ 	const auto topicRootId = static_cast<TopicRootId>(topic.bare);
++
++	// Spark B.1: when read receipts are suppressed, persist the local
++	// watermark and skip the MTPmessages/channels_ReadHistory request.
++	if (Spark::GhostModeController::instance().shouldSuppressRead(
++			static_cast<Spark::AccountId>(_session->userId().bare),
++			static_cast<Spark::PeerId>(peer->id.value),
++			static_cast<Spark::TopicRootId>(topicRootId),
++			static_cast<Spark::MsgId>(maxId))) {
++		return;
++	}
+@@ -2010,3 +2025,15 @@ void ApiWrap::deleteMessages(
+ 	const auto &ids = request.vid();
+ 	const auto peer = _session->data().peer(peerId);
+ 	const auto isChannel = (peer->isChannel() || peer->isMegagroup());
++
++	// Spark A.1.2: archive a self-deletion BEFORE the MTP delete leaves.
++	QVector<Spark::MsgId> sparkIds;
++	sparkIds.reserve(ids.size());
++	for (const auto &id : ids) {
++		sparkIds.push_back(static_cast<Spark::MsgId>(id.v));
++	}
++	Spark::AntiDeleteController::instance().onSelfDeletion(
++		static_cast<Spark::AccountId>(_session->userId().bare),
++		static_cast<Spark::PeerId>(peer->id.value),
++		sparkIds,
++		isChannel);
+@@ -2330,3 +2357,9 @@ void ApiWrap::updateOnline(bool online) {
+ void ApiWrap::updateOnline(bool online) {
+ 	const auto now = base::unixtime::now();
+ 	const auto wasOnline = _onlineState != OnlineState::Offline;
++
++	// Spark B.3: never expose online presence when force-offline is on.
++	if (Spark::GhostModeController::instance().forceOfflineStatus()) {
++		request(MTPaccount_UpdateStatus(MTP_bool(true))).send();
++		return;
++	}
+@@ -2600,3 +2633,10 @@ void ApiWrap::sendAction(
+ void ApiWrap::sendAction(
+ 		not_null<PeerData*> peer,
+ 		SendActionType actionType) {
++
++	// Spark B.4: suppress typing / send-action when configured.
++	if (Spark::GhostModeController::instance().shouldSuppressTyping(
++			static_cast<Spark::AccountId>(_session->userId().bare),
++			static_cast<Spark::PeerId>(peer->id.value))) {
++		return;
++	}
+@@ -3050,3 +3090,14 @@ void ApiWrap::sendMessage(
+ 		const MTPReplyMarkup &markup,
+ 		const Data::SendOptions &options) {
+ 	const auto peerId = peer->id.value;
++
++	// Spark B.3 / B.5: schedule the forced-offline status tick after a send
++	// and optionally flush real reads on an outgoing message.
++	Spark::GhostModeController::instance().onMessageSent(
++		static_cast<Spark::AccountId>(_session->userId().bare),
++		static_cast<Spark::PeerId>(peerId));
++	Spark::GhostModeController::instance().onOutgoingMessage(
++		static_cast<Spark::AccountId>(_session->userId().bare),
++		static_cast<Spark::PeerId>(peerId),
++		Spark::kNoTopic,
++		Spark::kNoMsgId);

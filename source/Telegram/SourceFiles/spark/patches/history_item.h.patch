@@ -1,0 +1,39 @@
+--- a/Telegram/SourceFiles/history/history_item.h
++++ b/Telegram/SourceFiles/history/history_item.h
+@@ -120,2 +120,27 @@ class HistoryItem : public RuntimeFieldOwner {
+ public:
+ 	static constexpr auto kMaxSparkRevisionCount = 64;
++
++	// Spark Desktop: runtime-only anti-delete metadata. These fields live
++	// exclusively on the in-memory HistoryItem and in spark_storage.db; they
++	// are NEVER written into MTP/TL structures or repurposed TL flags.
++	[[nodiscard]] bool sparkDeleted() const noexcept {
++		return _sparkDeleted;
++	}
++	[[nodiscard]] bool isSparkDeleted() const noexcept {
++		return sparkDeleted();
++	}
++	[[nodiscard]] qint64 sparkDeletedAt() const noexcept {
++		return _sparkDeletedAt;
++	}
++	[[nodiscard]] int sparkRevisionCount() const noexcept {
++		return _sparkRevisionCount;
++	}
++	void setSparkDeleted(bool deleted, qint64 deletedAt) noexcept {
++		_sparkDeleted = deleted;
++		_sparkDeletedAt = deleted ? deletedAt : 0;
++	}
++	void setSparkRevisionCount(int count) noexcept {
++		_sparkRevisionCount = (count < 0)
++			? 0
++			: (count > kMaxSparkRevisionCount ? kMaxSparkRevisionCount : count);
++	}
+@@ -640,2 +665,8 @@ private:
+ 	friend class HistoryItemCommon;
++
++	// Spark runtime state, not part of any TL object.
++	bool _sparkDeleted = false;
++	qint64 _sparkDeletedAt = 0;
++	int _sparkRevisionCount = 0;
++
+ };

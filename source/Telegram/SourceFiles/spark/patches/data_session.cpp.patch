@@ -1,0 +1,117 @@
+--- a/Telegram/SourceFiles/data/data_session.cpp
++++ b/Telegram/SourceFiles/data/data_session.cpp
+@@ -70,3 +70,27 @@ void Session::processMessages(
+ #include "history/history.h"
+ #include "main/main_session.h"
+ #include <QtCore/QJsonDocument>
++#include <QtCore/QDateTime>
++#include <QtCore/QJsonArray>
++#include <QtCore/QJsonObject>
++
++// Spark includes
++#include "spark/features/anti_delete_controller.h"
++#include "spark/features/ghost_mode_controller.h"
++#include "spark/spark_host.h"
++#include "spark/spark_types.h"
++
++namespace {
++[[nodiscard]] QByteArray SparkEntitiesJson(const TextWithEntities &text) {
++	QJsonArray array;
++	for (const auto &entity : text.entities) {
++		QJsonObject object;
++		object.insert(QStringLiteral("type"), static_cast<int>(entity.type()));
++		object.insert(QStringLiteral("offset"), entity.offset());
++		object.insert(QStringLiteral("length"), entity.length());
++		object.insert(QStringLiteral("data"), entity.data());
++		array.append(object);
++	}
++	return QJsonDocument(array).toJson(QJsonDocument::Compact);
++}
++} // namespace
+@@ -1421,3 +1445,23 @@ void Session::processMessages(
+ 		for (const auto &item : result) {
+ 			item->addToUnreadMentions(UnreadMentionType::All);
+ 		}
++
++	// Spark A.1.1: mirror received items into the L1 RAM cache. This is the
++	// ONLY write on the receive path - zero SQLite statements (spec A.1.1).
++	QVector<Spark::MessageSnapshot> sparkSnapshots;
++	sparkSnapshots.reserve(result.size());
++	for (const auto &item : result) {
++		Spark::MessageSnapshot snapshot;
++		snapshot.accountId = static_cast<Spark::AccountId>(session().userId().bare);
++		snapshot.peerId = static_cast<Spark::PeerId>(item->history()->peer->id.value);
++		snapshot.topicRootId = static_cast<Spark::TopicRootId>(item->topicRootId().bare);
++		snapshot.msgId = static_cast<Spark::MsgId>(item->id.bare);
++		snapshot.senderId = static_cast<Spark::SenderId>(item->from()->id.value);
++		snapshot.date = static_cast<Spark::TimeId>(item->date());
++		snapshot.ttlPeriod = static_cast<Spark::TimeId>(item->ttlDestroyAt() - item->date());
++		const auto &sparkText = item->originalText();
++		snapshot.textPlain = sparkText.text;
++		snapshot.entitiesJson = SparkEntitiesJson(sparkText);
++		sparkSnapshots.push_back(std::move(snapshot));
++	}
++	Spark::AntiDeleteController::instance().onMessagesReceived(sparkSnapshots);
+@@ -1560,3 +1604,16 @@ void Session::processNonChannelMessagesDeleted(
+ 		if (const auto channel = peer->asChannel()) {
+ 			return;
+ 		}
++
++	// Spark A.1.2: archive remote (non-channel) deletions from the live item
++	// / L1 cache BEFORE upstream destroys the HistoryItem.
++	QVector<Spark::MsgId> sparkDeletedIds;
++	sparkDeletedIds.reserve(ids.size());
++	for (const auto &id : ids) {
++		sparkDeletedIds.push_back(static_cast<Spark::MsgId>(id.v));
++	}
++	Spark::AntiDeleteController::instance().onRemoteDeletion(
++		static_cast<Spark::AccountId>(session().userId().bare),
++		static_cast<Spark::PeerId>(peer->id.value),
++		sparkDeletedIds,
++		false);
+@@ -2040,3 +2097,16 @@ void Session::applyUpdate(const MTPUpdate &update) {
+ 	} break;
+ 
+ 	case mtpc_updateEditMessage: {
++		// Spark A.1.5 (MTPDupdateEditMessage): capture the ORIGINAL
++		// TextWithEntities BEFORE upstream applies the mutation.
++		if (const auto *existing = message(peerId, msgId)) {
++			const auto &oldText = existing->originalText();
++			Spark::AntiDeleteController::instance().onMessageEdit(
++				static_cast<Spark::AccountId>(session().userId().bare),
++				static_cast<Spark::PeerId>(peerId),
++				static_cast<Spark::MsgId>(msgId),
++				oldText.text,
++				SparkEntitiesJson(oldText),
++				QString(),
++				static_cast<Spark::TimeId>(QDateTime::currentSecsSinceEpoch()));
++		}
+@@ -2060,3 +2130,16 @@ void Session::applyUpdate(const MTPUpdate &update) {
+ 	} break;
+ 
+ 	case mtpc_updateEditChannelMessage: {
++		// Spark A.1.5 (MTPDupdateEditChannelMessage): capture the ORIGINAL
++		// TextWithEntities BEFORE upstream applies the mutation.
++		if (const auto *existing = message(peerId, msgId)) {
++			const auto &oldText = existing->originalText();
++			Spark::AntiDeleteController::instance().onMessageEdit(
++				static_cast<Spark::AccountId>(session().userId().bare),
++				static_cast<Spark::PeerId>(peerId),
++				static_cast<Spark::MsgId>(msgId),
++				oldText.text,
++				SparkEntitiesJson(oldText),
++				QString(),
++				static_cast<Spark::TimeId>(QDateTime::currentSecsSinceEpoch()));
++		}
+@@ -3200,3 +3283,11 @@ void Session::applyDialog(
+ 	const auto &data = dialog.c_dialog();
+ 	const auto peer = peerFromMTP(data.vpeer());
+ 	const auto readInboxMaxId = data.vread_inbox_max_id().v;
++
++	// Spark B.2 (issue #134): the local ghost watermark wins over the
++	// server's read_inbox_max_id after a client restart.
++	Spark::GhostModeController::instance().reconcileDialog(
++		static_cast<Spark::AccountId>(session().userId().bare),
++		static_cast<Spark::PeerId>(peer->id.value),
++		Spark::kNoTopic,
++		static_cast<Spark::MsgId>(readInboxMaxId));

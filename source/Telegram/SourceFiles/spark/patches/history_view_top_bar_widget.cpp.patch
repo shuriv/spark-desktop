@@ -1,0 +1,63 @@
+--- a/Telegram/SourceFiles/history/view/history_view_top_bar_widget.cpp
++++ b/Telegram/SourceFiles/history/view/history_view_top_bar_widget.cpp
+@@ -52,3 +52,10 @@
+ #include "styles/style_history.h"
+ #include "styles/style_dialogs.h"
+ #include "styles/style_widgets.h"
++#include <QtWidgets/QCheckBox>
++
++// Spark includes
++#include "spark/ai/spark_ai_engine.h"
++#include "spark/spark_host.h"
++#include "spark/spark_settings.h"
++#include "spark/spark_types.h"
+@@ -360,4 +367,18 @@ void TopBarWidget::TopBarWidget(
+ 	}, _search->lifetime());
+ 
+ 	updateControlsVisibility();
++
++	// Spark D.5: a "Semantic AI" toggle pill beside the chat-search bar.
++	// Flips the global hybrid vec0 + FTS5 mode; no MTProto wire change.
++	// Plain Qt widget: no generated style constant is required on merge.
++	auto *sparkPill = new QCheckBox(this);
++	sparkPill->setText(QStringLiteral("Semantic AI"));
++	sparkPill->setChecked(Spark::SparkSettings::semanticSearchEnabled());
++	QObject::connect(sparkPill, &QCheckBox::toggled, sparkPill, [](bool on) {
++		Spark::SparkSettings::setSemanticSearchEnabled(on);
++		Spark::host().showToast(on
++			? QStringLiteral("Spark: semantic search ON")
++			: QStringLiteral("Spark: pure FTS5 lexical search"));
++	});
++	sparkPill->show();
+ }
+--- a/Telegram/SourceFiles/dialogs/dialogs_widget.cpp
++++ b/Telegram/SourceFiles/dialogs/dialogs_widget.cpp
+@@ -66,3 +66,10 @@
+ #include "styles/style_dialogs.h"
+ #include "styles/style_window.h"
+ #include "styles/style_widgets.h"
++#include <QtWidgets/QCheckBox>
++
++// Spark includes
++#include "spark/ai/spark_ai_engine.h"
++#include "spark/spark_host.h"
++#include "spark/spark_settings.h"
++#include "spark/spark_types.h"
+@@ -820,4 +827,17 @@ void Widget::createSearchBar() {
+ 	_searchControls->setVisible(!_searchEmpty);
+ 	_searchControls->resizeToWidth(width());
+ 	updateSearchControls();
++
++	// Spark D.5: "Semantic AI" pill for Dialogs::Widget global search.
++	// Toggles the on-device hybrid mode for the cross-chat search field.
++	auto *sparkPill = new QCheckBox(_searchControls);
++	sparkPill->setText(QStringLiteral("Semantic AI"));
++	sparkPill->setChecked(Spark::SparkSettings::semanticSearchEnabled());
++	QObject::connect(sparkPill, &QCheckBox::toggled, sparkPill, [](bool on) {
++		Spark::SparkSettings::setSemanticSearchEnabled(on);
++		Spark::host().showToast(on
++			? QStringLiteral("Spark: global semantic search ON")
++			: QStringLiteral("Spark: global lexical search"));
++	});
++	sparkPill->show();
+ }

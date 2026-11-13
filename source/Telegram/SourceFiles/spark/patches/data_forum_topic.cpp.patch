@@ -1,0 +1,27 @@
+--- a/Telegram/SourceFiles/data/data_forum_topic.cpp
++++ b/Telegram/SourceFiles/data/data_forum_topic.cpp
+@@ -40,3 +40,7 @@ void ForumTopic::applyLoadedSlice(
+ #include "data/data_session.h"
+ #include "history/history.h"
+ #include "main/main_session.h"
++
++// Spark includes
++#include "spark/features/anti_delete_controller.h"
++#include "spark/spark_types.h"
+@@ -880,3 +884,16 @@ void ForumTopic::applyLoadedSlice(
+ 	const auto loadedMinId = slice.minId;
+ 	const auto loadedMaxId = slice.maxId;
+ 	_sliceLoaded = true;
++
++	// Spark A.1.3: rehydrate archived deletions into this forum-topic slice.
++	// The controller flushes StorageQueue, runs Storage::deletedInRange() on a
++	// dedicated Spark::AsyncQueue (never crl::on_main) and marshals every
++	// injectDeletedItem() back through HostAdapter::runOnMain().
++	Spark::MessageIdRange sparkRange;
++	sparkRange.minId = static_cast<Spark::MsgId>(loadedMinId);
++	sparkRange.maxId = static_cast<Spark::MsgId>(loadedMaxId);
++	Spark::AntiDeleteController::instance().rehydrateForumTopicSlice(
++		static_cast<Spark::AccountId>(session().userId().bare),
++		static_cast<Spark::PeerId>(_peer->id.value),
++		static_cast<Spark::TopicRootId>(_rootId.bare),
++		sparkRange);

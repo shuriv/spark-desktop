@@ -1,0 +1,51 @@
+diff --git a/external/qt/package.cmake b/external/qt/package.cmake
+index 1197d9f..448e88b 100644
+--- a/external/qt/package.cmake
++++ b/external/qt/package.cmake
+@@ -38,14 +38,26 @@ if (NOT DESKTOP_APP_USE_PACKAGED)
+             set(JPEG_LIBRARY_RELEASE ${libs_loc}/mozjpeg/Release/jpeg-static.lib)
+             set(ZLIB_FOUND 1)
+             set(ZLIB_INCLUDE_DIR ${libs_loc}/zlib)
+-            set(ZLIB_LIBRARY_DEBUG ${libs_loc}/zlib/Debug/zlibstaticd.lib)
+-            set(ZLIB_LIBRARY_RELEASE ${libs_loc}/zlib/Release/zlibstatic.lib)
++# Spark BEGIN: qt-zlib-archive-names
++            set(ZLIB_LIBRARY_DEBUG ${libs_loc}/zlib/Debug/libzsd.lib)
++            set(ZLIB_LIBRARY_RELEASE ${libs_loc}/zlib/Release/libzs.lib)
++# Spark END: qt-zlib-archive-names
+             set(WebP_INCLUDE_DIR ${libs_loc}/libwebp/src)
+             set(WebP_demux_INCLUDE_DIR ${libs_loc}/libwebp/src)
+             set(WebP_mux_INCLUDE_DIR ${libs_loc}/libwebp/src)
+-            set(WebP_LIBRARY ${libs_loc}/libwebp/out/release-static/x86/lib/webp.lib)
+-            set(WebP_demux_LIBRARY ${libs_loc}/libwebp/out/release-static/x86/lib/webpdemux.lib)
+-            set(WebP_mux_LIBRARY ${libs_loc}/libwebp/out/release-static/x86/lib/webpmux.lib)
++# Spark BEGIN: qt-libwebp-arch-path
++            if (build_winarm)
++                set(webp_arch_folder ARM64)
++            elseif (build_win64)
++                set(webp_arch_folder x64)
++            else()
++                set(webp_arch_folder x86)
++            endif()
++            set(webp_arch_lib_loc ${libs_loc}/libwebp/out/release-static/${webp_arch_folder}/lib)
++            set(WebP_LIBRARY ${webp_arch_lib_loc}/webp.lib)
++            set(WebP_demux_LIBRARY ${webp_arch_lib_loc}/webpdemux.lib)
++            set(WebP_mux_LIBRARY ${webp_arch_lib_loc}/webpmux.lib)
++# Spark END: qt-libwebp-arch-path
+             set(LCMS2_FOUND 1)
+             set(LCMS2_INCLUDE_DIR ${libs_loc}/liblcms2/include)
+             set(LCMS2_LIBRARIES ${libs_loc}/liblcms2/out/Release/src/liblcms2.a)
+diff --git a/options_win.cmake b/options_win.cmake
+index 9ff67e8..96b4eae 100644
+--- a/options_win.cmake
++++ b/options_win.cmake
+@@ -68,7 +68,9 @@ if (MSVC)
+         $<$<NOT:$<AND:$<CONFIG:Debug>,$<OR:$<BOOL:${build_win64}>,$<BOOL:${build_winarm}>>>>:$<IF:$<BOOL:$<GENEX_EVAL:$<TARGET_PROPERTY:MSVC_DEBUG_INFORMATION_FORMAT>>>,/DEBUG,/DEBUG:NONE>>
+         $<$<NOT:$<CONFIG:Debug>>:/OPT:REF>
+         /INCREMENTAL:NO
+-        /DEPENDENTLOADFLAG:0x800
++        # Spark BEGIN: win-dependent-load-flag
++        /DEPENDENTLOADFLAG:0xA00
++# Spark END: win-dependent-load-flag
+     )
+ 
+     if (DESKTOP_APP_ASAN)

@@ -1,0 +1,21 @@
+--- a/Telegram/SourceFiles/data/data_session.h
++++ b/Telegram/SourceFiles/data/data_session.h
+@@ -40,3 +40,6 @@
+ #include "data/data_peer.h"
+ #include "history/history_item.h"
+ #include "main/main_session.h"
++
++// Spark includes
++#include "spark/spark_types.h"
+@@ -310,2 +313,11 @@ public:
+ 	[[nodiscard]] HistoryItem *message(PeerId peerId, MsgId msgId) const;
++
++	// Spark Desktop (Module A.1.3): synthesize a local HistoryItem from an
++	// archived deletion and attach it to the given forum-topic slice. The TL
++	// message is built locally and is NEVER sent over MTProto.
++	[[nodiscard]] HistoryItem *addSparkDeletedMessage(
++		Spark::PeerId peerId,
++		Spark::TopicRootId topicRootId,
++		const Spark::DeletedRecord &record);
++
+ };

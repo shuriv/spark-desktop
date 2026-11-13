@@ -1,0 +1,101 @@
+--- a/Telegram/SourceFiles/data/data_session.cpp
++++ b/Telegram/SourceFiles/data/data_session.cpp
+@@ -70,3 +70,12 @@
+ #include "history/history.h"
+ #include "main/main_session.h"
+ #include <QtCore/QJsonDocument>
++#include "core/application.h"
++#include "data/data_peer.h"
++#include <QtCore/QJsonArray>
++#include <QtCore/QJsonObject>
++
++// Spark includes
++#include "spark/features/anti_delete_controller.h"
++#include "spark/spark_host_adapter.h"
++#include "spark/spark_types.h"
+@@ -1420,3 +1429,85 @@ void Session::processNonChannelMessagesDeleted(
+ 	}
+ }
+ 
++// Spark A.1.3: local-only construction of a deleted HistoryItem. The TL
++// object below is fed exclusively to processMessages(); it is never
++// serialized onto an MTProto connection and no TL flag is repurposed.
++HistoryItem *Session::addSparkDeletedMessage(
++		Spark::PeerId sparkPeerId,
++		Spark::TopicRootId sparkTopicRootId,
++		const Spark::DeletedRecord &record) {
++	const auto &snapshot = record.snapshot;
++	const auto peer = this->peer(static_cast<PeerId>(sparkPeerId));
++	if (!peer) {
++		return nullptr;
++	}
++	QVector<MTPMessageEntity> sparkEntities;
++	const auto parsed = QJsonDocument::fromJson(snapshot.entitiesJson);
++	if (parsed.isArray()) {
++		for (const auto value : parsed.array()) {
++			const auto object = value.toObject();
++			sparkEntities.push_back(MTP_messageEntityUnknown(
++				MTP_int(object.value(QStringLiteral("offset")).toInt()),
++				MTP_int(object.value(QStringLiteral("length")).toInt())));
++		}
++	}
++	const MTPMessage sparkMessage = MTP_message(
++		MTP_flags(0),
++		MTP_int(static_cast<int>(snapshot.msgId)),
++		MTPPeer(),                       // from_id (absent)
++		peerToMTP(peer->id),
++		MTPPeer(),                       // saved_peer_id (absent)
++		MTPMessageFwdHeader(),           // fwd_from (absent)
++		MTPlong(),                       // via_bot_id (absent)
++		MTPMessageReplyHeader(),         // reply_to (absent)
++		MTP_int(static_cast<int>(snapshot.date)),
++		MTP_string(snapshot.textPlain),
++		MTPMessageMedia(),               // media (absent)
++		MTPReplyMarkup(),                // reply_markup (absent)
++		MTP_vector<MTPMessageEntity>(sparkEntities),
++		MTPint(),                        // views (absent)
++		MTPint(),                        // forwards (absent)
++		MTPMessageReplies(),             // replies (absent)
++		MTPint(),                        // edit_date (absent)
++		MTPstring(),                     // post_author (absent)
++		MTPlong(),                       // grouped_id (absent)
++		MTP_vector<MTPRestrictionReason>(),
++		MTPint());                       // ttl_period (absent)
++	MTPVector<MTPMessage> sparkMessages;
++	sparkMessages.v.push_back(sparkMessage);
++	processMessages(sparkMessages, NewMessageType::Existing);
++	auto *item = message(peer->id, static_cast<MsgId>(snapshot.msgId));
++	if (!item) {
++		return nullptr;
++	}
++	item->setSparkDeleted(true, record.deletedAt);
++	if (sparkTopicRootId != Spark::kNoTopic) {
++		if (auto *topic = forumTopic(
++				peer->id,
++				static_cast<MsgId>(sparkTopicRootId))) {
++			item->setTopicRootId(topic->rootId());
++		}
++	}
++	return item;
++}
++
++namespace {
++
++[[nodiscard]] bool SparkInjectDeletedItem(
++		Spark::PeerId peerId,
++		Spark::TopicRootId topicRootId,
++		const Spark::DeletedRecord &record) {
++	auto &session = Core::App().activeAccount().session();
++	return session.data().addSparkDeletedMessage(
++		peerId,
++		topicRootId,
++		record) != nullptr;
++}
++
++// Registers the rehydration seam before any forum-topic slice is loaded.
++const bool kSparkInjectorInstalled = [] {
++	Spark::setDeletedItemInjector(&SparkInjectDeletedItem);
++	return true;
++}();
++
++} // namespace

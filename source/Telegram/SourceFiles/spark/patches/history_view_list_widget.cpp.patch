@@ -1,0 +1,25 @@
+--- a/Telegram/SourceFiles/history/view/history_view_list_widget.cpp
++++ b/Telegram/SourceFiles/history/view/history_view_list_widget.cpp
+@@ -70,3 +70,7 @@ void ListWidget::fillContextMenu(
+ #include "history/history_item.h"
+ #include "ui/widgets/menu/menu_add_action_callback.h"
+ #include "lang/lang_keys.h"
++
++// Spark includes
++#include "spark/spark_host.h"
++#include "spark/spark_types.h"
+@@ -1420,3 +1424,14 @@ void ListWidget::fillContextMenu(
+ 	const auto item = _element ? _element->data().get() : nullptr;
+ 	const auto &addAction = callback->addAction;
+ 	const auto peer = item ? item->history()->peer : nullptr;
++
++	// Spark A.3: "View Edit & Delete History" -> Spark::Ui::RevisionsBox
++	// (opened by the desktop host adapter). The archived edits/deletions live
++	// only in spark_storage.db; no MTProto/TL flag is touched.
++	if (item && peer) {
++		const auto sparkPeerId = static_cast<Spark::PeerId>(peer->id.value);
++		const auto sparkMsgId = static_cast<Spark::MsgId>(item->id.bare);
++		addAction(QStringLiteral("View Edit & Delete History"), [=] {
++			Spark::host().showRevisionsBox(sparkPeerId, sparkMsgId);
++		});
++	}

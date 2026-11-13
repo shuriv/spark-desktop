@@ -1,0 +1,1115 @@
+// Spark Desktop - Module C: embedded CPython 3.11 / pybind11 plugin runtime.
+#include "spark/plugins/spark_plugin_engine.h"
+
+#include <pybind11/pybind11.h>
+#include <pybind11/stl.h>
+
+#include <QtCore/QCoreApplication>
+#include <QtCore/QDir>
+#include <QtCore/QDirIterator>
+#include <QtCore/QFile>
+#include <QtCore/QJsonDocument>
+#include <QtCore/QJsonObject>
+#include <QtCore/QProcess>
+#include <QtCore/QRegularExpression>
+#include <QtCore/QSet>
+#include <QtCore/QStringList>
+
+#include <algorithm>
+#include <cstdint>
+#include <exception>
+#include <functional>
+#include <string>
+#include <utility>
+#include <vector>
+
+// Spark includes
+#include "spark/plugins/schema_bridge.h"
+#include "spark/plugins/spark_python_modules.h"
+#include "spark/spark_host.h"
+#include "spark/spark_settings.h"
+#include "spark/storage/spark_database.h"
+
+namespace py = pybind11;
+
+namespace Spark {
+namespace Plugins {
+namespace {
+
+constexpr const char *kSparkAppVersionBaseline = "12.5.1";
+constexpr const char *kSparkSdkTarget = "1.4.3.10";
+
+const QStringList &validCategories() {
+	static const QStringList categories = {
+		QStringLiteral("appearance"), QStringLiteral("chats"),
+		QStringLiteral("media"), QStringLiteral("privacy"),
+		QStringLiteral("tools"), QStringLiteral("integrations"),
+		QStringLiteral("fun"), QStringLiteral("libraries"),
+	};
+	return categories;
+}
+
+const QSet<QString> &stdlibTops() {
+	static const QSet<QString> tops = {
+		QStringLiteral("abc"), QStringLiteral("argparse"),
+		QStringLiteral("ast"), QStringLiteral("asyncio"),
+		QStringLiteral("base64"), QStringLiteral("bisect"),
+		QStringLiteral("builtins"), QStringLiteral("calendar"),
+		QStringLiteral("collections"), QStringLiteral("concurrent"),
+		QStringLiteral("contextlib"), QStringLiteral("copy"),
+		QStringLiteral("csv"), QStringLiteral("ctypes"),
+		QStringLiteral("dataclasses"), QStringLiteral("datetime"),
+		QStringLiteral("decimal"), QStringLiteral("difflib"),
+		QStringLiteral("enum"), QStringLiteral("fnmatch"),
+		QStringLiteral("functools"), QStringLiteral("gc"),
+		QStringLiteral("getpass"), QStringLiteral("glob"),
+		QStringLiteral("gzip"), QStringLiteral("hashlib"),
+		QStringLiteral("heapq"), QStringLiteral("hmac"),
+		QStringLiteral("html"), QStringLiteral("http"),
+		QStringLiteral("importlib"), QStringLiteral("inspect"),
+		QStringLiteral("io"), QStringLiteral("itertools"),
+		QStringLiteral("json"), QStringLiteral("logging"),
+		QStringLiteral("math"), QStringLiteral("mimetypes"),
+		QStringLiteral("multiprocessing"), QStringLiteral("operator"),
+		QStringLiteral("os"), QStringLiteral("pathlib"),
+		QStringLiteral("pickle"), QStringLiteral("platform"),
+		QStringLiteral("pprint"), QStringLiteral("queue"),
+		QStringLiteral("random"), QStringLiteral("re"),
+		QStringLiteral("shutil"), QStringLiteral("signal"),
+		QStringLiteral("socket"), QStringLiteral("sqlite3"),
+		QStringLiteral("ssl"), QStringLiteral("statistics"),
+		QStringLiteral("string"), QStringLiteral("struct"),
+		QStringLiteral("subprocess"), QStringLiteral("sys"),
+		QStringLiteral("tempfile"), QStringLiteral("textwrap"),
+		QStringLiteral("threading"), QStringLiteral("time"),
+		QStringLiteral("traceback"), QStringLiteral("types"),
+		QStringLiteral("typing"), QStringLiteral("unicodedata"),
+		QStringLiteral("urllib"), QStringLiteral("uuid"),
+		QStringLiteral("warnings"), QStringLiteral("weakref"),
+		QStringLiteral("xml"), QStringLiteral("zipfile"),
+		QStringLiteral("zlib"),
+	};
+	return tops;
+}
+
+const QSet<QString> &shimTops() {
+	static const QSet<QString> tops = {
+		QStringLiteral("hook_utils"), QStringLiteral("java"),
+		QStringLiteral("org"), QStringLiteral("android"),
+	};
+	return tops;
+}
+
+const QSet<QString> &allowedATops() {
+	static const QSet<QString> tops = {
+		QStringLiteral("base_plugin"), QStringLiteral("client_utils"),
+		QStringLiteral("file_utils"), QStringLiteral("ui"),
+	};
+	return tops;
+}
+
+// ast-based metadata extractor + import/call classifier. Executed in a
+// dedicated sys.modules module under the GIL; the plugin file is NEVER run.
+constexpr char kAstAnalyzerSource[] = R"PY(
+import ast
+
+_META_KEYS = (
+    "__id__", "__name__", "__description__", "__author__", "__version__",
+    "__icon__", "__app_version__", "__min_version__", "__sdk_version__",
+    "__requirements__", "__category__",
+)
+
+
+def _dotted(node):
+    parts = []
+    while isinstance(node, ast.Attribute):
+        parts.append(node.attr)
+        node = node.value
+    if isinstance(node, ast.Name):
+        parts.append(node.id)
+        return ".".join(reversed(parts))
+    return ""
+
+
+def _const(node):
+    if isinstance(node, ast.Constant):
+        return node.value
+    return None
+
+
+def _extract(meta, key, value_node):
+    if isinstance(value_node, (ast.List, ast.Tuple)):
+        values = []
+        for element in value_node.elts:
+            value = _const(element)
+            if isinstance(value, str):
+                values.append(value)
+        meta[key] = values
+    elif isinstance(value_node, ast.Constant):
+        meta[key] = value_node.value
+    elif isinstance(value_node, ast.Name):
+        meta[key] = value_node.id
+    else:
+        try:
+            meta[key] = ast.literal_eval(value_node)
+        except Exception:
+            meta[key] = None
+
+
+def analyze(src, filename):
+    out = {
+        "parseError": None,
+        "metadata": {},
+        "imports": [],
+        "calls": [],
+        "androidUiHooks": [],
+        "requirements": [],
+    }
+    try:
+        tree = ast.parse(src, filename, "exec")
+    except SyntaxError as exc:
+        out["parseError"] = "%s (line %d)" % (exc.msg, exc.lineno or 0)
+        return out
+    except Exception as exc:
+        out["parseError"] = str(exc)
+        return out
+
+    meta = out["metadata"]
+    for node in tree.body:
+        if isinstance(node, ast.Assign):
+            for target in node.targets:
+                if isinstance(target, ast.Name) and target.id in _META_KEYS:
+                    _extract(meta, target.id, node.value)
+        elif isinstance(node, ast.AnnAssign):
+            if (isinstance(node.target, ast.Name)
+                    and node.target.id in _META_KEYS
+                    and node.value is not None):
+                _extract(meta, node.target.id, node.value)
+
+    reqs = meta.get("__requirements__")
+    if isinstance(reqs, list):
+        out["requirements"] = [r for r in reqs if isinstance(r, str)]
+    elif isinstance(reqs, str):
+        out["requirements"] = [reqs]
+
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                out["imports"].append(alias.name)
+        elif isinstance(node, ast.ImportFrom):
+            base = node.module or ""
+            if base:
+                out["imports"].append(base)
+            for alias in node.names:
+                full = (base + "." + alias.name) if base else alias.name
+                out["imports"].append(full)
+        elif isinstance(node, ast.Call):
+            name = _dotted(node.func)
+            out["calls"].append(name)
+            if name == "hook_method" or name.endswith(".hook_method"):
+                for arg in (list(node.args)
+                            + [kw.value for kw in node.keywords]):
+                    if (isinstance(arg, ast.Constant)
+                            and isinstance(arg.value, str)):
+                        candidate = arg.value
+                    else:
+                        candidate = _dotted(arg)
+                    if candidate:
+                        out["androidUiHooks"].append(candidate)
+    return out
+)PY";
+
+struct AnalysisResult {
+	QString parseError;
+	QString id;
+	QString name;
+	QString description;
+	QString author;
+	QString version;
+	QString icon;
+	QString appVersion;
+	QString minVersion;
+	QString sdkVersion;
+	QString category;
+	QStringList requirements;
+	QStringList imports;
+	QStringList calls;
+	QStringList androidUiHooks;
+};
+
+[[nodiscard]] QString pyToQString(const py::handle &value) {
+	if (value.is_none()) {
+		return QString();
+	}
+	return QString::fromStdString(py::str(value).cast<std::string>());
+}
+
+[[nodiscard]] QString dictString(const py::dict &dict, const char *key) {
+	const py::object k = py::str(key);
+	if (!dict.attr("__contains__")(k).cast<bool>()) {
+		return QString();
+	}
+	const py::object value = dict[k];
+	return pyToQString(value);
+}
+
+[[nodiscard]] QStringList dictStringList(
+		const py::dict &dict,
+		const char *key) {
+	QStringList result;
+	const py::object k = py::str(key);
+	if (!dict.attr("__contains__")(k).cast<bool>()) {
+		return result;
+	}
+	const py::object list = dict[k];
+	for (const py::handle &item : list) {
+		result.push_back(pyToQString(item));
+	}
+	return result;
+}
+
+// GIL is held by the caller.
+[[nodiscard]] AnalysisResult analyzeSource(
+		const QByteArray &source,
+		const QString &filePath) {
+	AnalysisResult result;
+	py::module_ analyzer = py::module_::import("_spark_ast_analyzer");
+	py::object answer = analyzer.attr("analyze")(
+		py::bytes(source.constData(), static_cast<std::size_t>(source.size())),
+		py::str(filePath.toStdString()));
+	const py::dict data = answer.cast<py::dict>();
+	result.parseError = dictString(data, "parseError");
+	const py::object metaObject = data["metadata"];
+	const py::dict meta = metaObject.cast<py::dict>();
+	result.id = dictString(meta, "__id__");
+	result.name = dictString(meta, "__name__");
+	result.description = dictString(meta, "__description__");
+	result.author = dictString(meta, "__author__");
+	result.version = dictString(meta, "__version__");
+	result.icon = dictString(meta, "__icon__");
+	result.appVersion = dictString(meta, "__app_version__");
+	result.minVersion = dictString(meta, "__min_version__");
+	result.sdkVersion = dictString(meta, "__sdk_version__");
+	result.category = dictString(meta, "__category__");
+	result.requirements = dictStringList(data, "requirements");
+	result.imports = dictStringList(data, "imports");
+	result.calls = dictStringList(data, "calls");
+	result.androidUiHooks = dictStringList(data, "androidUiHooks");
+	return result;
+}
+
+// Returns -1, 0 or 1 comparing dotted numeric version strings.
+[[nodiscard]] int compareVersions(const QString &a, const QString &b) {
+	static const QRegularExpression separator(
+		QStringLiteral("[.\\-_+]"));
+	auto parse = [](const QString &value) {
+		std::vector<int> parts;
+		const QStringList tokens = value.split(separator, Qt::SkipEmptyParts);
+		for (const QString &token : tokens) {
+			bool ok = false;
+			const int number = token.toInt(&ok);
+			parts.push_back(ok ? number : 0);
+		}
+		return parts;
+	};
+	std::vector<int> left = parse(a);
+	std::vector<int> right = parse(b);
+	const std::size_t count = (std::max)(left.size(), right.size());
+	left.resize(count, 0);
+	right.resize(count, 0);
+	for (std::size_t i = 0; i < count; ++i) {
+		if (left[i] < right[i]) {
+			return -1;
+		}
+		if (left[i] > right[i]) {
+			return 1;
+		}
+	}
+	return 0;
+}
+
+[[nodiscard]] bool validId(const QString &id) {
+	if (id.size() < 2 || id.size() > 32) {
+		return false;
+	}
+	static const QRegularExpression pattern(
+		QStringLiteral("^[a-zA-Z][a-zA-Z0-9_-]*$"));
+	return pattern.match(id).hasMatch();
+}
+
+[[nodiscard]] QString requirementRoot(const QString &requirement) {
+	int cut = requirement.size();
+	for (int i = 0; i < requirement.size(); ++i) {
+		const QChar c = requirement.at(i);
+		if (!(c.isLetterOrNumber()
+			|| c == QLatin1Char('_')
+			|| c == QLatin1Char('-'))) {
+			cut = i;
+			break;
+		}
+	}
+	return requirement.left(cut).toLower();
+}
+
+} // namespace
+
+// ---------------------------------------------------------------------------
+// Singleton lifecycle
+// ---------------------------------------------------------------------------
+
+PythonEngine &PythonEngine::instance() {
+	static PythonEngine engine;
+	return engine;
+}
+
+PythonEngine::PythonEngine()
+	: _pythonQueue(std::make_unique<AsyncQueue>())
+	, _ioQueue(std::make_unique<AsyncQueue>()) {
+}
+
+PythonEngine::~PythonEngine() {
+	stop();
+}
+
+bool PythonEngine::running() const noexcept {
+	return _running.load(std::memory_order_acquire);
+}
+
+bool PythonEngine::start() {
+	if (running()) {
+		return true;
+	}
+	if (!SparkSettings::pluginsEnabled()) {
+		return false;
+	}
+	// Allow a clean restart after stop() (AsyncQueue cannot be restarted).
+	if (_pythonQueue->isStopping()) {
+		_pythonQueue = std::make_unique<AsyncQueue>();
+		_ioQueue = std::make_unique<AsyncQueue>();
+	}
+	try {
+		// scoped_interpreter acquires the GIL on this (the startup) thread.
+		_interpreter = std::make_unique<pybind11::scoped_interpreter>();
+		setupPythonEnvironment(); // runs with the GIL held
+		// Release the GIL immediately after startup so the Qt GUI thread never
+		// holds it; the dedicated python worker acquires it per dispatch.
+		_gilRelease = std::make_unique<pybind11::gil_scoped_release>();
+		_running.store(true, std::memory_order_release);
+		appendLog(QStringLiteral("system"),
+			QStringLiteral("Embedded CPython 3.11 runtime started"));
+		return true;
+	} catch (const std::exception &error) {
+		appendLog(QStringLiteral("system"),
+			QStringLiteral("Python runtime start failed: %1")
+				.arg(QString::fromUtf8(error.what())));
+		_gilRelease.reset();
+		_interpreter.reset();
+		return false;
+	}
+}
+
+void PythonEngine::stop() {
+	if (!running()) {
+		return;
+	}
+	// 1) Join workers so none of them holds the GIL.
+	_ioQueue->stop();
+	_pythonQueue->stop();
+	// 2) Re-acquire the GIL on the startup thread (must match start()).
+	_gilRelease.reset();
+	{
+		pybind11::gil_scoped_acquire gil;
+		clearLoadedUnderGil();
+	}
+	// 3) Finalize the interpreter with the GIL held.
+	_interpreter.reset();
+	_running.store(false, std::memory_order_release);
+	appendLog(QStringLiteral("system"),
+		QStringLiteral("Embedded CPython 3.11 runtime stopped"));
+}
+
+void PythonEngine::setupPythonEnvironment() {
+	py::module_ sys = py::module_::import("sys");
+	py::object path = sys.attr("path");
+
+#ifdef SPARK_SDK_PATH
+	const QString sdkDir = QString::fromUtf8(SPARK_SDK_PATH);
+#else
+	const QString sdkDir = QCoreApplication::applicationDirPath()
+		+ QStringLiteral("/spark_sdk");
+#endif
+	const QStringList entries = {
+		sdkDir,
+		SparkSettings::sitePackagesDir(),
+	};
+	for (const QString &entry : entries) {
+		const py::str item(entry.toStdString());
+		if (!path.attr("__contains__")(item).cast<bool>()) {
+			path.attr("append")(item);
+		}
+	}
+
+	// Embedded modules, native bridge alias and java/jclass shims.
+	registerEmbeddedModules();
+
+	// AST analyzer module (metadata extraction without executing the file).
+	py::dict scope;
+	py::exec(kAstAnalyzerSource, scope, scope);
+	py::object module = py::module_::import("types")
+		.attr("ModuleType")(py::str("_spark_ast_analyzer"));
+	module.attr("__dict__").attr("update")(scope);
+	sys.attr("modules").attr("__setitem__")(
+		py::str("_spark_ast_analyzer"), module);
+}
+
+// ---------------------------------------------------------------------------
+// Discovery / classification
+// ---------------------------------------------------------------------------
+
+PluginMeta PythonEngine::classify(const QString &filePath) const {
+	PluginMeta meta;
+	meta.filePath = filePath;
+
+	QFile file(filePath);
+	if (!file.open(QIODevice::ReadOnly)) {
+		meta.profile = CompatProfile::Rejected;
+		meta.rejectionReason = QStringLiteral("Cannot read plugin file: %1")
+			.arg(filePath);
+		return meta;
+	}
+	const QByteArray source = file.readAll();
+	file.close();
+
+	if (!running()) {
+		meta.profile = CompatProfile::Rejected;
+		meta.rejectionReason = QStringLiteral("Python runtime is not started");
+		return meta;
+	}
+
+	const AnalysisResult analysis = onPythonThread([source, filePath] {
+		pybind11::gil_scoped_acquire gil;
+		return analyzeSource(source, filePath);
+	});
+
+	if (!analysis.parseError.isEmpty()) {
+		meta.profile = CompatProfile::Rejected;
+		meta.rejectionReason = QStringLiteral("Python syntax error: %1")
+			.arg(analysis.parseError);
+		return meta;
+	}
+
+	meta.id = analysis.id;
+	if (!validId(meta.id)) {
+		meta.profile = CompatProfile::Rejected;
+		meta.rejectionReason = QStringLiteral(
+			"Invalid __id__ '%1' (expected 2-32 chars, [a-zA-Z][a-zA-Z0-9_-]*)")
+			.arg(meta.id);
+		return meta;
+	}
+	meta.name = analysis.name.isEmpty() ? meta.id : analysis.name;
+	meta.description = analysis.description;
+	meta.author = analysis.author;
+	meta.version = analysis.version.isEmpty()
+		? QStringLiteral("1.0")
+		: analysis.version;
+	meta.icon = analysis.icon;
+	// __min_version__ is the legacy alias for __app_version__.
+	meta.appVersion = analysis.appVersion.isEmpty()
+		? analysis.minVersion
+		: analysis.appVersion;
+	meta.sdkVersion = analysis.sdkVersion.isEmpty()
+		? QString::fromUtf8(kSparkSdkTarget)
+		: analysis.sdkVersion;
+	meta.category = analysis.category.isEmpty()
+		? QStringLiteral("tools")
+		: analysis.category.toLower();
+	meta.requirements = analysis.requirements;
+
+	// App version: Spark Desktop provides the 12.5.1 baseline. A plugin that
+	// requires a NEWER app than we provide cannot be supported.
+	if (!meta.appVersion.isEmpty()
+		&& compareVersions(meta.appVersion,
+			QString::fromUtf8(kSparkAppVersionBaseline)) > 0) {
+		meta.profile = CompatProfile::Rejected;
+		meta.rejectionReason = QStringLiteral(
+			"Plugin requires app version %1, Spark Desktop provides %2")
+			.arg(meta.appVersion, QString::fromUtf8(kSparkAppVersionBaseline));
+		return meta;
+	}
+
+	// SDK version: target 1.4.3.10; accept >= 1.4.3.10, reject older.
+	if (compareVersions(meta.sdkVersion,
+			QString::fromUtf8(kSparkSdkTarget)) < 0) {
+		meta.profile = CompatProfile::Rejected;
+		meta.rejectionReason = QStringLiteral(
+			"Plugin SDK version %1 is older than the supported %2")
+			.arg(meta.sdkVersion, QString::fromUtf8(kSparkSdkTarget));
+		return meta;
+	}
+
+	if (!validCategories().contains(meta.category)) {
+		meta.warnings.append(QStringLiteral(
+			"Unknown category '%1'; using 'tools'").arg(meta.category));
+		meta.category = QStringLiteral("tools");
+	}
+
+	// ---- Pre-flight AST compatibility classification ----------------------
+	const bool hasHookMethodCall = std::any_of(
+		analysis.calls.begin(), analysis.calls.end(),
+		[](const QString &call) {
+			return call == QStringLiteral("hook_method")
+				|| call.endsWith(QStringLiteral(".hook_method"));
+		});
+
+	bool androidUi = false;
+	for (const QString &target : analysis.androidUiHooks) {
+		if (target.startsWith(QStringLiteral("org.telegram.ui"))
+			|| target.startsWith(QStringLiteral("android.view"))) {
+			androidUi = true;
+			break;
+		}
+	}
+	if (!androidUi && hasHookMethodCall) {
+		for (const QString &import : analysis.imports) {
+			if (import.startsWith(QStringLiteral("org.telegram.ui"))
+				|| import.startsWith(QStringLiteral("android.view"))) {
+				androidUi = true;
+				break;
+			}
+		}
+	}
+
+	bool shim = false;
+	for (const QString &import : analysis.imports) {
+		if (shimTops().contains(import.section(QLatin1Char('.'), 0, 0))) {
+			shim = true;
+			break;
+		}
+	}
+
+	QSet<QString> requirementRoots;
+	for (const QString &requirement : meta.requirements) {
+		requirementRoots.insert(requirementRoot(requirement));
+	}
+
+	bool limited = true;
+	for (const QString &import : analysis.imports) {
+		const QString top = import.section(QLatin1Char('.'), 0, 0);
+		if (stdlibTops().contains(top)
+			|| allowedATops().contains(top)
+			|| requirementRoots.contains(top)) {
+			continue;
+		}
+		limited = false;
+		meta.warnings.append(QStringLiteral(
+			"Unrecognized import '%1' will be resolved from site-packages "
+			"if installed").arg(import));
+	}
+
+	if (androidUi) {
+		meta.profile = CompatProfile::AndroidUiOnly;
+		meta.warnings.append(QStringLiteral(
+			"Android JVM UI hooks are unavailable on Desktop and will be "
+			"skipped (Skipped Android JVM UI hook on Desktop)"));
+	} else if (shim) {
+		meta.profile = CompatProfile::PartialShim;
+		meta.warnings.append(QStringLiteral(
+			"Uses Android controller/JVM shims; behaviour is emulated on "
+			"Desktop"));
+	} else if (!limited) {
+		meta.profile = CompatProfile::PartialShim;
+		meta.warnings.append(QStringLiteral(
+			"Third-party imports require installRequirements() before "
+			"loading"));
+	} else {
+		meta.profile = CompatProfile::DesktopCompatible;
+	}
+	return meta;
+}
+
+QVector<PluginMeta> PythonEngine::discoverPlugins() const {
+	return onPythonThread([this]() -> QVector<PluginMeta> {
+		QVector<PluginMeta> result;
+		const QString root = SparkSettings::pluginsDir();
+		QDirIterator iterator(root,
+			QStringList{
+				QStringLiteral("*.plugin"),
+				QStringLiteral("*.py"),
+			},
+			QDir::Files,
+			QDirIterator::Subdirectories);
+		while (iterator.hasNext()) {
+			const QString path = iterator.next();
+			if (path.contains(QStringLiteral("site-packages"))) {
+				continue;
+			}
+			result.push_back(classify(path));
+		}
+		return result;
+	});
+}
+
+// ---------------------------------------------------------------------------
+// Loading / unloading
+// ---------------------------------------------------------------------------
+
+bool PythonEngine::loadPlugin(const PluginMeta &meta) {
+	if (!running() || !meta.enabled()) {
+		return false;
+	}
+	return onPythonThread([this, meta]() -> bool {
+		pybind11::gil_scoped_acquire gil;
+		try {
+			py::module_ importlib = py::module_::import("importlib.util");
+			const std::string moduleName =
+				"_spark_plugin_" + meta.id.toStdString();
+			py::object spec = importlib.attr("spec_from_file_location")(
+				py::str(moduleName),
+				py::str(meta.filePath.toStdString()));
+			if (spec.is_none()) {
+				appendLog(meta.id,
+					QStringLiteral("importlib produced no spec"));
+				return false;
+			}
+			py::object module = importlib.attr("module_from_spec")(spec);
+			py::module_ sys = py::module_::import("sys");
+			sys.attr("modules").attr("__setitem__")(
+				py::str(moduleName), module);
+			spec.attr("loader").attr("exec_module")(module);
+
+			py::module_ base = py::module_::import("base_plugin");
+			py::object baseClass = base.attr("BasePlugin");
+			py::object builtins = py::module_::import("builtins");
+			py::object typeObject = builtins.attr("type");
+			py::object isinstanceFn = builtins.attr("isinstance");
+			py::object issubclassFn = builtins.attr("issubclass");
+			const py::dict moduleDict =
+				module.attr("__dict__").cast<py::dict>();
+			py::object instance = py::none();
+			for (auto item : moduleDict) {
+				py::object candidate =
+					py::reinterpret_borrow<py::object>(item.second);
+				if (!isinstanceFn(candidate, typeObject).cast<bool>()) {
+					continue;
+				}
+				if (candidate.ptr() == baseClass.ptr()) {
+					continue;
+				}
+				if (!issubclassFn(candidate, baseClass).cast<bool>()) {
+					continue;
+				}
+				instance = candidate();
+				break;
+			}
+			if (instance.is_none()) {
+				appendLog(meta.id,
+					QStringLiteral("no BasePlugin subclass found"));
+				return false;
+			}
+
+			// Mirror the validated metadata onto the instance.
+			instance.attr("_spark_plugin_id") = py::str(meta.id.toStdString());
+			instance.attr("__id__") = py::str(meta.id.toStdString());
+			instance.attr("__name__") = py::str(meta.name.toStdString());
+			instance.attr("__description__") =
+				py::str(meta.description.toStdString());
+			instance.attr("__author__") = py::str(meta.author.toStdString());
+			instance.attr("__version__") = py::str(meta.version.toStdString());
+			instance.attr("__icon__") = py::str(meta.icon.toStdString());
+			instance.attr("__app_version__") =
+				py::str(meta.appVersion.toStdString());
+			instance.attr("__sdk_version__") =
+				py::str(meta.sdkVersion.toStdString());
+			instance.attr("__category__") =
+				py::str(meta.category.toStdString());
+			py::list requirements;
+			for (const QString &requirement : meta.requirements) {
+				requirements.append(py::str(requirement.toStdString()));
+			}
+			instance.attr("__requirements__") = requirements;
+
+			instance.attr("create_settings")();
+			instance.attr("on_plugin_load")();
+			instance.attr("on_app_event")(
+				py::int_(Spark::Plugins::kAppStart));
+
+			Loaded loaded;
+			loaded.meta = meta;
+			loaded.module = module;
+			loaded.instance = instance;
+			{
+				const std::lock_guard lock(_stateMutex);
+				_loaded.insert_or_assign(meta.id, std::move(loaded));
+			}
+			appendLog(meta.id, QStringLiteral("loaded"));
+			return true;
+		} catch (py::error_already_set &error) {
+			const std::string message = error.what();
+			appendLog(meta.id, QStringLiteral("load error: %1")
+				.arg(QString::fromUtf8(message.c_str())));
+			return false;
+		}
+	});
+}
+
+void PythonEngine::unloadPlugin(const QString &id) {
+	if (!running()) {
+		return;
+	}
+	onPythonThread([this, id] {
+		pybind11::gil_scoped_acquire gil;
+		std::unordered_map<QString, Loaded> removed;
+		{
+			const std::lock_guard lock(_stateMutex);
+			auto it = _loaded.find(id);
+			if (it == _loaded.end()) {
+				return;
+			}
+			removed.emplace(it->first, std::move(it->second));
+			_loaded.erase(it);
+		}
+		for (auto &entry : removed) {
+			Loaded &loaded = entry.second;
+			try {
+				if (!loaded.instance.is_none()) {
+					loaded.instance.attr("on_app_event")(
+						py::int_(Spark::Plugins::kAppStop));
+					loaded.instance.attr("on_plugin_unload")();
+				}
+			} catch (py::error_already_set &) {
+				// Unload keeps going for the remaining plugins.
+			}
+			py::module_ sys = py::module_::import("sys");
+			py::object modules = sys.attr("modules");
+			const py::str moduleName = py::str(
+				"_spark_plugin_" + entry.first.toStdString());
+			if (modules.attr("__contains__")(moduleName).cast<bool>()) {
+				modules.attr("__delitem__")(moduleName);
+			}
+		}
+		appendLog(id, QStringLiteral("unloaded"));
+	});
+}
+
+void PythonEngine::unloadAll() {
+	if (!running()) {
+		return;
+	}
+	onPythonThread([this] {
+		pybind11::gil_scoped_acquire gil;
+		clearLoadedUnderGil();
+	});
+}
+
+void PythonEngine::clearLoadedUnderGil() {
+	// GIL is held by the caller; py objects are decref'd as `taken` dies.
+	std::unordered_map<QString, Loaded> taken;
+	{
+		const std::lock_guard lock(_stateMutex);
+		taken.swap(_loaded);
+	}
+	for (auto &entry : taken) {
+		const QString &id = entry.first;
+		Loaded &loaded = entry.second;
+		try {
+			if (!loaded.instance.is_none()) {
+				loaded.instance.attr("on_plugin_unload")();
+			}
+		} catch (py::error_already_set &error) {
+			const std::string message = error.what();
+			appendLog(id, QStringLiteral("unload error: %1")
+				.arg(QString::fromUtf8(message.c_str())));
+		}
+		py::module_ sys = py::module_::import("sys");
+		py::object modules = sys.attr("modules");
+		const py::str moduleName = py::str(
+			"_spark_plugin_" + id.toStdString());
+		if (modules.attr("__contains__")(moduleName).cast<bool>()) {
+			modules.attr("__delitem__")(moduleName);
+		}
+	}
+}
+
+QVector<PluginMeta> PythonEngine::loadedPlugins() const {
+	QVector<PluginMeta> result;
+	const std::lock_guard lock(_stateMutex);
+	result.reserve(static_cast<int>(_loaded.size()));
+	for (const auto &entry : _loaded) {
+		result.push_back(entry.second.meta);
+	}
+	return result;
+}
+
+std::vector<pybind11::object> PythonEngine::instancesUnderGil() const {
+	// GIL is held by the caller; copying py::object increfs under the GIL.
+	std::vector<pybind11::object> result;
+	const std::lock_guard lock(_stateMutex);
+	result.reserve(_loaded.size());
+	for (const auto &entry : _loaded) {
+		if (!entry.second.instance.is_none()) {
+			result.push_back(entry.second.instance);
+		}
+	}
+	return result;
+}
+
+// ---------------------------------------------------------------------------
+// Application events
+// ---------------------------------------------------------------------------
+
+int PythonEngine::appEventFromQt(int qtEvent) noexcept {
+	// Numeric QEvent::Type values (stable across Qt 5/6) for the deprecated
+	// ApplicationActivate / ApplicationDeactivate events. The upstream patch
+	// feeds these through; raw Spark AppEvent values 0..3 pass through.
+	constexpr int kQtApplicationActivate = 121;
+	constexpr int kQtApplicationDeactivate = 122;
+	if (qtEvent == kQtApplicationActivate) {
+		return Spark::Plugins::kAppResume;
+	}
+	if (qtEvent == kQtApplicationDeactivate) {
+		return Spark::Plugins::kAppPause;
+	}
+	if (qtEvent >= 0 && qtEvent <= 3) {
+		return qtEvent;
+	}
+	return Spark::Plugins::kAppStart;
+}
+
+void PythonEngine::dispatchAppEvent(int appEvent) {
+	if (!running()) {
+		return;
+	}
+	const int event = appEventFromQt(appEvent);
+	_pythonQueue->post([this, event] {
+		pybind11::gil_scoped_acquire gil;
+		const std::vector<pybind11::object> instances = instancesUnderGil();
+		for (const pybind11::object &instance : instances) {
+			try {
+				instance.attr("on_app_event")(py::int_(event));
+			} catch (py::error_already_set &error) {
+				const std::string message = error.what();
+				appendLog(QStringLiteral("system"),
+					QStringLiteral("on_app_event error: %1")
+						.arg(QString::fromUtf8(message.c_str())));
+			}
+		}
+	});
+}
+
+// ---------------------------------------------------------------------------
+// Requirement installation (subprocess on a worker, never holding the GIL)
+// ---------------------------------------------------------------------------
+
+bool PythonEngine::installRequirements(const PluginMeta &meta) {
+	if (!running()) {
+		return false;
+	}
+	if (meta.requirements.isEmpty()) {
+		return true;
+	}
+	auto promise = std::make_shared<std::promise<bool>>();
+	auto future = promise->get_future();
+	const QString target = SparkSettings::sitePackagesDir();
+	const QString python = SparkSettings::pipExecutable();
+	const QStringList requirements = meta.requirements;
+	const QString pluginId = meta.id;
+	_ioQueue->post([
+			promise, target, python, requirements, pluginId, this]() mutable {
+		QStringList arguments;
+		arguments << QStringLiteral("-m") << QStringLiteral("pip")
+			<< QStringLiteral("install")
+			<< QStringLiteral("--target") << target;
+		for (const QString &requirement : requirements) {
+			arguments << requirement;
+		}
+		QProcess process;
+		process.setProgram(python);
+		process.setArguments(arguments);
+		process.start();
+		if (!process.waitForStarted(10000)) {
+			appendLog(pluginId, QStringLiteral("pip could not be started"));
+			promise->set_value(false);
+			return;
+		}
+		if (!process.waitForFinished(120000)) {
+			process.kill();
+			process.waitForFinished(5000);
+			appendLog(pluginId, QStringLiteral("pip install timed out"));
+			promise->set_value(false);
+			return;
+		}
+		const QString stdoutText =
+			QString::fromUtf8(process.readAllStandardOutput()).trimmed();
+		const QString stderrText =
+			QString::fromUtf8(process.readAllStandardError()).trimmed();
+		if (!stdoutText.isEmpty()) {
+			appendLog(pluginId, stdoutText);
+		}
+		if (!stderrText.isEmpty()) {
+			appendLog(pluginId, stderrText);
+		}
+		const bool ok = (process.exitStatus() == QProcess::NormalExit)
+			&& (process.exitCode() == 0);
+		if (!ok) {
+			appendLog(pluginId, QStringLiteral("pip install failed (exit %1)")
+				.arg(process.exitCode()));
+			const QString toast = QStringLiteral(
+				"Spark: failed to install requirements for %1").arg(pluginId);
+			Spark::host().runOnMain([toast] {
+				Spark::host().showToast(toast);
+			});
+		} else {
+			appendLog(pluginId,
+				QStringLiteral("requirements installed"));
+		}
+		promise->set_value(ok);
+	});
+	return future.get();
+}
+
+// ---------------------------------------------------------------------------
+// Hook dispatch
+// ---------------------------------------------------------------------------
+
+PythonEngine::ChainResult PythonEngine::runHookChain(
+		const char *hookName,
+		const char *fieldName,
+		pybind11::object payload,
+		pybind11::tuple extras) const {
+	// GIL is held by the caller.
+	pybind11::object current = std::move(payload);
+	bool cancel = false;
+	const std::vector<pybind11::object> instances = instancesUnderGil();
+	for (const pybind11::object &instance : instances) {
+		pybind11::object answer;
+		try {
+			answer = instance.attr("_spark_dispatch")(
+				pybind11::str(hookName),
+				pybind11::str(fieldName),
+				current,
+				extras);
+		} catch (py::error_already_set &error) {
+			const std::string message = error.what();
+			appendLog(QStringLiteral("system"),
+				QStringLiteral("hook dispatch error: %1")
+					.arg(QString::fromUtf8(message.c_str())));
+			continue;
+		}
+		const pybind11::tuple tuple = answer.cast<pybind11::tuple>();
+		if (tuple.size() < 3) {
+			continue;
+		}
+		const int strategy = tuple[0].cast<int>();
+		const bool didCancel = tuple[2].cast<bool>();
+		cancel = cancel || didCancel;
+		if (strategy == Spark::Plugins::kHookModify
+			|| strategy == Spark::Plugins::kHookModifyFinal) {
+			pybind11::object value = tuple[1];
+			current = std::move(value);
+		}
+		if (strategy == Spark::Plugins::kHookModifyFinal) {
+			break;
+		}
+	}
+	return ChainResult{ std::move(current), cancel };
+}
+
+HookOutcome PythonEngine::dispatchFromNative(
+		const char *hookName,
+		const char *fieldName,
+		const QString &tlName,
+		const QJsonObject &fields) const {
+	return onPythonThread([
+			this, hookName, fieldName, tlName, fields]() -> HookOutcome {
+		pybind11::gil_scoped_acquire gil;
+		SchemaBridge &bridge = SchemaBridge::instance();
+		pybind11::object proxy = bridge.makeProxy(tlName, fields);
+		const pybind11::tuple extras = pybind11::make_tuple();
+		ChainResult chain = runHookChain(
+			hookName, fieldName, std::move(proxy), extras);
+		HookOutcome outcome;
+		outcome.cancel = chain.cancel;
+		const QJsonObject modified = bridge.toFields(chain.value);
+		outcome.payload = QString::fromUtf8(
+			QJsonDocument(modified).toJson(QJsonDocument::Compact));
+		return outcome;
+	});
+}
+
+pybind11::object PythonEngine::preRequestHook(pybind11::object request) {
+	return dispatchHook("pre_request_hook", "request", std::move(request));
+}
+
+pybind11::object PythonEngine::postRequestHook(pybind11::object response) {
+	return dispatchHook("post_request_hook", "response", std::move(response));
+}
+
+pybind11::object PythonEngine::onUpdateHook(pybind11::object update) {
+	return dispatchHook("on_update_hook", "update", std::move(update));
+}
+
+pybind11::object PythonEngine::onUpdatesHook(pybind11::object updates) {
+	return dispatchHook("on_updates_hook", "updates", std::move(updates));
+}
+
+pybind11::object PythonEngine::sendMessageHook(pybind11::object params) {
+	return dispatchHook("on_send_message_hook", "params", std::move(params));
+}
+
+HookOutcome PythonEngine::onPreRequest(
+		const QString &tlName,
+		const QJsonObject &fields) {
+	return dispatchFromNative("pre_request_hook", "request", tlName, fields);
+}
+
+HookOutcome PythonEngine::onUpdate(
+		const QString &tlName,
+		const QJsonObject &fields) {
+	return dispatchFromNative("on_update_hook", "update", tlName, fields);
+}
+
+HookOutcome PythonEngine::onSendMessage(
+		const QString &tlName,
+		const QJsonObject &fields) {
+	return dispatchFromNative(
+		"on_send_message_hook", "params", tlName, fields);
+}
+
+// ---------------------------------------------------------------------------
+// Console log ring buffer
+// ---------------------------------------------------------------------------
+
+void PythonEngine::appendLog(
+		const QString &pluginId,
+		const QString &line) const {
+	const std::lock_guard lock(_stateMutex);
+	auto &buffer = _logs[pluginId];
+	const QStringList parts = line.split(
+		QLatin1Char('\n'), Qt::SkipEmptyParts);
+	for (const QString &part : parts) {
+		buffer.push_back(part);
+	}
+	constexpr std::size_t kMaxLogLines = 200;
+	while (buffer.size() > kMaxLogLines) {
+		buffer.pop_front();
+	}
+}
+
+QString PythonEngine::consoleLog(const QString &pluginId) const {
+	const std::lock_guard lock(_stateMutex);
+	const auto it = _logs.find(pluginId);
+	if (it == _logs.end()) {
+		return QString();
+	}
+	QString result;
+	for (const QString &line : it->second) {
+		if (!result.isEmpty()) {
+			result += QLatin1Char('\n');
+		}
+		result += line;
+	}
+	return result;
+}
+
+} // namespace Plugins
+} // namespace Spark

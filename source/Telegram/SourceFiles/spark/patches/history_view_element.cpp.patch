@@ -1,0 +1,48 @@
+--- a/Telegram/SourceFiles/history/view/history_view_element.cpp
++++ b/Telegram/SourceFiles/history/view/history_view_element.cpp
+@@ -55,3 +55,7 @@ void Element::paint(
+ #include "history/history_item.h"
+ #include "ui/painter.h"
+ #include "styles/style_chat.h"
++
++// Spark includes
++#include "spark/spark_settings.h"
++#include "spark/spark_types.h"
+@@ -430,3 +434,37 @@ void Element::paint(
+ 	Painter &p,
+ 	const PaintContext &context,
+ 	QRect clip) const {
++
++	// Spark A.2: deleted-message indicator (trash badge + dimmed bubble).
++	// sparkDeleted() is a runtime field mirrored by spark/patches/ hooks; no
++	// MTProto/TL flag is mutated here.
++	if (const auto item = data(); item && item->sparkDeleted()) {
++		const auto indicator = Spark::SparkSettings::deletedIndicator();
++		const auto opacity = Spark::SparkSettings::deletedBubbleOpacity();
++		const bool dimBubble =
++			(indicator == Spark::DeletedIndicator::DimmedBubble)
++			|| (indicator == Spark::DeletedIndicator::TrashBadgeAndDimmedBubble);
++		const bool trashBadge =
++			(indicator == Spark::DeletedIndicator::TrashBadge)
++			|| (indicator == Spark::DeletedIndicator::TrashBadgeAndDimmedBubble);
++		const QRect bubbleRect(0, 0, width(), height());
++		p.save();
++		if (dimBubble) {
++			p.setOpacity(opacity); // 0.65 by default
++			p.fillRect(bubbleRect, QColor(0, 0, 0, 40));
++		}
++		if (trashBadge) {
++			p.setOpacity(1.0);
++			p.setBrush(QColor(0, 0, 0, 170));
++			p.setPen(Qt::NoPen);
++			const QRect badge(
++				bubbleRect.right() - 20,
++				bubbleRect.top() + 4,
++				16,
++				16);
++			p.drawRoundedRect(badge, 3, 3);
++			p.setPen(QColor(255, 255, 255));
++			p.drawText(badge, Qt::AlignCenter, QStringLiteral("×"));
++		}
++		p.restore();
++	}

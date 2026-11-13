@@ -1,0 +1,39 @@
+--- a/Telegram/CMakeLists.txt
++++ b/Telegram/CMakeLists.txt
+@@ -28,5 +28,9 @@ include(cmake/lib_tgcalls.cmake)
+ include(cmake/lib_webrtc.cmake)
+ include(cmake/lib_ffmpeg.cmake)
+ include(cmake/lib_stripe.cmake)
+ include(cmake/lib_qr.cmake)
++
++# Spark Desktop: dependency resolution and the complete source manifest.
++include(cmake/spark_dependencies.cmake)
++include(cmake/spark_sources.cmake)
+ include(cmake/lib_xdg.cmake)
+@@ -612,4 +616,26 @@ target_link_libraries(Telegram
+     tdesktop::td_scheme
+     desktop-app::lib_base
+     desktop-app::lib_ui
+ )
++
++# ---- Spark Desktop -------------------------------------------------------
++# Generated TL name table is header-only; staged .py SDK files are data.
++set(SPARK_COMPILED_SOURCES ${SPARK_CORE_SOURCES})
++list(FILTER SPARK_COMPILED_SOURCES EXCLUDE REGEX "\\.py$")
++list(FILTER SPARK_COMPILED_SOURCES EXCLUDE REGEX "_generated\\.h$")
++target_sources(Telegram PRIVATE
++    ${SPARK_CORE_HEADERS}
++    ${SPARK_COMPILED_SOURCES})
++target_include_directories(Telegram PRIVATE
++    "${SPARK_SOURCE_ROOT}"
++    "${SPARK_TL_GENERATED_DIR}")
++target_link_libraries(Telegram PRIVATE spark_deps)
++target_compile_definitions(Telegram PRIVATE
++    SPARK_DESKTOP_BUILD=1
++    SPARK_SDK_PATH="$<TARGET_FILE_DIR:Telegram>/spark_sdk")
++if(TARGET spark_python_sdk)
++    add_dependencies(Telegram spark_python_sdk)
++endif()
++if(TARGET spark_tl_names)
++    add_dependencies(Telegram spark_tl_names)
++endif()

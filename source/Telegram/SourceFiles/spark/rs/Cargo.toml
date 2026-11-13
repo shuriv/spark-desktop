@@ -1,0 +1,103 @@
+# Spark Desktop - Rust backend offload crate (`spark_rs`).
+# PHASE 5 / spec §4. Upstream base pinned to telegramdesktop/tdesktop tag
+# v7.4.1 (real latest stable, published 2026-11-06). All Spark-specific state
+# is offloaded here; the MTProto wire protocol stays byte-for-byte upstream.
+#
+# Built as a `staticlib` (libspark_rs.a / spark_rs.lib) that is imported by
+# cmake/spark_rust.cmake through Corrosion v0.6 and linked into the C++20
+# `Telegram` target with WHOLE-ARCHIVE semantics (see that file).
+
+[package]
+name = "spark_rs"
+version = "0.1.0"
+edition = "2021"
+build = "build.rs"
+publish = false
+
+[lib]
+name = "spark_rs"
+path = "src/lib.rs"
+# `staticlib` is what Corrosion/Consume; `rlib` keeps `cargo test` working.
+crate-type = ["rlib", "staticlib"]
+
+[features]
+# Pure-Rust default: every subsystem is fully functional with zero native
+# C/C++ toolchain dependencies at build time (rustc + cargo only).
+default = []
+sqlcipher = ["rusqlite/bundled-sqlcipher"]
+
+# Model-based embedding path: HuggingFace `tokenizers` (WordPiece/Unigram)
+# + ONNX Runtime (`ort`) producing int8[384] vectors. Kept compile-time
+# OPTIONAL so a plain `cargo check` never hard-fails when the ONNX Runtime
+# C library / model files are absent; the deterministic hash fallback in
+# src/tokenizer.rs remains the always-available, fully real path.
+onnx = ["dep:ort", "dep:tokenizers"]
+
+# LLM engine - llama.cpp (GGUF) is the DEFAULT high-speed engine at runtime.
+# Compile-time optional (spec §4.2): Cargo must not hard-fail when the C
+# library is absent. Enable it in the CMake/Corrosion production build.
+llama-cpp = ["dep:llama-cpp-2"]
+
+# STRICTLY optional pure-Rust Candle inference path. It carries a 30-40%
+# CPU/Metal throughput penalty versus the llama.cpp GGUF fast path (no fused
+# dequantized kernels, no Metal command-buffer reuse / KV-cache prepacking),
+# which is exactly why it is never selected by default and only serves as a
+# portability fallback. The feature name is fixed by the spec.
+pure-rust-candle = ["dep:candle-core"]
+
+# -------------------------------------------------------------------------
+# SQLite encryption: Option A (recommended, used here).
+#   `rusqlite` with features = ["bundled"] compiles the SQLite amalgamation
+#   through `cc` (no system lib, no pkg-config, no Perl); sensitive columns
+#   are encrypted in Rust with AES-256-GCM using an Argon2id-derived key
+#   BEFORE insertion (src/storage.rs).
+#
+# Option B (alternative, recorded but intentionally NOT enabled):
+#   SQLCipher via `bundled-sqlcipher-vendored-openssl` with
+#   OPENSSL_DIR -> win64/Libraries/openssl. DO NOT enable this on Windows:
+#   it needs Perl + an OpenSSL build and breaks MSVC. See build.rs.
+# -------------------------------------------------------------------------
+
+[dependencies]
+# ---- CXX bridge -------------------------------------------------------
+cxx = "1.0.205"
+
+# ---- Subsystem 2: sharded ring + WAL persistence + RRF + crypto --------
+dashmap = "6.2.1"
+rusqlite = { version = "0.32.1", features = ["bundled"] }
+aes-gcm = "0.10.3"
+argon2 = "0.5.3"
+base64 = "0.22.1"
+rand = "0.8.5"
+
+# ---- Subsystem 1: tokenization + embeddings ---------------------------
+rayon = "1.11.0"
+sha2 = "0.10.9"
+unicode-segmentation = "1.12.0"
+
+# ---- Subsystem 3: sanitizer + diffs -----------------------------------
+aho-corasick = "1.1.5"
+similar = "2.7.0"
+
+# ---- Subsystem 4: native-Rust Python AST pre-scanner ------------------
+rustpython-parser = "0.4.0"
+# `visitor` exposes the native `Visitor` trait used to walk the real Mod/Stmt
+# AST structs (no conversion back into Python objects).
+rustpython-ast = { version = "0.4.0", features = ["visitor"] }
+
+# ---- Shared serialization / FFI ---------------------------------------
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.151"
+libc = "0.2.189"
+
+# ---- Optional, model/native backends (off by default) -----------------
+# ONNX Runtime is currently pre-release; `load-dynamic` avoids any build-time
+# binary download (the dylib is loaded at runtime via SPARK_ONNXRUNTIME_LIB).
+ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "ndarray", "load-dynamic"], optional = true }
+tokenizers = { version = "0.23.2", default-features = false, optional = true }
+llama-cpp-2 = { version = "0.1.161", default-features = false, optional = true }
+candle-core = { version = "0.11.1", default-features = false, optional = true }
+
+[build-dependencies]
+cxx-build = "1.0.205"
+pkg-config = "0.3.32"

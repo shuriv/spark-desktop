@@ -1,0 +1,1213 @@
+diff --git a/Telegram/CMakeLists.txt b/Telegram/CMakeLists.txt
+index e13027f..bb61cc7 100644
+--- a/Telegram/CMakeLists.txt
++++ b/Telegram/CMakeLists.txt
+@@ -5,6 +5,34 @@
+ # https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
+ 
+ add_executable(Telegram WIN32 MACOSX_BUNDLE)
++
++# Spark BEGIN: cmake-build-graph
++# ---- Spark Desktop (integrate_spark_prod.py) -----------------------------
++# Modules live under Telegram/SourceFiles/spark/cmake/ (§5 Step 2.2).
++include(SourceFiles/spark/cmake/spark_dependencies.cmake)
++include(SourceFiles/spark/cmake/spark_sources.cmake)
++include(SourceFiles/spark/cmake/spark_rust.cmake)
++
++set(SPARK_COMPILED_SOURCES ${SPARK_CORE_SOURCES})
++list(FILTER SPARK_COMPILED_SOURCES EXCLUDE REGEX "\\.py$")
++list(FILTER SPARK_COMPILED_SOURCES EXCLUDE REGEX "_generated\\.h$")
++target_sources(Telegram PRIVATE
++    ${SPARK_CORE_HEADERS}
++    ${SPARK_COMPILED_SOURCES})
++target_include_directories(Telegram PRIVATE
++    "${SPARK_SOURCE_ROOT}"
++    "${SPARK_TL_GENERATED_DIR}")
++target_link_libraries(Telegram PRIVATE spark_deps spark_rs_deps)
++target_compile_definitions(Telegram PRIVATE
++    SPARK_DESKTOP_BUILD=1
++    SPARK_HAS_SPARK_RS=1
++    SPARK_SDK_PATH="$<TARGET_FILE_DIR:Telegram>/spark_sdk")
++foreach(spark_dep_target IN ITEMS spark_python_sdk spark_tl_names spark_rs_stage)
++    if(TARGET ${spark_dep_target})
++        add_dependencies(Telegram ${spark_dep_target})
++    endif()
++endforeach()
++# Spark END: cmake-build-graph
+ init_non_host_target(Telegram)
+ 
+ add_subdirectory(lib_rpl)
+@@ -3115,3 +3143,7 @@ if (LINUX AND DESKTOP_APP_USE_PACKAGED)
+     install(FILES "${CMAKE_CURRENT_BINARY_DIR}/org.telegram.desktop.service" DESTINATION "${CMAKE_INSTALL_DATAROOTDIR}/dbus-1/services")
+     install(FILES "${CMAKE_CURRENT_BINARY_DIR}/org.telegram.desktop.metainfo.xml" DESTINATION "${CMAKE_INSTALL_DATAROOTDIR}/metainfo")
+ endif()
++
++if(MSVC)
++    set_property(TARGET Telegram PROPERTY MSVC_DEBUG_INFORMATION_FORMAT "$<$<CONFIG:Debug>:Embedded>")
++endif()
+diff --git a/Telegram/SourceFiles/api/api_editing.cpp b/Telegram/SourceFiles/api/api_editing.cpp
+index 9a57d2c..e03dafe 100644
+--- a/Telegram/SourceFiles/api/api_editing.cpp
++++ b/Telegram/SourceFiles/api/api_editing.cpp
+@@ -33,6 +33,9 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
+ #include "mtproto/mtproto_response.h"
+ #include "boxes/abstract_box.h" // Ui::show().
+ 
++// Spark includes
++#include "spark/features/spark_url_sanitizer.h"
++
+ namespace Api {
+ namespace {
+ 
+@@ -316,11 +319,16 @@ mtpRequestId EditMessage(
+ 	const auto session = &item->history()->session();
+ 	const auto api = &session->api();
+ 
+-	const auto text = textWithEntities.text;
++// Spark BEGIN: editing-outgoing-sanitize
++	// Spark E.2: the edit counterpart of the send-boundary sanitizer. Entities
++	// are remapped onto the sanitized text before EntitiesToMTP() sees them.
++	const auto sanitized = Spark::sanitizeOutgoing(textWithEntities);
++	const auto text = sanitized.text;
+ 	const auto sentEntities = EntitiesToMTP(
+ 		session,
+-		textWithEntities.entities,
++		sanitized.entities,
+ 		ConvertOption::SkipLocal);
++// Spark END: editing-outgoing-sanitize
+ 	const auto media = item->media();
+ 
+ 	const auto updateRecentStickers = inputMedia.has_value()
+diff --git a/Telegram/SourceFiles/api/api_send_progress.cpp b/Telegram/SourceFiles/api/api_send_progress.cpp
+index 206520e..a03eb67 100644
+--- a/Telegram/SourceFiles/api/api_send_progress.cpp
++++ b/Telegram/SourceFiles/api/api_send_progress.cpp
+@@ -15,6 +15,10 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
+ #include "data/data_peer_values.h"
+ #include "apiwrap.h"
+ 
++// Spark includes
++#include "spark/features/ghost_mode_controller.h"
++#include "spark/spark_types.h"
++
+ namespace Api {
+ namespace {
+ 
+@@ -112,6 +116,19 @@ void SendProgressManager::send(const Key &key, int progress) {
+ 	if (skipRequest(key)) {
+ 		return;
+ 	}
++// Spark BEGIN: send-progress-typing-gate
++	// Spark B.3: only the real typing action is ghost-gated. Upload, record and
++	// speaking progress describe a media transfer the user did start and keep
++	// their ordinary behavior.
++	if (key.type == SendProgressType::Typing
++		&& Spark::GhostModeController::instance().shouldSuppressTyping(
++			static_cast<Spark::AccountId>(_session->userId().bare),
++			static_cast<Spark::PeerId>(key.history->peer->id.value))
++			== Spark::GhostModeController::Suppress::Network) {
++		return;
++	}
++// Spark END: send-progress-typing-gate
++
+ 	using Type = SendProgressType;
+ 	const auto action = [&]() -> MTPsendMessageAction {
+ 		const auto p = MTP_int(progress);
+diff --git a/Telegram/SourceFiles/api/api_updates.cpp b/Telegram/SourceFiles/api/api_updates.cpp
+index 2f8e6fb..b9492a9 100644
+--- a/Telegram/SourceFiles/api/api_updates.cpp
++++ b/Telegram/SourceFiles/api/api_updates.cpp
+@@ -79,6 +79,10 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
+ #include "apiwrap.h"
+ #include "ui/text/format_values.h" // Ui::FormatPhone
+ 
++// Spark includes
++#include "spark/features/ghost_mode_controller.h"
++#include "spark/spark_types.h"
++
+ namespace Api {
+ namespace {
+ 
+@@ -1027,7 +1031,23 @@ void Updates::updateOnline(crl::time lastNonIdleTime, bool gotOtherOffline) {
+ 
+ 		_lastWasOnline = isOnline;
+ 		_lastSetOnline = ms;
+-		if (!Core::Quitting()) {
++// Spark BEGIN: updates-online-gate
++		// Spark B.4: ghost online status. Only the report that would announce
++		// the account as online is cancelled; the offline report still goes out,
++		// so the server keeps seeing an offline account. Local bookkeeping
++		// (lastseen, onlineTimer, diagram) stays exactly as upstream.
++		const auto sparkSuppressOnline =
++			isOnline
++			&& Spark::GhostModeController::instance()
++				.shouldSuppressOnlineStatus(
++					static_cast<Spark::AccountId>(
++						_session->userId().bare))
++				== Spark::GhostModeController::Suppress::Network;
++		if (sparkSuppressOnline) {
++			if (Core::Quitting()) {
++				Core::App().quitPreventFinished();
++			}
++		} else if (!Core::Quitting()) {
+ 			_onlineRequest = api().request(MTPaccount_UpdateStatus(
+ 				MTP_bool(!isOnline)
+ 			)).send();
+@@ -1040,6 +1060,7 @@ void Updates::updateOnline(crl::time lastNonIdleTime, bool gotOtherOffline) {
+ 				Core::App().quitPreventFinished();
+ 			}).send();
+ 		}
++// Spark END: updates-online-gate
+ 
+ 		const auto self = session().user();
+ 		const auto onlineFor = (config.onlineUpdatePeriod / 1000);
+diff --git a/Telegram/SourceFiles/apiwrap.cpp b/Telegram/SourceFiles/apiwrap.cpp
+index 47a9222..47ceb32 100644
+--- a/Telegram/SourceFiles/apiwrap.cpp
++++ b/Telegram/SourceFiles/apiwrap.cpp
+@@ -110,6 +110,12 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
+ #include "storage/storage_account.h"
+ #include "tgw/tgw_storage.h"
+ 
++// Spark includes
++#include "spark/features/ghost_mode_controller.h"
++#include "spark/features/spark_url_sanitizer.h"
++#include "spark/spark_settings.h"
++#include "spark/spark_types.h"
++
+ namespace {
+ 
+ // Save draft to the cloud with 1 sec extra delay.
+@@ -129,6 +135,17 @@ using PhotoFileLocationId = Data::PhotoFileLocationId;
+ using DocumentFileLocationId = Data::DocumentFileLocationId;
+ using UpdatedFileReferences = Data::UpdatedFileReferences;
+ 
++// Spark B.1b: the channel "content read" receipt (post views) is the second
++// half of the same read suppression: with ReadReceipts ghosted the account must
++// not report that it opened a post either. Only the receipt is skipped; the
++// local "media unread" mark already happened in HistoryItem::markContentsRead.
++[[nodiscard]] bool SparkSuppressContentsRead(HistoryItem *item) {
++	return item
++		&& Spark::SparkSettings::ghostEnabledFor(
++			static_cast<Spark::PeerId>(item->history()->peer->id.value),
++			Spark::GhostSubMode::ReadReceipts);
++}
++
+ [[nodiscard]] bool ShouldSkipPlainDraftCloudSave(
+ 		not_null<Main::Session*> session,
+ 		not_null<Data::Thread*> thread) {
+@@ -1472,6 +1489,13 @@ void ApiWrap::markContentsRead(
+ 			continue;
+ 		}
+ 		if (const auto channel = item->history()->peer->asChannel()) {
++// Spark BEGIN: apiwrap-contents-read-gate
++			// Spark B.1b: with ReadReceipts ghosted the post-view receipt is
++			// never sent. The local mark above already happened.
++			if (SparkSuppressContentsRead(item)) {
++				continue;
++			}
++// Spark END: apiwrap-contents-read-gate
+ 			channelMarkedIds[channel].push_back(MTP_int(item->id));
+ 		} else {
+ 			markedIds.push_back(MTP_int(item->id));
+@@ -1496,6 +1520,13 @@ void ApiWrap::markContentsRead(not_null<HistoryItem*> item) {
+ 	if (!item->markContentsRead(true) || !item->isRegular()) {
+ 		return;
+ 	}
++// Spark BEGIN: apiwrap-contents-read-gate
++	// Spark B.1b: see ApiWrap::markContentsRead(items) above. The local mark has
++	// already happened, so no state is lost by skipping the receipt.
++	if (SparkSuppressContentsRead(item)) {
++		return;
++	}
++// Spark END: apiwrap-contents-read-gate
+ 	const auto ids = MTP_vector<MTPint>(1, MTP_int(item->id));
+ 	if (const auto channel = item->history()->peer->asChannel()) {
+ 		request(MTPchannels_ReadMessageContents(
+@@ -4790,10 +4821,17 @@ void ApiWrap::sendMessage(
+ 	local().saveRecentSentHashtags(textWithTags.text);
+ 
+ 	auto sending = TextWithEntities();
+-	auto left = TextWithEntities {
++// Spark BEGIN: apiwrap-outgoing-sanitize
++	// Spark E.1: the outgoing sanitizer runs on the typed send boundary, after
++	// the tags became entities and before the text is split into messages, so
++	// every send path (plain, caption, scheduled, forwarded edit) is covered by
++	// one call site. Entities are remapped, never dropped by offset; no MTP flag
++	// or request shape is touched.
++	auto left = Spark::sanitizeOutgoing(TextWithEntities {
+ 		textWithTags.text,
+ 		TextUtilities::ConvertTextTagsToEntities(textWithTags.tags)
+-	};
++	});
++// Spark END: apiwrap-outgoing-sanitize
+ 	auto prepareFlags = Ui::ItemTextOptions(
+ 		history,
+ 		_session->user()).flags;
+diff --git a/Telegram/SourceFiles/core/application.cpp b/Telegram/SourceFiles/core/application.cpp
+index 0279ccc..20ec178 100644
+--- a/Telegram/SourceFiles/core/application.cpp
++++ b/Telegram/SourceFiles/core/application.cpp
+@@ -113,6 +113,10 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
+ 
+ #include <ksandbox.h>
+ 
++// Spark includes
++#include "spark/rs/include/spark_rs.h"
++
++
+ namespace Core {
+ namespace {
+ 
+@@ -326,6 +330,12 @@ void Application::run() {
+ 	refreshGlobalProxy(); // Depends on app settings being read.
+ 
+ 	if (const auto old = Local::oldSettingsVersion(); old < AppVersion) {
++// Spark BEGIN: application-run-rust-anchor
++	// Spark Phase 5: explicit anchor that keeps the spark_rs staticlib and
++	// its CXX bridge registrations from being dead-stripped by the linker.
++	spark_rs::init_runtime();
++// Spark END: application-run-rust-anchor
++
+ 		autoRegisterUrlScheme();
+ 		Platform::NewVersionLaunched(old);
+ 	}
+diff --git a/Telegram/SourceFiles/data/data_forum_topic.cpp b/Telegram/SourceFiles/data/data_forum_topic.cpp
+index d2ce2db..ec8e807 100644
+--- a/Telegram/SourceFiles/data/data_forum_topic.cpp
++++ b/Telegram/SourceFiles/data/data_forum_topic.cpp
+@@ -37,6 +37,12 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
+ 
+ #include <QtSvg/QSvgRenderer>
+ 
++// Spark includes
++#include "spark/features/anti_delete_controller.h"
++#include "spark/spark_host.h"
++#include "spark/spark_types.h"
++
++
+ namespace Data {
+ namespace {
+ 
+@@ -387,6 +393,20 @@ void ForumTopic::readTillEnd() {
+ }
+ 
+ void ForumTopic::applyTopic(const MTPDforumTopic &data) {
++// Spark BEGIN: forum-topic-rehydrate
++	// Spark A.1.3: rehydrate archived deletions whenever this topic is
++	// (re)applied. The controller runs the SQLite range query off the GUI
++	// thread and marshals item injection back through host().runOnMain().
++	Spark::MessageIdRange sparkRange;
++	sparkRange.minId = 0;
++	sparkRange.maxId = 0x7FFFFFFF;
++	Spark::AntiDeleteController::instance().rehydrateForumTopicSlice(
++		Spark::host().activeAccountId(),
++		static_cast<Spark::PeerId>(peer()->id.value),
++		static_cast<Spark::TopicRootId>(_rootId.bare),
++		sparkRange);
++// Spark END: forum-topic-rehydrate
++
+ 	Expects(_rootId == data.vid().v);
+ 
+ 	const auto min = data.is_short();
+diff --git a/Telegram/SourceFiles/data/data_histories.cpp b/Telegram/SourceFiles/data/data_histories.cpp
+index b13e9ef..f2f289a 100644
+--- a/Telegram/SourceFiles/data/data_histories.cpp
++++ b/Telegram/SourceFiles/data/data_histories.cpp
+@@ -35,6 +35,12 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
+ #include "core/application.h"
+ #include "apiwrap.h"
+ 
++// Spark includes
++#include "spark/features/anti_delete_controller.h"
++#include "spark/features/ghost_mode_controller.h"
++#include "spark/spark_settings.h"
++#include "spark/spark_types.h"
++
+ namespace Data {
+ namespace {
+ 
+@@ -752,6 +758,44 @@ void Histories::sendReadRequest(not_null<History*> history, State &state) {
+ 	state.sentReadDone = false;
+ 	DEBUG_LOG(("Reading: sending request now with till %1."
+ 		).arg(tillId.bare));
++
++// Spark BEGIN: histories-read-gate
++	// Spark B.1: the ghost read gate sits exactly on the two real outbound read
++	// call sites below. With ReadReceipts suppressed the receipt is never built,
++	// the local watermark is persisted and the displayed unread is derived from
++	// that same watermark.
++	using Spark::GhostModeController;
++	const auto sparkReadScope = Spark::ReadScope{
++		.accountId = static_cast<Spark::AccountId>(session().userId().bare),
++		.peerId = static_cast<Spark::PeerId>(history->peer->id.value),
++		.topicRootId = Spark::kNoTopic,
++	};
++	if (GhostModeController::instance().shouldSuppressRead(
++			sparkReadScope,
++			static_cast<Spark::MsgId>(tillId.bare))
++			== Spark::GhostModeController::Suppress::Network) {
++		DEBUG_LOG(("Reading: suppressed by Spark ghost mode, till %1."
++			).arg(tillId.bare));
++		const auto suppressState = lookup(history);
++		Assert(suppressState != nullptr);
++
++		if (suppressState->sentReadTill == tillId) {
++			suppressState->sentReadDone = true;
++			if (history->unreadCountRefreshNeeded(tillId)) {
++				requestDialogEntry(history);
++			} else {
++				suppressState->sentReadTill = 0;
++			}
++		} else {
++			Assert(!suppressState->sentReadTill
++				|| suppressState->sentReadTill > tillId);
++		}
++		history->validateMonoAndForumUnread(tillId);
++		sendReadRequests();
++		return;
++	}
++// Spark END: histories-read-gate
++
+ 	sendRequest(history, RequestType::ReadInbox, [=](Fn<void()> finish) {
+ 		DEBUG_LOG(("Reading: sending request invoked with till %1."
+ 			).arg(tillId.bare));
+@@ -777,13 +821,19 @@ void Histories::sendReadRequest(not_null<History*> history, State &state) {
+ 			return session().api().request(MTPchannels_ReadHistory(
+ 				channel->inputChannel(),
+ 				MTP_int(tillId)
+-			)).done(finished).fail(finished).send();
++			)).done([=] {
++				GhostModeController::instance().onReadReceiptAcknowledged(
++					sparkReadScope, static_cast<Spark::MsgId>(tillId.bare));
++				finished();
++			}).fail(finished).send();
+ 		} else {
+ 			return session().api().request(MTPmessages_ReadHistory(
+ 				history->peer->input(),
+ 				MTP_int(tillId)
+ 			)).done([=](const MTPmessages_AffectedMessages &result) {
+ 				session().api().applyAffectedMessages(history->peer, result);
++				GhostModeController::instance().onReadReceiptAcknowledged(
++					sparkReadScope, static_cast<Spark::MsgId>(tillId.bare));
+ 				finished();
+ 			}).fail([=] {
+ 				finished();
+@@ -1025,6 +1075,32 @@ void Histories::deleteMessages(const MessageIdsList &ids, bool revoke) {
+ 	}
+ 
+ 	for (const auto &[history, ids] : idsByPeer) {
++// Spark BEGIN: histories-self-delete
++		// Spark A.1.2c: the deletion of these ids leaves the client through the
++		// request below. The entries of `remove` for this peer are the
++		// yet-undestroyed items, so the archive is projected from them; the
++		// controller honors the "save my own deletions" setting itself.
++		if (revoke && Spark::SparkSettings::saveSelfDeleted()) {
++			QVector<HistoryItem*> sparkItems;
++			sparkItems.reserve(ids.size());
++			for (const auto &sparkId : ids) {
++				auto *sparkItem = _owner->message(
++					history->peer,
++					MsgId(sparkId.v));
++				if (sparkItem && !sparkItems.contains(sparkItem)) {
++					sparkItems.push_back(sparkItem);
++				}
++			}
++			if (!sparkItems.isEmpty()) {
++				Spark::AntiDeleteController::instance().onItemsDeletion(
++					static_cast<Spark::AccountId>(
++						session().userId().bare),
++					sparkItems,
++					(history->peer->asChannel() != nullptr),
++					true);
++			}
++		}
++// Spark END: histories-self-delete
+ 		history->owner().histories().deleteMessages(history, ids, revoke);
+ 	}
+ 	for (const auto &[peer, ids] : scheduledIdsByPeer) {
+diff --git a/Telegram/SourceFiles/data/data_replies_list.cpp b/Telegram/SourceFiles/data/data_replies_list.cpp
+index 6d4de8b..c4fc8c8 100644
+--- a/Telegram/SourceFiles/data/data_replies_list.cpp
++++ b/Telegram/SourceFiles/data/data_replies_list.cpp
+@@ -24,6 +24,9 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
+ #include "lang/lang_keys.h"
+ #include "apiwrap.h"
+ 
++// Spark includes
++#include "spark/features/ghost_mode_controller.h"
++
+ namespace Data {
+ namespace {
+ 
+@@ -959,12 +962,25 @@ void RepliesList::sendReadTillRequest() {
+ 	}
+ 	const auto api = &_history->session().api();
+ 	api->request(base::take(_readRequestId)).cancel();
++	const auto scope = Spark::ReadScope{
++		.accountId = static_cast<Spark::AccountId>(_history->session().userId().bare),
++		.peerId = static_cast<Spark::PeerId>(_history->peer->id.value),
++		.topicRootId = static_cast<Spark::TopicRootId>(_rootId.bare),
++	};
++	const auto readTill = computeInboxReadTillFull();
++	if (Spark::GhostModeController::instance().shouldSuppressRead(
++		scope, static_cast<Spark::MsgId>(readTill.bare))
++		== Spark::GhostModeController::Suppress::Network) {
++		return;
++	}
+ 
+ 	_readRequestId = api->request(MTPmessages_ReadDiscussion(
+ 		_history->peer->input(),
+ 		MTP_int(_rootId),
+ 		MTP_int(computeInboxReadTillFull())
+ 	)).done(crl::guard(this, [=] {
++		Spark::GhostModeController::instance().onReadReceiptAcknowledged(
++			scope, static_cast<Spark::MsgId>(readTill.bare));
+ 		_readRequestId = 0;
+ 		reloadUnreadCountIfNeeded();
+ 	})).send();
+diff --git a/Telegram/SourceFiles/data/data_session.cpp b/Telegram/SourceFiles/data/data_session.cpp
+index e1e0971..24084f8 100644
+--- a/Telegram/SourceFiles/data/data_session.cpp
++++ b/Telegram/SourceFiles/data/data_session.cpp
+@@ -96,6 +96,27 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
+ #include "base/random.h"
+ #include "spellcheck/spellcheck_highlight_syntax.h"
+ 
++// Spark BEGIN: data_session-qt-includes
++#include <QtCore/QJsonArray>
++#include <QtCore/QJsonDocument>
++// Spark END: data_session-qt-includes
++
++// Spark includes
++#include "api/api_text_entities.h"
++#include "core/application.h"
++#include "data/data_forum.h"
++#include "data/data_peer.h"
++#include "data/data_peer_id.h"
++#include "data/data_session.h"
++#include "dialogs/dialogs_entry.h"
++#include "main/main_account.h"
++#include "spark/features/anti_delete_controller.h"
++#include "spark/features/ghost_mode_controller.h"
++#include "spark/spark_host_adapter.h"
++#include "spark/spark_types.h"
++#include "ui/text/text_entity.h"
++
++
+ namespace Data {
+ namespace {
+ 
+@@ -2833,6 +2854,20 @@ void Session::applyDialogs(
+ void Session::applyDialog(
+ 		Data::Folder *requestFolder,
+ 		const MTPDdialog &data) {
++// Spark BEGIN: data_session-dialog
++	// Spark B.2 (AyuGramDesktop issue #134): the local ghost watermark wins
++	// over the server's read_inbox_max_id after a client restart. The peer is
++	// resolved here because applyDialog() declares its own `peerId` further
++	// down, after this anchor.
++	if (const auto sparkDialogPeerId = peerFromMTP(data.vpeer())) {
++		Spark::GhostModeController::instance().reconcileDialog(
++			static_cast<Spark::AccountId>(session().userId().bare),
++			static_cast<Spark::PeerId>(sparkDialogPeerId.value),
++			Spark::kNoTopic,
++			static_cast<Spark::MsgId>(data.vread_inbox_max_id().v));
++	}
++// Spark END: data_session-dialog
++
+ 	const auto peerId = peerFromMTP(data.vpeer());
+ 	if (!peerId) {
+ 		return;
+@@ -3072,6 +3107,18 @@ void Session::updateEditedMessage(const MTPMessage &data) {
+ 	if (existing->isLocalUpdateMedia() && data.type() == mtpc_message) {
+ 		updateExistingMessage(data.c_message());
+ 	}
++// Spark BEGIN: data_session-edit
++	// Spark A.1.5: this is the only place that receives a real incoming edit for
++	// an existing item. The item still holds its pre-mutation text here, so the
++	// revision is captured by the controller before applyEdition() replaces it.
++	if (data.type() == mtpc_message) {
++		const auto &sparkData = data.c_message();
++		Spark::AntiDeleteController::instance().onEditedMessage(
++			existing,
++			static_cast<Spark::TimeId>(
++				sparkData.vedit_date().value_or_empty()));
++	}
++// Spark END: data_session-edit
+ 	data.match([](const MTPDmessageEmpty &) {
+ 	}, [&](const MTPDmessageService &data) {
+ 		existing->applyEdition(data);
+@@ -3083,6 +3130,32 @@ void Session::updateEditedMessage(const MTPMessage &data) {
+ void Session::processMessages(
+ 		const QVector<MTPMessage> &data,
+ 		NewMessageType type) {
++// Spark BEGIN: data_session-receive
++	// Spark A.1.1: mirror the received TL payloads into the L1 RAM cache.
++	// This is the ONLY write on the receive path - zero SQLite statements.
++	QVector<Spark::MessageSnapshot> sparkSnapshots;
++	sparkSnapshots.reserve(data.size());
++	for (const auto &sparkMessage : data) {
++		if (sparkMessage.type() != mtpc_message) {
++			continue;
++		}
++		const auto &sparkData = sparkMessage.c_message();
++		Spark::MessageSnapshot snapshot;
++		snapshot.accountId = static_cast<Spark::AccountId>(session().userId().bare);
++		snapshot.peerId = static_cast<Spark::PeerId>(peerFromMTP(sparkData.vpeer_id()).value);
++		snapshot.msgId = static_cast<Spark::MsgId>(IdFromMessage(sparkMessage).bare);
++		snapshot.date = static_cast<Spark::TimeId>(sparkData.vdate().v);
++		// ttl_period is flag-guarded, so the generated accessor yields
++		// tl::conditional<MTPint>; value_or_empty() gives the int itself.
++		snapshot.ttlPeriod = static_cast<Spark::TimeId>(
++			sparkData.vttl_period().value_or_empty());
++		snapshot.textPlain = QString::fromUtf8(sparkData.vmessage().v);
++		sparkSnapshots.push_back(std::move(snapshot));
++	}
++	Spark::AntiDeleteController::instance().onMessagesReceived(
++		sparkSnapshots);
++// Spark END: data_session-receive
++
+ 	auto indices = base::flat_map<uint64, int>();
+ 	for (int i = 0, l = data.size(); i != l; ++i) {
+ 		const auto &message = data[i];
+@@ -3098,10 +3171,18 @@ void Session::processMessages(
+ 		indices.emplace((uint64(uint32(id.bare)) << 32) | uint64(i), i);
+ 	}
+ 	for (const auto &[position, index] : indices) {
+-		addNewMessage(
+-			data[index],
+-			MessageFlags(),
+-			type);
++		if (auto *sparkItem = addNewMessage(
++				data[index],
++				MessageFlags(),
++				type)) {
++// Spark BEGIN: data_session-receive-items
++			// Spark A.1.1b: the TL payload above carries no sender, entities,
++			// reply, topic or media. They are all available on the item once
++			// its components are applied, so the cache is refreshed from the
++			// item; the snapshot is still a RAM-only value, zero SQLite writes.
++			Spark::AntiDeleteController::instance().onItemReceived(sparkItem);
++// Spark END: data_session-receive-items
++		}
+ 	}
+ }
+ 
+@@ -3361,6 +3442,34 @@ void Session::processMessagesDeleted(
+ 			affected->unknownMessageDeleted(messageId.v);
+ 		}
+ 	}
++// Spark BEGIN: data_session-delete-channel
++	// Spark A.1.2b: channel deletions were not archived at all. The items are
++	// still alive here, so each record comes from the live item; items that are
++	// not loaded fall back to the L1 cache under the real (known) peer.
++	if (!toDestroy.empty()) {
++		QVector<HistoryItem*> sparkResolved;
++		sparkResolved.reserve(toDestroy.size());
++		for (const auto &sparkItem : toDestroy) {
++			sparkResolved.push_back(sparkItem);
++		}
++		Spark::AntiDeleteController::instance().onItemsDeletion(
++			static_cast<Spark::AccountId>(session().userId().bare),
++			sparkResolved,
++			true,
++			false);
++	} else {
++		QVector<Spark::MsgId> sparkIds;
++		sparkIds.reserve(data.size());
++		for (const auto &sparkId : data) {
++			sparkIds.push_back(static_cast<Spark::MsgId>(sparkId.v));
++		}
++		Spark::AntiDeleteController::instance().onRemoteDeletion(
++			static_cast<Spark::AccountId>(session().userId().bare),
++			static_cast<Spark::PeerId>(peerId.value),
++			sparkIds,
++			true);
++	}
++// Spark END: data_session-delete-channel
+ 	if (!toDestroy.empty()) {
+ 		notifyItemsAboutToBeDestroyed(toDestroy);
+ 		for (const auto &item : toDestroy) {
+@@ -3375,6 +3484,24 @@ void Session::processMessagesDeleted(
+ }
+ 
+ void Session::processNonChannelMessagesDeleted(const QVector<MTPint> &data) {
++// Spark BEGIN: data_session-delete
++	// Spark A.1.2: archive non-channel deletions BEFORE upstream destroys the
++	// HistoryItem. This update carries message ids only, so each id is resolved
++	// through the live non-channel index while the item is still alive: the
++	// archive is then keyed by the real peer and topic instead of a placeholder.
++	QVector<Spark::MsgId> sparkIds;
++	sparkIds.reserve(data.size());
++	for (const auto &sparkId : data) {
++		sparkIds.push_back(static_cast<Spark::MsgId>(sparkId.v));
++	}
++	Spark::AntiDeleteController::instance().snapshotForDeletion(
++		static_cast<Spark::AccountId>(session().userId().bare),
++		sparkIds,
++		[this](Spark::MsgId id) -> HistoryItem* {
++			return nonChannelMessage(MsgId(static_cast<std::int64_t>(id)));
++		});
++// Spark END: data_session-delete
++
+ 	Tgw::ClearNonChannelStorage(_session, data);
+ 	auto toDestroy = std::vector<not_null<HistoryItem*>>();
+ 	auto historiesToCheck = base::flat_set<not_null<History*>>();
+@@ -3398,6 +3525,132 @@ void Session::processNonChannelMessagesDeleted(const QVector<MTPint> &data) {
+ 	}
+ }
+ 
++// Spark BEGIN: data_session-rehydrate
++// Spark A.1.3: rebuild a local-only HistoryItem for an archived deletion.
++// The TL object is passed exclusively to addNewMessage() and is NEVER
++// serialized onto an MTProto connection; no TL flag is mutated. The flags word
++// describes only which optional fields this local object carries, exactly as
++// the code generator expects.
++HistoryItem *Session::addSparkDeletedMessage(
++		Spark::PeerId sparkPeerId,
++		Spark::TopicRootId sparkTopicRootId,
++		const Spark::DeletedRecord &record) {
++	const auto &snapshot = record.snapshot;
++	const auto peer = this->peer(PeerId(static_cast<std::uint64_t>(sparkPeerId)));
++	EntitiesInText sparkEntities;
++	const auto sparkParsed = QJsonDocument::fromJson(snapshot.entitiesJson);
++	if (sparkParsed.isArray()) {
++		const auto sparkArray = sparkParsed.array();
++		sparkEntities.reserve(sparkArray.size());
++		for (const auto &sparkValue : sparkArray) {
++			const auto sparkObject = sparkValue.toObject();
++			sparkEntities.push_back(EntityInText(
++				static_cast<EntityType>(sparkObject.value(
++					QStringLiteral("type")).toInt()),
++				sparkObject.value(QStringLiteral("offset")).toInt(),
++				sparkObject.value(QStringLiteral("length")).toInt(),
++				sparkObject.value(QStringLiteral("data")).toString()));
++		}
++	}
++	const auto sparkEntityVector = Api::EntitiesToMTP(
++		&session(),
++		sparkEntities,
++		Api::ConvertOption::WithLocal);
++	const auto sparkHasFrom = (snapshot.senderId != 0);
++	const auto sparkFromId = sparkHasFrom
++		? peerToMTP(PeerId(static_cast<std::uint64_t>(snapshot.senderId)))
++		: MTPPeer();
++	auto sparkFlags = MTPDmessage::Flags();
++	if (sparkHasFrom) {
++		sparkFlags |= MTPDmessage::Flag::f_from_id;
++	}
++	if (!sparkEntities.isEmpty()) {
++		sparkFlags |= MTPDmessage::Flag::f_entities;
++	}
++	if (snapshot.ttlPeriod > 0) {
++		sparkFlags |= MTPDmessage::Flag::f_ttl_period;
++	}
++	// Generated from api.tl (35 constructor params).
++	const MTPMessage sparkMessage = MTP_message(
++		MTP_flags(sparkFlags), // 1. flags: #
++		MTP_int(static_cast<int>(snapshot.msgId)), // 2. id: int
++		sparkFromId, // 3. from_id: Peer
++		MTPint(), // 4. from_boosts_applied: int
++		MTPstring(), // 5. from_rank: string
++		peerToMTP(peer->id), // 6. peer_id: Peer
++		MTPPeer(), // 7. saved_peer_id: Peer
++		MTPMessageFwdHeader(), // 8. fwd_from: MessageFwdHeader
++		MTPlong(), // 9. via_bot_id: long
++		MTPlong(), // 10. via_business_bot_id: long
++		MTPPeer(), // 11. guestchat_via_from: Peer
++		MTPMessageReplyHeader(), // 12. reply_to: MessageReplyHeader
++		MTP_int(static_cast<int>(snapshot.date)), // 13. date: int
++		MTP_string(snapshot.textPlain), // 14. message: string
++		MTPMessageMedia(), // 15. media: MessageMedia
++		MTPReplyMarkup(), // 16. reply_markup: ReplyMarkup
++		sparkEntityVector, // 17. entities: Vector<MessageEntity>
++		MTPint(), // 18. views: int
++		MTPint(), // 19. forwards: int
++		MTPMessageReplies(), // 20. replies: MessageReplies
++		MTPint(), // 21. edit_date: int
++		MTPstring(), // 22. post_author: string
++		MTPlong(), // 23. grouped_id: long
++		MTPMessageReactions(), // 24. reactions: MessageReactions
++		MTPVector<MTPRestrictionReason>(), // 25. restriction_reason: Vector<RestrictionReason>
++		MTP_int(static_cast<int>(snapshot.ttlPeriod)), // 26. ttl_period: int
++		MTPint(), // 27. quick_reply_shortcut_id: int
++		MTPlong(), // 28. effect: long
++		MTPFactCheck(), // 29. factcheck: FactCheck
++		MTPint(), // 30. report_delivery_until_date: int
++		MTPlong(), // 31. paid_message_stars: long
++		MTPSuggestedPost(), // 32. suggested_post: SuggestedPost
++		MTPint(), // 33. schedule_repeat_period: int
++		MTPstring(), // 34. summary_from_language: string
++		MTPRichMessage() // 35. rich_message: RichMessage
++	);
++	auto *sparkItem = addNewMessage(
++		sparkMessage,
++		MessageFlags(),
++		NewMessageType::Existing);
++	if (sparkItem) {
++		sparkItem->setSparkDeleted(true, record.deletedAt);
++		if (sparkTopicRootId != Spark::kNoTopic) {
++			if (const auto sparkForum = history(peer)->asForum()) {
++				if (auto *sparkTopic = sparkForum->topicFor(
++						MsgId(static_cast<std::int64_t>(sparkTopicRootId)))) {
++					sparkTopic->applyItemAdded(sparkItem);
++				}
++			}
++		}
++	}
++	return sparkItem;
++}
++
++namespace {
++
++[[nodiscard]] bool SparkInjectDeletedItem(
++		Spark::PeerId peerId,
++		Spark::TopicRootId topicRootId,
++		const Spark::DeletedRecord &record) {
++	auto &sparkAccount = Core::App().activeAccount();
++	auto *sparkSession = sparkAccount.maybeSession();
++	return sparkSession
++		&& (sparkSession->data().addSparkDeletedMessage(
++			peerId,
++			topicRootId,
++			record) != nullptr);
++}
++
++// Static anchor: registers the rehydration seam before any topic slice loads.
++const bool kSparkInjectorInstalled = [] {
++	Spark::setDeletedItemInjector(&SparkInjectDeletedItem);
++	return true;
++}();
++
++} // namespace
++// Spark END: data_session-rehydrate
++
++
+ void Session::removeDependencyMessage(not_null<HistoryItem*> item) {
+ 	const auto i = _dependentMessages.find(item);
+ 	if (i != end(_dependentMessages)) {
+diff --git a/Telegram/SourceFiles/data/data_session.h b/Telegram/SourceFiles/data/data_session.h
+index 9bb5d92..47f4640 100644
+--- a/Telegram/SourceFiles/data/data_session.h
++++ b/Telegram/SourceFiles/data/data_session.h
+@@ -16,6 +16,10 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
+ #include "dialogs/dialogs_main_list.h"
+ #include "storage/storage_databases.h"
+ 
++// Spark includes
++#include "spark/spark_types.h"
++
++
+ class Image;
+ class HistoryItem;
+ struct WebPageCollage;
+@@ -618,6 +622,13 @@ public:
+ 		MsgId originMsgId);
+ 
+ 	[[nodiscard]] MsgId nextLocalMessageId();
++// Spark BEGIN: data_session-rehydrate-decl
++	// Spark A.1.3: synthesize a local HistoryItem from an archived deletion.
++	[[nodiscard]] HistoryItem *addSparkDeletedMessage(
++		Spark::PeerId peerId,
++		Spark::TopicRootId topicRootId,
++		const Spark::DeletedRecord &record);
++// Spark END: data_session-rehydrate-decl
+ 	[[nodiscard]] HistoryItem *message(
+ 		PeerId peerId,
+ 		MsgId itemId) const;
+diff --git a/Telegram/SourceFiles/data/data_stories.cpp b/Telegram/SourceFiles/data/data_stories.cpp
+index f86dda5..6515cf6 100644
+--- a/Telegram/SourceFiles/data/data_stories.cpp
++++ b/Telegram/SourceFiles/data/data_stories.cpp
+@@ -27,6 +27,10 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
+ #include "ui/layers/show.h"
+ #include "ui/text/text_utilities.h"
+ 
++// Spark includes
++#include "spark/features/ghost_mode_controller.h"
++#include "spark/spark_types.h"
++
+ namespace Data {
+ namespace {
+ 
+@@ -1390,6 +1394,21 @@ void Stories::toggleHidden(
+ void Stories::sendMarkAsReadRequest(
+ 		not_null<PeerData*> peer,
+ 		StoryId tillId) {
++// Spark BEGIN: stories-read-gate
++	// Spark B.2: the story read gate sits on the single MTPstories_ReadStories
++	// call site. The local read watermark and the story rings were already
++	// advanced by bumpReadTill() in markAsRead(), so a suppressed request must
++	// not enqueue anything here - otherwise the pending loop would re-fire.
++	if (Spark::GhostModeController::instance().shouldSuppressStoryRead(
++			static_cast<Spark::AccountId>(_owner->session().userId().bare),
++			static_cast<Spark::PeerId>(peer->id.value),
++			static_cast<Spark::StoryId>(tillId))
++		== Spark::GhostModeController::Suppress::Network) {
++		checkQuitPreventFinished();
++		return;
++	}
++// Spark END: stories-read-gate
++
+ 	const auto peerId = peer->id;
+ 	_markReadRequests.emplace(peerId);
+ 	const auto finish = [=] {
+@@ -1453,7 +1472,22 @@ void Stories::sendIncrementViewsRequests() {
+ 	}
+ 
+ 	const auto api = &_owner->session().api();
++	const auto sparkAccount = static_cast<Spark::AccountId>(
++		_owner->session().userId().bare);
+ 	for (auto &[peer, ids] : prepared) {
++// Spark BEGIN: stories-view-increment-gate
++		// Spark B.2b: the Stories ghost sub-mode covers view increments as well
++		// as reads, so the account does not report that it watched a story. The
++		// local "viewed" state was already applied by markAsRead()/bumpReadTill.
++		const auto sparkSuppress = Spark::GhostModeController::instance()
++			.shouldSuppressStoryViewIncrement(
++				sparkAccount,
++				static_cast<Spark::PeerId>(peer.value));
++		if (sparkSuppress == Spark::GhostModeController::Suppress::Network) {
++			_incrementViewsPending.remove(peer);
++			continue;
++		}
++// Spark END: stories-view-increment-gate
+ 		_incrementViewsRequests.emplace(peer);
+ 		const auto finish = [=, peer = peer] {
+ 			_incrementViewsRequests.remove(peer);
+diff --git a/Telegram/SourceFiles/data/data_stories.h b/Telegram/SourceFiles/data/data_stories.h
+index f384c2d..6deb704 100644
+--- a/Telegram/SourceFiles/data/data_stories.h
++++ b/Telegram/SourceFiles/data/data_stories.h
+@@ -13,6 +13,10 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
+ #include "base/weak_ptr.h"
+ #include "data/data_story.h"
+ 
++// Spark includes
++#include "spark/spark_types.h"
++
++
+ namespace Data {
+ class GroupCall;
+ } // namespace Data
+@@ -153,6 +157,16 @@ struct StoryAlbumIdsKey {
+ 
+ class Stories final : public base::has_weak_ptr {
+ public:
++// Spark BEGIN: data_stories-local-read-till
++	// Spark B: advance the LOCAL story read watermark and repaint the rings.
++	// No MTPstories_ReadStories is queued; sendMarkAsReadRequests() is only
++	// reached through markAsRead().
++	void setSparkLocalReadTill(Spark::PeerId peerId, Spark::StoryId maxId) {
++		bumpReadTill(
++			::PeerId(static_cast<std::uint64_t>(peerId)),
++			static_cast<::StoryId>(maxId));
++	}
++// Spark END: data_stories-local-read-till
+ 	explicit Stories(not_null<Session*> owner);
+ 	~Stories();
+ 
+diff --git a/Telegram/SourceFiles/history/history_item.h b/Telegram/SourceFiles/history/history_item.h
+index 95220ab..f074686 100644
+--- a/Telegram/SourceFiles/history/history_item.h
++++ b/Telegram/SourceFiles/history/history_item.h
+@@ -119,6 +119,21 @@ enum class PaidPostType : uchar {
+ };
+ 
+ class HistoryItem final : public RuntimeComposer<HistoryItem> {
++// Spark BEGIN: history_item-runtime-fields
++public:
++	[[nodiscard]] bool sparkDeleted() const noexcept { return _sparkDeleted; }
++	[[nodiscard]] bool isSparkDeleted() const noexcept { return sparkDeleted(); }
++	[[nodiscard]] qint64 sparkDeletedAt() const noexcept { return _sparkDeletedAt; }
++	void setSparkDeleted(bool deleted, qint64 deletedAt) noexcept {
++		_sparkDeleted = deleted;
++		_sparkDeletedAt = deleted ? deletedAt : 0;
++	}
++private:
++	bool _sparkDeleted = false;
++	qint64 _sparkDeletedAt = 0;
++public:
++// Spark END: history_item-runtime-fields
++
+ public:
+ 	[[nodiscard]] static std::unique_ptr<Data::Media> CreateMedia(
+ 		not_null<HistoryItem*> item,
+diff --git a/Telegram/SourceFiles/history/history_widget.cpp b/Telegram/SourceFiles/history/history_widget.cpp
+index a269716..a3f6d5a 100644
+--- a/Telegram/SourceFiles/history/history_widget.cpp
++++ b/Telegram/SourceFiles/history/history_widget.cpp
+@@ -211,6 +211,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
+ #include "support/support_autocomplete.h"
+ #include "support/support_helper.h"
+ #include "support/support_preload.h"
++#include "spark/spark_host_adapter.h"
++#include "spark/ui/command_palette_box.h"
+ #include "tgw/tgw_scroll.h"
+ #include "dialogs/dialogs_key.h"
+ #include "calls/calls_instance.h"
+@@ -379,6 +381,15 @@ HistoryWidget::HistoryWidget(
+ 		return _list && _list->itemTop(view) >= 0;
+ 	}))
+ , _topShadow(this) {
++	// Spark: this chat screen is the seam that owns the host adapter for its
++	// account. The construction is the install edge and the destructor is the
++	// uninstall edge, so the adapter's session, controller, window and
++	// composer are exactly as long-lived as the screen that installed them.
++	Spark::registerDesktopComposer(&session(), this);
++	// The Spark shortcuts must be reachable from the window that hosts them;
++	// the call is idempotent per window.
++	Spark::Ui::registerSparkHotkeys(controller->widget());
++
+ 	setAcceptDrops(true);
+ 	setVisualTabOrder(true);
+ 
+@@ -6868,6 +6879,25 @@ void HistoryWidget::insertTextAtCursor(const QString &text) {
+ 	Menu::InsertTextAtCursor(_field, text);
+ }
+ 
++void HistoryWidget::setComposerText(const QString &text) {
++	// Deliberately not gated on _canSendTexts: this only edits the local
++	// draft, which is allowed without send permission. Sending stays gated by
++	// the normal send path, and saveFieldToHistoryLocalDraft() still refuses
++	// to store anything when there is no history behind the field.
++	//
++	// A full replacement is a new field-history entry, so the replaced text
++	// stays reachable through undo, and the draft is saved because the field's
++	// own text change runs the normal draft path.
++	setFieldText(
++		{ text, TextWithTags::Tags() },
++		0,
++		Ui::InputField::HistoryAction::NewEntry);
++}
++
++QString HistoryWidget::composerText() const {
++	return _field->getTextWithTags().text;
++}
++
+ bool HistoryWidget::eventFilter(QObject *obj, QEvent *e) {
+ 	if (e->type() == QEvent::KeyPress) {
+ 		const auto k = static_cast<QKeyEvent*>(e);
+@@ -11865,6 +11895,11 @@ void HistoryWidget::synteticScrollToY(int y) {
+ }
+ 
+ HistoryWidget::~HistoryWidget() {
++	// Spark: release this account's host adapter as soon as this screen goes
++	// away. The adapter itself is owned by the account registry, so closing one
++	// of several windows of the same account keeps the account registered.
++	Spark::unregisterDesktopComposer(this);
++
+ 	if (_history) {
+ 		// Saving a draft on account switching.
+ 		saveFieldToHistoryLocalDraft();
+diff --git a/Telegram/SourceFiles/history/history_widget.h b/Telegram/SourceFiles/history/history_widget.h
+index e192086..eb9a46c 100644
+--- a/Telegram/SourceFiles/history/history_widget.h
++++ b/Telegram/SourceFiles/history/history_widget.h
+@@ -267,6 +267,11 @@ public:
+ 	void hideSingleUseKeyboard(FullMsgId replyToId);
+ 	bool insertBotCommand(const QString &cmd);
+ 	void insertTextAtCursor(const QString &text);
++	// Spark: replaces the whole composer content and lets the normal draft
++	// path save it. A full replace needs the field's history entry to be
++	// cleared, which insertTextAtCursor() does not do.
++	void setComposerText(const QString &text);
++	[[nodiscard]] QString composerText() const;
+ 
+ 	bool eventFilter(QObject *obj, QEvent *e) override;
+ 
+diff --git a/Telegram/SourceFiles/history/view/history_view_element.cpp b/Telegram/SourceFiles/history/view/history_view_element.cpp
+index c708665..960e844 100644
+--- a/Telegram/SourceFiles/history/view/history_view_element.cpp
++++ b/Telegram/SourceFiles/history/view/history_view_element.cpp
+@@ -79,6 +79,11 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
+ #include "styles/style_dialogs.h"
+ #include "styles/style_iv.h"
+ 
++// Spark includes
++#include "spark/spark_settings.h"
++#include "spark/spark_types.h"
++
++
+ namespace HistoryView {
+ namespace {
+ 
+@@ -1431,6 +1436,28 @@ void Element::paintHighlight(
+ 		Painter &p,
+ 		const PaintContext &context,
+ 		int geometryHeight) const {
++// Spark BEGIN: element-deleted-indicator
++	// Spark A.2: trash badge + dimmed bubble for locally deleted messages.
++	if (const auto sparkItem = data(); sparkItem && sparkItem->isSparkDeleted()) {
++		const auto indicator = Spark::SparkSettings::deletedIndicator();
++		const auto opacity = Spark::SparkSettings::deletedBubbleOpacity();
++		p.save();
++		if (indicator != Spark::DeletedIndicator::TrashBadge) {
++			p.setOpacity(opacity);
++		}
++		if (indicator != Spark::DeletedIndicator::DimmedBubble) {
++			p.setOpacity(1.0);
++			p.setBrush(QColor(0, 0, 0, 170));
++			p.setPen(Qt::NoPen);
++			const QRect badge(width() - 20, 4, 16, 16);
++			p.drawRoundedRect(badge, 3, 3);
++			p.setPen(QColor(255, 255, 255));
++			p.drawText(badge, Qt::AlignCenter, QStringLiteral("×"));
++		}
++		p.restore();
++	}
++// Spark END: element-deleted-indicator
++
+ 	if (context.highlight.opacity == 0.) {
+ 		return;
+ 	}
+diff --git a/Telegram/SourceFiles/history/view/history_view_list_widget.cpp b/Telegram/SourceFiles/history/view/history_view_list_widget.cpp
+index c0e8d04..5163c0f 100644
+--- a/Telegram/SourceFiles/history/view/history_view_list_widget.cpp
++++ b/Telegram/SourceFiles/history/view/history_view_list_widget.cpp
+@@ -110,6 +110,11 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
+ #include <QtWidgets/QApplication>
+ #include <QtCore/QMimeData>
+ 
++// Spark includes
++#include "spark/spark_host.h"
++#include "spark/spark_types.h"
++
++
+ namespace HistoryView {
+ namespace {
+ 
+@@ -4455,6 +4460,7 @@ void ListWidget::contextMenuEvent(QContextMenuEvent *e) {
+ }
+ 
+ void ListWidget::showContextMenu(QContextMenuEvent *e, bool showFromTouch) {
++
+ 	if (!controllerOrNull()) {
+ 		// Every entry of this menu needs a window, like in the chat preview.
+ 		return;
+@@ -4604,6 +4610,23 @@ void ListWidget::showContextMenu(QContextMenuEvent *e, bool showFromTouch) {
+ 				_overState));
+ 
+ 	_menu = FillContextMenu(this, request);
++// Spark BEGIN: list-widget-context-menu
++	// Spark A.2: expose the archived edit/delete history for the message
++	// under the cursor. `overItem` is the item showContextMenu() already
++	// resolved; ListWidget has no `_element` member in this revision.
++	if (overItem) {
++		const auto sparkPeerId = static_cast<Spark::PeerId>(
++			overItem->history()->peer->id.value);
++		const auto sparkMsgId = static_cast<Spark::MsgId>(
++			overItem->id.bare);
++		_menu->addAction(
++			QStringLiteral("View Edit && Delete History"),
++			[sparkPeerId, sparkMsgId] {
++				Spark::host().showRevisionsBox(sparkPeerId, sparkMsgId);
++			});
++	}
++// Spark END: list-widget-context-menu
++
+ 	if (_menu->empty()) {
+ 		_menu = nullptr;
+ 		return;
+diff --git a/Telegram/SourceFiles/main/main_session.cpp b/Telegram/SourceFiles/main/main_session.cpp
+index 6c4c6f5..45d337b 100644
+--- a/Telegram/SourceFiles/main/main_session.cpp
++++ b/Telegram/SourceFiles/main/main_session.cpp
+@@ -59,6 +59,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
+ #include "base/unixtime.h"
+ #include "calls/calls_instance.h"
+ #include "support/support_helper.h"
++#include "spark/spark_host_adapter.h"
++#include "spark/spark_runtime.h"
+ #include "lang/lang_keys.h"
+ #include "core/application.h"
+ #include "tgw/tgw_storage.h"
+@@ -274,6 +276,7 @@ Session::Session(
+ 
+ 	Core::App().downloadManager().trackSession(this);
+ 	Tgw::StartStorage(this);
++	Spark::sessionStarted(this);
+ 
+ 	appConfig().value(
+ 	) | rpl::on_next([=] {
+@@ -324,6 +327,7 @@ QByteArray Session::validTmpPassword() const {
+ 
+ // Can be called only right before ~Session.
+ void Session::finishLogout() {
++	Spark::sessionFinished(static_cast<Spark::AccountId>(userId().bare));
+ 	Wallet::CloseWallet(this);
+ 	unlockTerms();
+ 	data().clear();
+@@ -331,6 +335,7 @@ void Session::finishLogout() {
+ }
+ 
+ Session::~Session() {
++	Spark::sessionFinished(static_cast<Spark::AccountId>(userId().bare));
+ 	Wallet::CloseWallet(this);
+ 	unlockTerms();
+ 	data().clear();
+@@ -546,7 +551,7 @@ rpl::producer<FreezeInfo> Session::frozenValue() const {
+ void Session::addWindow(not_null<Window::SessionController*> controller) {
+ 	_windows.emplace(controller);
+ 	controller->lifetime().add([=] {
+-		_windows.remove(controller);
++		removeWindow(controller);
+ 	});
+ 	updates().addActiveChat(controller->activeChatChanges(
+ 	) | rpl::map([=](Dialogs::Key chat) {
+@@ -555,6 +560,10 @@ void Session::addWindow(not_null<Window::SessionController*> controller) {
+ 	_windowAdded.fire({});
+ }
+ 
++void Session::removeWindow(not_null<Window::SessionController*> controller) {
++	_windows.remove(controller);
++}
++
+ bool Session::uploadsInProgress() const {
+ 	return !!_uploader->currentUploadId();
+ }
+diff --git a/Telegram/SourceFiles/main/main_session.h b/Telegram/SourceFiles/main/main_session.h
+index 3d045ca..fb7c726 100644
+--- a/Telegram/SourceFiles/main/main_session.h
++++ b/Telegram/SourceFiles/main/main_session.h
+@@ -255,6 +255,7 @@ public:
+ 	void saveSettingsNowIfNeeded();
+ 
+ 	void addWindow(not_null<Window::SessionController*> controller);
++	void removeWindow(not_null<Window::SessionController*> controller);
+ 	[[nodiscard]] auto windows() const
+ 		-> const base::flat_set<not_null<Window::SessionController*>> &;
+ 	[[nodiscard]] rpl::producer<> windowAdded() const;
+diff --git a/Telegram/SourceFiles/window/window_session_controller.cpp b/Telegram/SourceFiles/window/window_session_controller.cpp
+index b82712d..d37d816 100644
+--- a/Telegram/SourceFiles/window/window_session_controller.cpp
++++ b/Telegram/SourceFiles/window/window_session_controller.cpp
+@@ -114,6 +114,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
+ #include "api/api_premium.h"
+ #include "boxes/star_gift_craft_box.h"
+ #include "support/support_helper.h"
++#include "spark/spark_host_adapter.h"
+ #include "storage/file_upload.h"
+ #include "storage/download_manager_mtproto.h"
+ #include "storage/storage_account.h"
+@@ -2527,6 +2528,19 @@ void SessionController::setActiveChatEntry(Dialogs::RowDescriptor row) {
+ 		_invitePeekTimer.cancel();
+ 	}
+ 	_activeChatEntry = row;
++	// Spark: this window's host adapter must follow the chat the user is
++	// actually looking at, for the anti-delete peer resolution and the ghost
++	// watermarks. This is UI context only; the account stays installed until
++	// its last window closes.
++	if (const auto peer = row.key.peer()) {
++		const auto topic = row.key.topic();
++		Spark::setActiveChatForAccount(
++			static_cast<Spark::AccountId>(session().userId().bare),
++			static_cast<Spark::PeerId>(peer->id.value),
++			topic
++				? static_cast<Spark::TopicRootId>(topic->rootId().bare)
++				: Spark::kNoTopic);
++	}
+ 	if (nowHistory) {
+ 		nowHistory->setFakeUnreadWhileOpened(true);
+ 		if (const auto channel = nowHistory->peer->asChannel()
