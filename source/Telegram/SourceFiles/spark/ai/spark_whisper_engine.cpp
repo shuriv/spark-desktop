@@ -16,6 +16,7 @@
 
 #include <QtCore/QByteArray>
 #include <QtCore/QFile>
+#include <QtCore/QFileInfo>
 #include <QtCore/QString>
 #include <QtCore/QVector>
 
@@ -281,8 +282,10 @@ bool WhisperEngine::ready() const {
 
 QString WhisperEngine::runTranscribePcm(
 		const QVector<float> &pcm16kMono,
-		const QString &modelPath) {
-	if (pcm16kMono.isEmpty()) {
+		const QString &modelPath,
+		std::function<bool()> cancelled) {
+	if (pcm16kMono.isEmpty() || pcm16kMono.size() > 16000 * 600
+		|| (cancelled && cancelled())) {
 		return QString();
 	}
 #if !SPARK_WHISPER_BACKEND
@@ -329,6 +332,11 @@ QString WhisperEngine::runTranscribePcm(
 	params.no_context = true;
 	params.single_segment = false;
 	params.language = "auto";
+	params.abort_callback = [](void *context) {
+		const auto &check = *static_cast<std::function<bool()> *>(context);
+		return check && check();
+	};
+	params.abort_callback_user_data = &cancelled;
 #if SPARK_WHISPER_USE_SETTINGS
 	params.n_threads = (std::max)(1, SparkSettings::llmThreads());
 #else
@@ -355,16 +363,24 @@ QString WhisperEngine::runTranscribePcm(
 
 QString WhisperEngine::runTranscribeFile(
 		const QString &path,
-		const QString &modelPath) {
-	const QVector<float> pcm = WhisperEngine::decodeToPcm16kMono(path);
-	return runTranscribePcm(pcm, modelPath);
+		const QString &modelPath,
+		std::function<bool()> cancelled) {
+	if (cancelled && cancelled()) {
+		return {};
+	}
+	const auto pcm = WhisperEngine::decodeToPcm16kMono(path, cancelled);
+	return runTranscribePcm(pcm, modelPath, std::move(cancelled));
 }
 
-QString WhisperEngine::transcribeFile(const QString &path) {
+QString WhisperEngine::transcribeFile(const QString &path, std::function<bool()> cancelled) {
 	auto promise = std::make_shared<std::promise<QString>>();
 	auto future = promise->get_future();
-	_impl->worker.post([this, promise, path]() {
-		promise->set_value(runTranscribeFile(path, QString()));
+	_impl->worker.post([this, promise, path, cancelled = std::move(cancelled)]() mutable {
+		try {
+			promise->set_value(runTranscribeFile(path, QString(), std::move(cancelled)));
+		} catch (...) {
+			promise->set_value(QString());
+		}
 	});
 	return future.get();
 }
@@ -378,8 +394,12 @@ QString WhisperEngine::transcribePcm(const QVector<float> &pcm16kMono) {
 	return future.get();
 }
 
-QVector<float> WhisperEngine::decodeToPcm16kMono(const QString &path) {
+QVector<float> WhisperEngine::decodeToPcm16kMono(const QString &path,
+		std::function<bool()> cancelled) {
 	QVector<float> pcm;
+	if ((cancelled && cancelled()) || !QFileInfo::exists(path)) {
+		return pcm;
+	}
 #if !SPARK_WHISPER_HAS_FFMPEG
 	[[maybe_unused]] const QString &requestedPath = path;
 	return pcm;
@@ -455,7 +475,8 @@ QVector<float> WhisperEngine::decodeToPcm16kMono(const QString &path) {
 	AVPacket *packet = av_packet_alloc();
 	AVFrame *frame = av_frame_alloc();
 	if (packet && frame) {
-		while (av_read_frame(format, packet) >= 0) {
+		while ((!cancelled || !cancelled()) && pcm.size() < 16000 * 600
+			&& av_read_frame(format, packet) >= 0) {
 			if (packet->stream_index == streamIndex
 				&& avcodec_send_packet(codecCtx, packet) == 0) {
 				while (avcodec_receive_frame(codecCtx, frame) == 0) {
@@ -490,6 +511,9 @@ QVector<float> WhisperEngine::decodeToPcm16kMono(const QString &path) {
 	swr_free(&swr);
 	avcodec_free_context(&codecCtx);
 	avformat_close_input(&format);
+	if (cancelled && cancelled()) {
+		pcm.clear();
+	}
 	return pcm;
 #endif
 }

@@ -9,6 +9,7 @@
 //! `bridge` exposes them to C++20 through `cxx` and a stable C ABI.
 
 pub mod tokenizer;
+pub mod hf_tokenizer;
 pub mod storage;
 pub mod sanitizer;
 pub mod plugin_scan;

@@ -12,6 +12,12 @@
 #include <QtCore/Qt>
 #include <QtGui/QFont>
 
+#include <QtWidgets/QDialog>
+#include <QtWidgets/QListWidget>
+#include <QtWidgets/QPushButton>
+#include <QtWidgets/QMessageBox>
+#include <QtCore/QPointer>
+#include <memory>
 #include <QtWidgets/QCheckBox>
 #include <QtWidgets/QComboBox>
 #include <QtWidgets/QFrame>
@@ -37,6 +43,7 @@
 #  include "boxes/abstract_box.h"
 #  include "settings/settings_common.h"
 #  include "styles/style_widgets.h"
+#  include "styles/style_layers.h"
 #  include "ui/vertical_list.h"
 
 #  include <rpl/producer.h>
@@ -96,31 +103,11 @@ QWidget *g_qtParent = nullptr;
 // engine is also asked to load or unload the plugin (guarded, off the GIL-free
 // main-thread path - PythonEngine marshals onto its own serial worker).
 void PersistSetting(const QString &key, const QString &value) {
-	Storage::setPluginSetting(g_pluginId, key, value);
-	if (key != QStringLiteral("enabled")) {
+	if (key == QStringLiteral("enabled")) {
+		ShowPluginManager(host().mainWindow());
 		return;
 	}
-#if defined(SPARK_HAS_PLUGIN_ENGINE)
-	auto &engine = Plugins::PythonEngine::instance();
-	bool loaded = false;
-	for (const auto &meta : engine.loadedPlugins()) {
-		if (meta.id == g_pluginId) {
-			loaded = true;
-			break;
-		}
-	}
-	const bool enable = IsTrue(value);
-	if (enable && !loaded) {
-		for (const auto &meta : engine.discoverPlugins()) {
-			if (meta.id == g_pluginId) {
-				[[maybe_unused]] const bool ok = engine.loadPlugin(meta);
-				break;
-			}
-		}
-	} else if (!enable && loaded) {
-		engine.unloadPlugin(g_pluginId);
-	}
-#endif
+	Storage::setPluginSetting(g_pluginId, key, value);
 }
 
 void AddOptionValue(QJsonArray &options, const QString &value,
@@ -156,7 +143,7 @@ void AddOptionValue(QJsonArray &options, const QString &value,
 	enabled.insert(QStringLiteral("type"), QStringLiteral("switch"));
 	enabled.insert(QStringLiteral("key"), QStringLiteral("enabled"));
 	enabled.insert(QStringLiteral("label"), QStringLiteral("Enable plugin"));
-	enabled.insert(QStringLiteral("default"), meta.enabled());
+	enabled.insert(QStringLiteral("default"), false);
 	enabled.insert(QStringLiteral("description"),
 		QStringLiteral("Load/unload the plugin in the embedded runtime"));
 	enabled.insert(QStringLiteral("icon"), QJsonValue());
@@ -491,7 +478,7 @@ void PluginSettingsBox::Show(QWidget *, const PluginMeta &meta) {
 void PluginSettingsBox::prepare() {
 	setTitle(rpl::single(QStringLiteral(
 		"Spark - Plugin Settings: %1").arg(_meta.name)));
-	setDimensions(520, 560);
+	setDimensions(st::boxWideWidth * 2, st::boxMaxListHeight);
 	auto content = object_ptr<::Ui::VerticalLayout>(this);
 	g_desktopLayout = content.data();
 	g_pluginId = _meta.id;
@@ -534,6 +521,107 @@ PluginSettingsBox::PluginSettingsBox(
 }
 
 #endif
+
+void ShowPluginManager(QWidget *parent) {
+	if (!parent) {
+		return;
+	}
+	const auto box = new QDialog(parent);
+	box->setAttribute(Qt::WA_DeleteOnClose);
+	box->setWindowTitle(QStringLiteral("Spark — trusted Python plugins"));
+#if defined(SPARK_DESKTOP_BUILD)
+	box->resize(st::boxWideWidth * 2, st::boxMaxListHeight);
+#endif
+	const auto layout = new QVBoxLayout(box);
+	const auto warning = new QLabel(QStringLiteral("Plugins are NOT sandboxed. Enable only code you trust. Native message/app events and settings are supported; arbitrary Android UI/Xposed hooks are not."), box);
+	warning->setWordWrap(true);
+	layout->addWidget(warning);
+	const auto list = new QListWidget(box);
+	layout->addWidget(list);
+	const auto status = new QLabel(QStringLiteral("Starting portable Python…"), box);
+	status->setWordWrap(true);
+	layout->addWidget(status);
+	const auto enable = new QPushButton(QStringLiteral("Trust and enable selected plugin"), box);
+	const auto disable = new QPushButton(QStringLiteral("Disable selected plugin"), box);
+	const auto settings = new QPushButton(QStringLiteral("Selected plugin settings"), box);
+	layout->addWidget(enable);
+	layout->addWidget(disable);
+	layout->addWidget(settings);
+	enable->setEnabled(false);
+	disable->setEnabled(false);
+	settings->setEnabled(false);
+#if defined(SPARK_HAS_PLUGIN_ENGINE)
+	const auto account = host().activeAccountId();
+	const auto guard = QPointer<QDialog>(box);
+	const auto metas = std::make_shared<QVector<PluginMeta>>();
+	const auto refresh = [guard, list, status, metas] {
+		Plugins::PythonEngine::instance().requestDiscover([guard, list, status, metas](QVector<PluginMeta> discovered) {
+			if (!guard) {
+				return;
+			}
+			*metas = std::move(discovered);
+			list->clear();
+			for (const auto &meta : *metas) {
+				list->addItem(meta.name + (meta.enabled() ? QString() : QStringLiteral(" [unsupported/rejected]")));
+			}
+			status->setText(QStringLiteral("%1 discovered plugin(s); no code executes until trusted activation.").arg(metas->size()));
+		});
+	};
+	QObject::connect(enable, &QPushButton::clicked, box, [guard, list, status, metas, account] {
+		const auto row = list->currentRow();
+		if (!guard || !account || row < 0 || row >= metas->size()) {
+			return;
+		}
+		const auto meta = (*metas)[row];
+		if (!meta.enabled()) {
+			status->setText(meta.rejectionReason);
+			return;
+		}
+		if (QMessageBox::warning(guard, QStringLiteral("Trust plugin code?"),
+			QStringLiteral("This executes arbitrary Python with your process/files/network permissions. This is not a security sandbox. Enable only code you reviewed and trust."),
+			QMessageBox::Yes | QMessageBox::No, QMessageBox::No) != QMessageBox::Yes) {
+			return;
+		}
+		status->setText(QStringLiteral("Activating on Python worker…"));
+		Plugins::PythonEngine::instance().requestLoad(meta, account, [guard, status](bool ok) {
+			if (guard) {
+				status->setText(ok ? QStringLiteral("Plugin enabled.") : QStringLiteral("Plugin rejected or failed; not enabled."));
+			}
+		});
+	});
+	QObject::connect(disable, &QPushButton::clicked, box, [guard, list, status, metas] {
+		const auto row = list->currentRow();
+		if (!guard || row < 0 || row >= metas->size()) {
+			return;
+		}
+		Plugins::PythonEngine::instance().requestUnload((*metas)[row].id, [guard, status] {
+			if (guard) { status->setText(QStringLiteral("Plugin disabled.")); }
+		});
+	});
+	QObject::connect(settings, &QPushButton::clicked, box, [guard, list, metas] {
+		const auto row = list->currentRow();
+		if (guard && row >= 0 && row < metas->size()) {
+			PluginSettingsBox::Show(guard, (*metas)[row]);
+		}
+	});
+	Plugins::PythonEngine::instance().requestStart([guard, enable, disable, settings, status, refresh, account](bool ok) {
+		if (!guard) {
+			return;
+		}
+		enable->setEnabled(ok && account);
+		disable->setEnabled(ok && account);
+		settings->setEnabled(ok);
+		if (ok) {
+			refresh();
+		} else {
+			status->setText(QStringLiteral("Portable Python/SDK is unavailable or plugins are disabled."));
+		}
+	});
+#else
+	status->setText(QStringLiteral("Python plugins were not compiled in this build."));
+#endif
+	box->show();
+}
 
 } // namespace Ui
 } // namespace Spark

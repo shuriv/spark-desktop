@@ -19,12 +19,12 @@
 
 ## Что реально проверено в этой сессии
 
-1. Нет активных Ninja/CMake/Cargo/cl/link/Spark/Telegram процессов и нет фоновых jobs текущей сессии. Старые job IDs относятся к прошлой сессии.
+1. При восстановлении активных builds/jobs не было. Первый GitHub push job уже collected exit0. Новый Rust tokenizer test job `pwsh-4e17ffc62b444e18` завершился exit0 и collected; детали в [batch checkpoint](<docs/ALPHA_INTEGRATION_CHECKPOINT.md>) и [Rust log](<.buildenv/native-runtime/hf-tokenizer-tests.log>). Нативный Ninja build новых изменений ещё не запускался; source integration в процессе.
 2. [Driver предыдущей сборки](<.buildenv/native-build/implementation-build-driver.log>) содержит `Build exit=0`; [нативный лог](<.buildenv/native-build/guard-build-20261112T154133583439Z.log>) заканчивается нормальной линковкой. LTO OFF, FORCE workaround отсутствует по предыдущему guard.
 3. [Следующий проход](<.buildenv/native-build/guard-build-20261112T170311952486Z.log>) exit0, без C++ компиляции/перелинковки, но запускает Cargo utility (release cache 2.87s). Это ещё не буквально `ninja: no work to do`; надо установить причину always-run Cargo.
 4. [Новый кандидат](<dist/Spark-alpha-20261112-2158/Spark.exe>) уже staged: 277720576 bytes, SHA256 `4db4610dbab7bc94a2c8405f4c972e02019bb752a51ee2578014677d5e0891ac`. Старый [Spark.exe](<dist/Spark.exe>) сохранён; tdata не копировалось. Архив подтвердил последующий изолированный запуск exit0 без логина; [RPC-summary](<.buildenv/native-ui-test/phase2/api-rpc-summary.json>) содержит 7 `auth_loginToken` и 0 `API_ID_INVALID`. Это API-проба, не login/feature acceptance. [QR image check](<.buildenv/native-ui-test/phase1/qr-render-verification.json>) не нашёл finder patterns — визуальная QR-приёмка не доказана.
 5. Qwen/Whisper/multilingual-e5 и tokenizer лежат под `.buildenv/models/`; проверка их наличия не доказывает инференс.
-6. Root Git initialized on `main`; exact export: 88 untracked source files + 21 tracked upstream-file changes + cmake patch, [pin/hash manifest](<upstream.lock.json>). 107 staged files (~1.1 MB) passed [source-only/secret scan](<.audit/repository-safety-initial.json>), 27 Python safety/build-guard fixtures PASS. Snapshot verifier PASS. GitHub target: `shuriv/spark-desktop`, private; remote publication will be verified after create/push.
+6. Root Git initialized on `main`; exact export: 88 untracked source files + 21 tracked upstream-file changes + cmake patch, [pin/hash manifest](<upstream.lock.json>). 107 staged files (~1.1 MB) passed [source-only/secret scan](<.audit/repository-safety-initial.json>), 27 Python safety/build-guard fixtures PASS. Snapshot verifier PASS. Создан private repo [shuriv/spark-desktop](https://github.com/shuriv/spark-desktop); первый push exit0. Local HEAD и remote `refs/heads/main` совпали: `0d9bd3cca1c80a5b761c4551ee7c948719db5779`. Background push job `pwsh-ee69f099110343f8` collected, exit0.
 7. Все три Orca-backed skills (`orca-cli`, `computer-use`, `orchestration`) удалены из verified skill directories; DSH catalog обновился. Orca больше не вызывается. Не переносить его команды из старых логов в новую работу.
 
 ## Уже реализовано в прошлой сессии — требует регрессий
@@ -34,20 +34,19 @@
 ## Текущая работа / владение
 
 - `lead`: восстановление архива, checkpoint, Git/GitHub, native build coordinator, CMake/Rust/security/packaging и итоговая проверка.
-- `ai-review`: shared task-1, только read-only ревью, пишет `.audit/review-ai-20261113.md`.
-- `plugin-review`: shared task-2, только read-only ревью, пишет `.audit/review-plugins-20261113.md`.
+- `ai-review` и `plugin-review` больше не запускать: direct user reported repeated `agent-router API error (400): requested item was created under a different OpenAI resource`. Their turns were interrupted; lead takes over the unfinished read-only reviews and all implementation. This is DSH/OpenAI replay/resource routing, not a compiler error and not permission to rebuild. Accumulated messages already verified GUI future.get blocking, unkeyed translation callbacks, missing incoming index caller/account IDs, plugin lifecycle/worker host==Null, SDK/Python path mismatch and `.plugin` loader failure. Do not resume these cached worker contexts while the resource fault persists.
+- Все три Orca-backed skills (`orca-cli`, `computer-use`, `orchestration`) удалены; только native DSH tools.
 - Ни один worker не запускает сборки и не меняет product sources без новой явной disjoint assignment.
 - Один build writer; общий budget максимум два build jobs, Cargo максимум один; не менять build inputs во время активного процесса. Не удалять OBJ/PCH/deps/candidates/tdata, не использовать FORCE, не выключать фичи для сокрытия ошибок.
 
 ## Следующие действия (по порядку)
 
-1. Разобрать последние человеческие сообщения и фактический финал архива, сохранить только redacted derived notes локально.
-2. Запустить inspection [build guard](<scripts/spark_build_guard.py>) без `--build`, проверить deps/ownership и текущие доступные tests.
-3. Инициализировать безопасный source-only root repo, экспортировать точный patch/overlay actual checkout и изменённого cmake-submodule, выполнить secret/large-file scan, создать private GitHub repo и пушить checkpoint/code.
-4. Проверить staged GUI в новом изолированном workdir, без существующего tdata и без реального логина; отдельно зафиксировать QR/API результат.
-5. Получить AI/plugin review, согласовать disjoint минимальные реализации: async/cancellation, правильный tokenizer/indexing, Whisper action, plugin lifetime/SDK/Python home. Не обещать неподключённые функции.
-6. Координатором выполнить ограниченные compile/tests и один reviewed incremental native build, затем staging, GUI + no-op + функциональные проверки.
-7. Обновлять этот файл после каждого значимого этапа и перед ожиданием длинной работы; коммитить/пушить стабильные контрольные точки. Итоговая таблица разделяет implemented / compiled / exercised / incomplete.
+1. Восстановление архива, guard inspection, private GitHub repo и первый безопасный push завершены. Review tasks 1/2 переданы lead и completed; их [AI review](<.audit/review-ai-20261113.md>) и [plugin review](<.audit/review-plugins-20261113.md>) сохранены. Не возобновлять сбойных workers.
+2. Rust HF tokenizer: 126/126 tests PASS, включая actual multilingual-e5 English/Russian/Japanese contract. 3/3 storage/tokenizer/search и затем 12/12 UI/facade/plugin/runtime/upstream Debug syntax checks PASS; все jobs collected. Более поздний trust-bypass setter убран отдельным source correction. Root branch готовится к `alpha-integration` WIP push; baseline `main` сохраняется. Native application build/link/model/backend probes ещё не выполнены. [Batch checkpoint](<docs/ALPHA_INTEGRATION_CHECKPOINT.md>) и [UI changes/limits](<docs/UI_INTEGRATION.md>) — актуальные подробности.
+3. Проверить 3 новые C++ storage/tokenizer/search TUs узким Debug syntax pass, затем добавить async/cancellation facade и owning-account/draft-safe UI, реальные incoming/edit index seams и native Whisper action.
+4. Исправить portable trusted Python lifecycle/SDK/Python home и read-only account-scoped message/app/menu dispatch. Проверить synthetic plugins без доступа к реальным accounts.
+5. Координатором выполнить реальные native backend/model/crypto/search probes, один reviewed incremental native application build и отдельное staging. Проверить изолированный GUI/API без логина, Qt responsiveness/cancellation и отсутствие C++ rebuild/relink на следующем проходе.
+6. Регулярно экспортировать актуальные исходники и проверять секреты перед commit/push, сохраняя статус WIP vs verified. Старые EXE и account data не перезаписывать. Итоговая таблица разделяет implemented / compiled / exercised / incomplete.
 
 ## Возобновление другим агентом
 

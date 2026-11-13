@@ -92,6 +92,13 @@ public:
 	void unloadAll();
 	[[nodiscard]] QVector<PluginMeta> loadedPlugins() const;
 	void dispatchAppEvent(int appEvent);
+	void requestStart(std::function<void(bool)> done = {});
+	void requestDiscover(std::function<void(QVector<PluginMeta>)> done);
+	void requestLoad(PluginMeta meta, AccountId accountId, std::function<void(bool)> done);
+	void requestUnload(QString id, std::function<void()> done = {});
+	void notifyMessage(const MessageSnapshot &snapshot);
+	void accountAttached(AccountId accountId);
+	void accountDetached(AccountId accountId);
 
 	// Runs `python -m pip install --target <site-packages> <reqs>` on an
 	// AsyncQueue worker (never on the GUI thread, never holding the GIL),
@@ -168,6 +175,7 @@ private:
 
 	struct Loaded {
 		PluginMeta meta;
+		AccountId accountId = 0;
 		pybind11::object module;
 		pybind11::object instance;
 	};
@@ -178,7 +186,8 @@ private:
 	std::unique_ptr<AsyncQueue> _ioQueue;
 
 	mutable std::mutex _stateMutex;
-	std::unordered_map<QString, Loaded> _loaded;            // py objects touched only under GIL
+	std::unordered_map<QString, Loaded> _loaded;
+	std::vector<AccountId> _liveAccounts;
 	mutable std::unordered_map<QString, std::deque<QString>> _logs; // guarded by _stateMutex
 	std::atomic<bool> _running{ false };
 };

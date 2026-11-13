@@ -112,8 +112,9 @@ CREATE VIRTUAL TABLE IF NOT EXISTS spark_msg_fts USING fts5(
 // sqlite3_auto_extension(). Kept separate so a build without sqlite-vec can
 // still open the core archive successfully.
 inline constexpr std::string_view kVectorTables = R"sql(
-CREATE VIRTUAL TABLE IF NOT EXISTS spark_msg_vec USING vec0(
+CREATE VIRTUAL TABLE IF NOT EXISTS spark_msg_vec_accounts USING vec0(
     msg_rowid INTEGER PRIMARY KEY,
+    account_id INTEGER PARTITION KEY,
     peer_id INTEGER PARTITION KEY,
     embedding int8[384] distance_metric=cosine
 );
@@ -128,6 +129,7 @@ inline constexpr std::string_view kTableNames[] = {
 	"spark_archive_meta",
 	"spark_msg_index",
 	"spark_msg_vec",
+	"spark_msg_vec_accounts",
 	"spark_msg_fts",
 };
 

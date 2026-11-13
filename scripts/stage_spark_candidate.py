@@ -48,12 +48,22 @@ def main(argv=None):
         ignore=shutil.ignore_patterns('site-packages', '__pycache__', 'test', 'tests'))
     if (python_source / 'DLLs').is_dir():
         shutil.copytree(python_source / 'DLLs', python_target / 'DLLs')
-    for filename in ('python311.dll', 'python3.dll', 'LICENSE.txt'):
+    for filename in ('python.exe', 'pythonw.exe', 'python311.dll', 'python3.dll', 'LICENSE.txt'):
         if (python_source / filename).is_file():
             shutil.copy2(python_source / filename, python_target / filename)
     sdk = build / 'spark_sdk'
-    if sdk.is_dir() and not (runtime / 'spark_sdk').exists():
+    if not sdk.is_dir():
+        sdk = build / 'bin/spark_sdk'
+    if not sdk.is_dir():
+        sdk = ROOT / '.buildenv/tdesktop/Telegram/SourceFiles/spark/plugins/python_sdk'
+    if not (sdk / 'base_plugin.py').is_file():
+        print('Required Spark SDK is missing; candidate not accepted.')
+        return 2
+    if not (runtime / 'spark_sdk').exists():
         shutil.copytree(sdk, runtime / 'spark_sdk', ignore=shutil.ignore_patterns('__pycache__'))
+    if not (python_target / 'python.exe').is_file() or not (python_target / 'Lib/encodings/__init__.py').is_file():
+        print('Portable CPython runtime is incomplete; candidate not accepted.')
+        return 2
     models = ROOT / '.buildenv/models'
     if (models / 'models-verified.json').is_file():
         shutil.copytree(models, runtime / 'models', ignore=shutil.ignore_patterns('*.download'))

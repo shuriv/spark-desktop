@@ -26,6 +26,7 @@ public:
 	// peerFilter == 0 searches every chat; otherwise only that peer's partition
 	// is queried. Returns at most `limit` hits sorted by fused score desc.
 	[[nodiscard]] QVector<SearchHit> search(
+		AccountId accountId,
 		const QString &query,
 		int limit,
 		PeerId peerFilter);
@@ -46,6 +47,7 @@ private:
 	std::unique_ptr<Impl> _impl;
 
 	[[nodiscard]] QVector<SearchHit> runSearch(
+		AccountId accountId,
 		const QString &query,
 		int limit,
 		PeerId peerFilter);

@@ -579,16 +579,15 @@ void addNativeHelpers(py::module_ &m) {
 		[]() -> std::string { return std::string(kSparkSdkVersion); });
 
 	m.def("_native_active_account", []() -> std::int64_t {
-		return static_cast<std::int64_t>(Spark::host().activeAccountId());
+		return Spark::Plugins::nativeContextAccount();
 	});
 	m.def("_native_active_peer", []() -> std::int64_t {
-		return static_cast<std::int64_t>(Spark::host().activePeerId());
+		return Spark::Plugins::nativeContextPeer();
 	});
 	m.def("_native_accounts", []() -> std::vector<std::int64_t> {
-		std::vector<std::int64_t> accounts;
-		accounts.push_back(
-			static_cast<std::int64_t>(Spark::host().activeAccountId()));
-		return accounts;
+		const auto accountId = Spark::Plugins::nativeContextAccount();
+		return accountId ? std::vector<std::int64_t>{ accountId }
+			: std::vector<std::int64_t>{};
 	});
 
 	m.def("_native_read_file",
@@ -641,6 +640,24 @@ PYBIND11_EMBEDDED_MODULE(hook_utils, m) {
 namespace Spark {
 namespace Plugins {
 
+namespace {
+thread_local AccountId ContextAccount = 0;
+thread_local PeerId ContextPeer = 0;
+}
+
+void setNativeContext(AccountId accountId, PeerId peerId) {
+	ContextAccount = accountId;
+	ContextPeer = peerId;
+}
+
+AccountId nativeContextAccount() {
+	return ContextAccount;
+}
+
+PeerId nativeContextPeer() {
+	return ContextPeer;
+}
+
 QString nativeGetSetting(
 		const QString &pluginId,
 		const QString &key,
@@ -675,6 +692,22 @@ void registerEmbeddedModules() {
 
 	// Synthetic java / java.jclass package (Profile B imports). Idempotent.
 	py::exec(kJavaShimSource);
+}
+
+void removePluginMenus(const QString &pluginId) {
+	if (!Py_IsInitialized()) {
+		return;
+	}
+	py::gil_scoped_acquire gil;
+	const auto base = py::module_::import("base_plugin");
+	const auto registry = base.attr("_menu_registry").cast<py::dict>();
+	py::list remove;
+	for (const auto &entry : registry) {
+		if (entry.second.cast<py::dict>()["plugin_id"].cast<std::string>() == pluginId.toStdString()) {
+			remove.append(entry.first);
+		}
+	}
+	for (const auto &key : remove) { registry.attr("__delitem__")(key); }
 }
 
 QVector<RegisteredMenuItem> registeredMenuItems() {

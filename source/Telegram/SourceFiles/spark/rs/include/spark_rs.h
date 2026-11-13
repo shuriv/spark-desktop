@@ -60,6 +60,8 @@ void spark_rs_init_runtime(void);
 char *spark_rs_sanitize_url(const char *url);
 char *spark_rs_strip_watermarks(const char *text);
 char *spark_rs_scan_plugin(const char *source, const char *path);
+char *spark_rs_tokenize(const char *path, const char *text,
+                        std::int64_t max_length);
 char *spark_rs_embed_texts(const char *texts_json);
 char *spark_rs_diff_revisions(const char *old_text, const char *new_text);
 void spark_rs_ring_put(const char *snapshot_json);

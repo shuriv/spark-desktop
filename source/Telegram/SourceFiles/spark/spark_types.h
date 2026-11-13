@@ -125,10 +125,13 @@ using Embedding = std::vector<std::int8_t>; // int8[384], cosine, sqlite-vec vec
 struct EmbeddingRecord {
 	RowId msgRowId = 0;
 	PeerId peerId = 0;
-	Embedding embedding; // exactly kEmbeddingDimensions entries
+	Embedding embedding;
+	AccountId accountId = 0;
 
 	[[nodiscard]] bool valid() const noexcept {
 		return msgRowId != 0
+			&& accountId != 0
+			&& peerId != 0
 			&& embedding.size() == kEmbeddingDimensions;
 	}
 };
@@ -138,6 +141,8 @@ struct FtsRecord {
 	PeerId peerId = 0;
 	MsgId msgId = 0;
 	QString textPlain;
+	AccountId accountId = 0;
+	TopicRootId topicRootId = kNoTopic;
 };
 
 enum class SearchSource {
@@ -154,6 +159,8 @@ struct SearchHit {
 	int vectorRank = 0;
 	int lexicalRank = 0;
 	SearchSource source = SearchSource::Lexical;
+	AccountId accountId = 0;
+	TopicRootId topicRootId = kNoTopic;
 
 	[[nodiscard]] bool operator<(const SearchHit &other) const noexcept {
 		return score > other.score; // descending score for std::sort

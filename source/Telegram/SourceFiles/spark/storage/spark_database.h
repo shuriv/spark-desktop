@@ -198,12 +198,17 @@ public:
 	// Force a coalesced transaction now (used before queries and on shutdown).
 	void flush();
 	[[nodiscard]] bool hasPending() const;
+	[[nodiscard]] bool acceptsWork() const {
+		return _accepting.load(std::memory_order_acquire)
+			&& !_suspended.load(std::memory_order_acquire);
+	}
 
 	// Streamer / Panic hotkey (Module E.4): flush, wipe every in-memory
 	// artifact and close the database. Writes are dropped while unmounted.
 	void unmount();
 	void remount();
 	[[nodiscard]] bool isMounted() const;
+	[[nodiscard]] bool waitForMount(std::chrono::milliseconds timeout);
 
 private:
 	StorageQueue() = default;

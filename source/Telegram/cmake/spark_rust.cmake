@@ -103,7 +103,7 @@ target_include_directories(spark_rs_deps INTERFACE "${SPARK_RS_DIR}/include")
 target_link_libraries(spark_rs_deps INTERFACE external_tdesktop_rust_native)
 
 set(SPARK_RUNTIME_ROOTS
-  spark_native_runtime_version spark_rs_init_runtime spark_rs_sanitize_url
+  spark_native_runtime_version spark_rs_init_runtime spark_rs_tokenize spark_rs_sanitize_url
   spark_rs_strip_watermarks spark_rs_scan_plugin spark_rs_embed_texts
   spark_rs_diff_revisions spark_rs_ring_put spark_rs_ring_take
   spark_rs_rrf_fuse spark_rs_free_string)

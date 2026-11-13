@@ -467,7 +467,7 @@ index 6d4de8b..c4fc8c8 100644
  		reloadUnreadCountIfNeeded();
  	})).send();
 diff --git a/Telegram/SourceFiles/data/data_session.cpp b/Telegram/SourceFiles/data/data_session.cpp
-index e1e0971..24084f8 100644
+index e1e0971..a4031e8 100644
 --- a/Telegram/SourceFiles/data/data_session.cpp
 +++ b/Telegram/SourceFiles/data/data_session.cpp
 @@ -96,6 +96,27 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
@@ -519,7 +519,7 @@ index e1e0971..24084f8 100644
  	const auto peerId = peerFromMTP(data.vpeer());
  	if (!peerId) {
  		return;
-@@ -3072,6 +3107,18 @@ void Session::updateEditedMessage(const MTPMessage &data) {
+@@ -3072,17 +3107,56 @@ void Session::updateEditedMessage(const MTPMessage &data) {
  	if (existing->isLocalUpdateMedia() && data.type() == mtpc_message) {
  		updateExistingMessage(data.c_message());
  	}
@@ -538,7 +538,12 @@ index e1e0971..24084f8 100644
  	data.match([](const MTPDmessageEmpty &) {
  	}, [&](const MTPDmessageService &data) {
  		existing->applyEdition(data);
-@@ -3083,6 +3130,32 @@ void Session::updateEditedMessage(const MTPMessage &data) {
+ 	}, [&](const auto &data) {
+ 		existing->applyEdition(HistoryMessageEdition(_session, data));
+ 	});
++	Spark::AntiDeleteController::instance().onItemReceived(existing);
+ }
+ 
  void Session::processMessages(
  		const QVector<MTPMessage> &data,
  		NewMessageType type) {
@@ -571,7 +576,7 @@ index e1e0971..24084f8 100644
  	auto indices = base::flat_map<uint64, int>();
  	for (int i = 0, l = data.size(); i != l; ++i) {
  		const auto &message = data[i];
-@@ -3098,10 +3171,18 @@ void Session::processMessages(
+@@ -3098,10 +3172,18 @@ void Session::processMessages(
  		indices.emplace((uint64(uint32(id.bare)) << 32) | uint64(i), i);
  	}
  	for (const auto &[position, index] : indices) {
@@ -594,7 +599,7 @@ index e1e0971..24084f8 100644
  	}
  }
  
-@@ -3361,6 +3442,34 @@ void Session::processMessagesDeleted(
+@@ -3361,6 +3443,34 @@ void Session::processMessagesDeleted(
  			affected->unknownMessageDeleted(messageId.v);
  		}
  	}
@@ -629,7 +634,7 @@ index e1e0971..24084f8 100644
  	if (!toDestroy.empty()) {
  		notifyItemsAboutToBeDestroyed(toDestroy);
  		for (const auto &item : toDestroy) {
-@@ -3375,6 +3484,24 @@ void Session::processMessagesDeleted(
+@@ -3375,6 +3485,24 @@ void Session::processMessagesDeleted(
  }
  
  void Session::processNonChannelMessagesDeleted(const QVector<MTPint> &data) {
@@ -654,7 +659,7 @@ index e1e0971..24084f8 100644
  	Tgw::ClearNonChannelStorage(_session, data);
  	auto toDestroy = std::vector<not_null<HistoryItem*>>();
  	auto historiesToCheck = base::flat_set<not_null<History*>>();
-@@ -3398,6 +3525,132 @@ void Session::processNonChannelMessagesDeleted(const QVector<MTPint> &data) {
+@@ -3398,6 +3526,132 @@ void Session::processNonChannelMessagesDeleted(const QVector<MTPint> &data) {
  	}
  }
  
@@ -787,6 +792,16 @@ index e1e0971..24084f8 100644
  void Session::removeDependencyMessage(not_null<HistoryItem*> item) {
  	const auto i = _dependentMessages.find(item);
  	if (i != end(_dependentMessages)) {
+@@ -3633,6 +3887,9 @@ HistoryItem *Session::addNewMessage(
+ 	if (type == NewMessageType::Unread) {
+ 		CheckForSwitchInlineButton(result);
+ 	}
++	if (result && IsServerMsgId(result->id)) {
++		Spark::AntiDeleteController::instance().onItemReceived(result);
++	}
+ 	return result;
+ }
+ 
 diff --git a/Telegram/SourceFiles/data/data_session.h b/Telegram/SourceFiles/data/data_session.h
 index 9bb5d92..47f4640 100644
 --- a/Telegram/SourceFiles/data/data_session.h
@@ -908,6 +923,48 @@ index f384c2d..6deb704 100644
  	explicit Stories(not_null<Session*> owner);
  	~Stories();
  
+diff --git a/Telegram/SourceFiles/history/history_inner_widget.cpp b/Telegram/SourceFiles/history/history_inner_widget.cpp
+index 78c2bf8..a00a00a 100644
+--- a/Telegram/SourceFiles/history/history_inner_widget.cpp
++++ b/Telegram/SourceFiles/history/history_inner_widget.cpp
+@@ -7,6 +7,10 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
+ */
+ #include "history/history_inner_widget.h"
+ 
++#include "spark/spark_host.h"
++#include "spark/spark_settings.h"
++#include "spark/ui/command_palette_box.h"
++
+ #include "api/api_polls.h"
+ #include "chat_helpers/stickers_emoji_pack.h"
+ #include "core/application.h"
+@@ -3907,6 +3911,26 @@ void HistoryInner::showContextMenu(QContextMenuEvent *e, bool showFromTouch) {
+ 			_controller);
+ 	}
+ 
++	if (leaderOrSelf && !Spark::SparkSettings::streamerMode()) {
++		const auto accountId = static_cast<Spark::AccountId>(leaderOrSelf->history()->session().userId().bare);
++		const auto peerId = static_cast<Spark::PeerId>(leaderOrSelf->history()->peer->id.value);
++		const auto msgId = static_cast<Spark::MsgId>(leaderOrSelf->id.bare);
++		_menu->addAction(QStringLiteral("View Edit && Delete History"),
++			crl::guard(this, [accountId, peerId, msgId] {
++				Spark::host(accountId).showRevisionsBox(peerId, msgId);
++			}));
++		const auto media = leaderOrSelf->media();
++		const auto document = media ? media->document() : nullptr;
++		if (document && document->isVoiceMessage()) {
++			const auto path = document->filepath(true);
++			if (!path.isEmpty()) {
++				_menu->addAction(QStringLiteral("Transcribe locally with Whisper"),
++					crl::guard(this, [this, accountId, path] {
++						Spark::Ui::ShowLocalTranscription(window(), accountId, path);
++					}));
++			}
++		}
++	}
+ 	if (!_menu->empty() && rateTranscriptionItem) {
+ 		_menu->insertAction(0, base::make_unique_q<Menu::RateTranscribe>(
+ 			_menu,
 diff --git a/Telegram/SourceFiles/history/history_item.h b/Telegram/SourceFiles/history/history_item.h
 index 95220ab..f074686 100644
 --- a/Telegram/SourceFiles/history/history_item.h
@@ -1063,22 +1120,24 @@ index c708665..960e844 100644
  		return;
  	}
 diff --git a/Telegram/SourceFiles/history/view/history_view_list_widget.cpp b/Telegram/SourceFiles/history/view/history_view_list_widget.cpp
-index c0e8d04..5163c0f 100644
+index c0e8d04..da6a5e6 100644
 --- a/Telegram/SourceFiles/history/view/history_view_list_widget.cpp
 +++ b/Telegram/SourceFiles/history/view/history_view_list_widget.cpp
-@@ -110,6 +110,11 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
+@@ -110,6 +110,13 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
  #include <QtWidgets/QApplication>
  #include <QtCore/QMimeData>
  
 +// Spark includes
 +#include "spark/spark_host.h"
 +#include "spark/spark_types.h"
++#include "spark/spark_settings.h"
++#include "spark/ui/command_palette_box.h"
 +
 +
  namespace HistoryView {
  namespace {
  
-@@ -4455,6 +4460,7 @@ void ListWidget::contextMenuEvent(QContextMenuEvent *e) {
+@@ -4455,6 +4462,7 @@ void ListWidget::contextMenuEvent(QContextMenuEvent *e) {
  }
  
  void ListWidget::showContextMenu(QContextMenuEvent *e, bool showFromTouch) {
@@ -1086,7 +1145,7 @@ index c0e8d04..5163c0f 100644
  	if (!controllerOrNull()) {
  		// Every entry of this menu needs a window, like in the chat preview.
  		return;
-@@ -4604,6 +4610,23 @@ void ListWidget::showContextMenu(QContextMenuEvent *e, bool showFromTouch) {
+@@ -4604,6 +4612,32 @@ void ListWidget::showContextMenu(QContextMenuEvent *e, bool showFromTouch) {
  				_overState));
  
  	_menu = FillContextMenu(this, request);
@@ -1094,16 +1153,25 @@ index c0e8d04..5163c0f 100644
 +	// Spark A.2: expose the archived edit/delete history for the message
 +	// under the cursor. `overItem` is the item showContextMenu() already
 +	// resolved; ListWidget has no `_element` member in this revision.
-+	if (overItem) {
-+		const auto sparkPeerId = static_cast<Spark::PeerId>(
-+			overItem->history()->peer->id.value);
-+		const auto sparkMsgId = static_cast<Spark::MsgId>(
-+			overItem->id.bare);
-+		_menu->addAction(
-+			QStringLiteral("View Edit && Delete History"),
-+			[sparkPeerId, sparkMsgId] {
-+				Spark::host().showRevisionsBox(sparkPeerId, sparkMsgId);
-+			});
++	if (overItem && !Spark::SparkSettings::streamerMode()) {
++		const auto accountId = static_cast<Spark::AccountId>(overItem->history()->session().userId().bare);
++		const auto peerId = static_cast<Spark::PeerId>(overItem->history()->peer->id.value);
++		const auto msgId = static_cast<Spark::MsgId>(overItem->id.bare);
++		_menu->addAction(QStringLiteral("View Edit && Delete History"),
++			crl::guard(this, [accountId, peerId, msgId] {
++				Spark::host(accountId).showRevisionsBox(peerId, msgId);
++			}));
++		const auto media = overItem->media();
++		const auto document = media ? media->document() : nullptr;
++		if (document && document->isVoiceMessage()) {
++			const auto path = document->filepath(true);
++			if (!path.isEmpty()) {
++				_menu->addAction(QStringLiteral("Transcribe locally with Whisper"),
++					crl::guard(this, [this, accountId, path] {
++						Spark::Ui::ShowLocalTranscription(window(), accountId, path);
++					}));
++			}
++		}
 +	}
 +// Spark END: list-widget-context-menu
 +

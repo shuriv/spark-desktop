@@ -35,6 +35,10 @@ inline constexpr int kAppResume = 3;
 
 // Callable on the interpreter thread (GIL held). Idempotent.
 void registerEmbeddedModules();
+void setNativeContext(AccountId accountId, PeerId peerId);
+[[nodiscard]] AccountId nativeContextAccount();
+[[nodiscard]] PeerId nativeContextPeer();
+void removePluginMenus(const QString &pluginId);
 
 // A C++-native description of a menu item registered by a plugin. The Python
 // callback itself lives in the embedded module's registry (keyed by `handle`)

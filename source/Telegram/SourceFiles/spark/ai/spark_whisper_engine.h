@@ -40,7 +40,8 @@ public:
 
 	// Decode `path` (any container FFmpeg understands) to 16 kHz mono PCM and
 	// transcribe. Both stages execute on the worker, off the GUI thread.
-	[[nodiscard]] QString transcribeFile(const QString &path);
+	[[nodiscard]] QString transcribeFile(const QString &path,
+		std::function<bool()> cancelled = {});
 
 	// Transcribe an already-decoded 16 kHz mono float32 PCM buffer.
 	[[nodiscard]] QString transcribePcm(const QVector<float> &pcm16kMono);
@@ -48,7 +49,8 @@ public:
 	// FFmpeg decode helper - public so the UI can show a waveform preview and
 	// so the hidden-module C ABI can reuse it. Still runs off the GUI thread
 	// when called through transcribeFile().
-	[[nodiscard]] static QVector<float> decodeToPcm16kMono(const QString &path);
+	[[nodiscard]] static QVector<float> decodeToPcm16kMono(const QString &path,
+		std::function<bool()> cancelled = {});
 
 private:
 	WhisperEngine();
@@ -61,10 +63,12 @@ private:
 
 	[[nodiscard]] QString runTranscribePcm(
 		const QVector<float> &pcm16kMono,
-		const QString &modelPath);
+		const QString &modelPath,
+		std::function<bool()> cancelled = {});
 	[[nodiscard]] QString runTranscribeFile(
 		const QString &path,
-		const QString &modelPath);
+		const QString &modelPath,
+		std::function<bool()> cancelled = {});
 };
 
 } // namespace Spark

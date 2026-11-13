@@ -201,6 +201,28 @@ pub extern "C" fn spark_rs_scan_plugin(
 }
 
 #[no_mangle]
+pub extern "C" fn spark_rs_tokenize(
+    path: *const c_char,
+    text: *const c_char,
+    max_length: i64,
+) -> *mut c_char {
+    std::panic::catch_unwind(|| {
+        let path = unsafe { cstr_to_string(path) };
+        let text = unsafe { cstr_to_string(text) };
+        let Some(max_length) = usize::try_from(max_length).ok() else {
+            return std::ptr::null_mut();
+        };
+        let Ok(encoded) = crate::hf_tokenizer::encode(&path, &text, max_length) else {
+            return std::ptr::null_mut();
+        };
+        match serde_json::to_string(&encoded) {
+            Ok(json) => to_cstring(json),
+            Err(_) => std::ptr::null_mut(),
+        }
+    }).unwrap_or(std::ptr::null_mut())
+}
+
+#[no_mangle]
 pub extern "C" fn spark_rs_embed_texts(texts_json: *const c_char) -> *mut c_char {
     let s = unsafe { cstr_to_string(texts_json) };
     let texts: Vec<String> = serde_json::from_str(&s).unwrap_or_default();

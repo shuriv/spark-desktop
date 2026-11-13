@@ -9,6 +9,13 @@
 // Every Ort::Session::Run executes on EmbeddingEngine::Impl::worker.
 #include "spark/ai/spark_embedding_engine.h"
 
+#if defined(SPARK_HAS_SPARK_RS) && SPARK_HAS_SPARK_RS
+#include "spark/rs/include/spark_rs.h"
+#endif
+
+#include <QtCore/QJsonArray>
+#include <QtCore/QJsonDocument>
+#include <QtCore/QJsonObject>
 #include <QtCore/QByteArray>
 #include <QtCore/QDir>
 #include <QtCore/QFile>
@@ -60,46 +67,47 @@
 namespace Spark {
 namespace {
 
-constexpr int kClsId = 101;
-constexpr int kSepId = 102;
-constexpr int kPadId = 0;
-constexpr int kUnkId = 100;
+constexpr int kPadId = 1;
 constexpr int kMaxSeqLen = 512;
-constexpr int kHashVocabSize = 30000;
 
-[[nodiscard]] std::uint64_t Fnv1a64(const QString &text) noexcept {
-	std::uint64_t hash = 0xCBF29CE484222325ULL;
-	const QByteArray utf8 = text.toUtf8();
-	for (char c : utf8) {
-		hash ^= static_cast<unsigned char>(c);
-		hash *= 0x100000001B3ULL;
+[[nodiscard]] EmbeddingEngine::Tokenized TokenizeFile(
+		const QString &path,
+		const QString &text) {
+	EmbeddingEngine::Tokenized result;
+#if defined(SPARK_HAS_SPARK_RS) && SPARK_HAS_SPARK_RS
+	const auto pathBytes = path.toUtf8();
+	const auto textBytes = text.toUtf8();
+	auto raw = spark_rs_tokenize(
+		pathBytes.constData(), textBytes.constData(), kMaxSeqLen);
+	if (!raw) {
+		return result;
 	}
-	return hash;
-}
-
-// Basic tokenizer: lowercase, split on whitespace and punctuation into word
-// pieces. Multilingual text keeps its non-ASCII code points intact.
-[[nodiscard]] QStringList BasicSplit(const QString &text) {
-	QStringList words;
-	QString current;
-	const auto flush = [&]() {
-		if (!current.isEmpty()) {
-			words.push_back(current);
-			current.clear();
-		}
-	};
-	for (const QChar ch : text) {
-		if (ch.isSpace()) {
-			flush();
-		} else if (ch.isPunct() || ch.isSymbol()) {
-			flush();
-			words.push_back(QString(ch));
-		} else {
-			current.push_back(ch.toLower());
-		}
+	const auto document = QJsonDocument::fromJson(QByteArray(raw));
+	spark_rs_free_string(raw);
+	if (!document.isObject()) {
+		return result;
 	}
-	flush();
-	return words;
+	const auto object = document.object();
+	const auto ids = object.value(QStringLiteral("input_ids")).toArray();
+	const auto mask = object.value(QStringLiteral("attention_mask")).toArray();
+	const auto types = object.value(QStringLiteral("token_type_ids")).toArray();
+	if (ids.isEmpty() || ids.size() > kMaxSeqLen
+		|| ids.size() != mask.size() || ids.size() != types.size()) {
+		return result;
+	}
+	for (auto i = 0; i < ids.size(); ++i) {
+		const auto id = ids[i].toInteger(-1);
+		const auto attention = mask[i].toInteger(-1);
+		const auto type = types[i].toInteger(-1);
+		if (id < 0 || id >= 250002 || attention != 1 || type != 0) {
+			return {};
+		}
+		result.inputIds.push_back(id);
+		result.attentionMask.push_back(attention);
+		result.tokenTypeIds.push_back(type);
+	}
+#endif
+	return result;
 }
 
 [[nodiscard]] Embedding Quantize(
@@ -177,13 +185,8 @@ struct EmbeddingEngine::Impl {
 	AsyncQueue worker;
 	mutable std::mutex mutex;
 	QString modelPath;
+	QString tokenizerPath;
 	bool loaded = false;
-	bool hasVocab = false;
-	QHash<QString, int> vocab;
-	int unkId = kUnkId;
-	int clsId = kClsId;
-	int sepId = kSepId;
-	int padId = kPadId;
 	int dims = static_cast<int>(kEmbeddingDimensions);
 #if SPARK_ONNX_ACTIVE
 	std::unique_ptr<Ort::Env> env;
@@ -228,42 +231,14 @@ bool EmbeddingEngine::loadModel(const QString &path) {
 		if (resolved.isEmpty() || !QFile::exists(resolved)) {
 			return false;
 		}
-		// ---- Vocab (sibling vocab.txt, WordPiece style) -------------------
-		impl->vocab.clear();
-		impl->hasVocab = false;
-		impl->unkId = kUnkId;
-		impl->clsId = kClsId;
-		impl->sepId = kSepId;
-		impl->padId = kPadId;
-		const QFileInfo modelInfo(resolved);
-		const QString vocabPath =
-			modelInfo.absolutePath() + QStringLiteral("/vocab.txt");
-		if (QFile::exists(vocabPath)) {
-			QFile vocabFile(vocabPath);
-			if (vocabFile.open(QIODevice::ReadOnly | QIODevice::Text)) {
-				QTextStream stream(&vocabFile);
-				stream.setEncoding(QStringConverter::Utf8);
-				int id = 0;
-				while (!stream.atEnd()) {
-					const QString token = stream.readLine();
-					if (token.isEmpty()) {
-						++id;
-						continue;
-					}
-					impl->vocab.insert(token, id);
-					if (token == QLatin1String("[UNK]")) {
-						impl->unkId = id;
-					} else if (token == QLatin1String("[CLS]")) {
-						impl->clsId = id;
-					} else if (token == QLatin1String("[SEP]")) {
-						impl->sepId = id;
-					} else if (token == QLatin1String("[PAD]")) {
-						impl->padId = id;
-					}
-					++id;
-				}
-				impl->hasVocab = !impl->vocab.empty();
-			}
+		impl->tokenizerPath = QFileInfo(resolved).absolutePath()
+			+ QStringLiteral("/tokenizer.json");
+		const auto tokenProbe = TokenizeFile(
+			impl->tokenizerPath, QStringLiteral("query: Spark"));
+		if (tokenProbe.inputIds.size() < 3
+			|| tokenProbe.inputIds.front() != 0
+			|| tokenProbe.inputIds.back() != 2) {
+			return false;
 		}
 
 		// ---- Exact spec ORT init ------------------------------------------
@@ -367,70 +342,12 @@ bool EmbeddingEngine::ready() const {
 }
 
 EmbeddingEngine::Tokenized EmbeddingEngine::tokenize(const QString &text) const {
-	Tokenized result;
-	result.inputIds.push_back(kClsId);
-	result.attentionMask.push_back(1);
-	result.tokenTypeIds.push_back(0);
-
-	const std::lock_guard lock(_impl->mutex);
-	const auto &vocab = _impl->vocab;
-	const bool hasVocab = _impl->hasVocab;
-	const int unkId = _impl->unkId;
-
-	for (const QString &word : BasicSplit(text)) {
-		if (static_cast<int>(result.inputIds.size()) >= kMaxSeqLen - 1) {
-			break;
-		}
-		if (!hasVocab) {
-			// Deterministic hash fallback: stable ids in [1, kHashVocabSize).
-			const int id = 1 + static_cast<int>(
-				Fnv1a64(word) % static_cast<std::uint64_t>(kHashVocabSize - 1));
-			result.inputIds.push_back(id);
-			result.attentionMask.push_back(1);
-			result.tokenTypeIds.push_back(0);
-			continue;
-		}
-		// WordPiece: longest-match-first prefix, "##" continuation prefix.
-		const int size = word.size();
-		int start = 0;
-		bool unkWholeWord = false;
-		while (start < size) {
-			int end = size;
-			int matched = -1;
-			while (start < end) {
-				QString sub = word.mid(start, end - start);
-				if (start > 0) {
-					sub.prepend(QLatin1String("##"));
-				}
-				const auto it = vocab.constFind(sub);
-				if (it != vocab.constEnd()) {
-					matched = it.value();
-					break;
-				}
-				--end;
-			}
-			if (matched < 0) {
-				unkWholeWord = true;
-				break;
-			}
-			result.inputIds.push_back(matched);
-			result.attentionMask.push_back(1);
-			result.tokenTypeIds.push_back(0);
-			start = end;
-			if (static_cast<int>(result.inputIds.size()) >= kMaxSeqLen - 1) {
-				break;
-			}
-		}
-		if (unkWholeWord) {
-			result.inputIds.push_back(unkId);
-			result.attentionMask.push_back(1);
-			result.tokenTypeIds.push_back(0);
-		}
+	QString path;
+	{
+		const auto lock = std::lock_guard(_impl->mutex);
+		path = _impl->tokenizerPath;
 	}
-	result.inputIds.push_back(_impl->sepId);
-	result.attentionMask.push_back(1);
-	result.tokenTypeIds.push_back(0);
-	return result;
+	return path.isEmpty() ? Tokenized{} : TokenizeFile(path, text);
 }
 
 Embedding EmbeddingEngine::compute(const QString &text) {

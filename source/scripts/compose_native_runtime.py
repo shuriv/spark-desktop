@@ -27,7 +27,8 @@ def compose(spark_manifest: Path, upstream_manifest: Path, output: Path, sqlciph
             raise ValueError(f'library source missing for {package}')
     spark_path = json.dumps(spark_manifest.parent.as_posix())
     upstream_path = json.dumps(upstream_manifest.parent.as_posix())
-    sqlite_feature = ', features = ["sqlcipher"]' if sqlcipher else ''
+    features = ['hf-tokenizer'] + (['sqlcipher'] if sqlcipher else [])
+    sqlite_feature = ', features = ' + json.dumps(features)
     manifest_text = (
         '[package]\n'
         'name = "spark_native_runtime"\n'

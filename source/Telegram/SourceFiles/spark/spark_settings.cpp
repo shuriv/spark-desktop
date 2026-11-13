@@ -1,5 +1,6 @@
 #include "spark/spark_settings.h"
 
+#include <QtCore/QCoreApplication>
 #include <QtCore/QDir>
 #include <QtCore/QFileInfo>
 #include <QtCore/QMutex>
@@ -17,13 +18,29 @@ namespace {
 constexpr auto kGroup = "SparkDesktop";
 
 QString AbsoluteAppData() {
-	const auto root = QStandardPaths::writableLocation(
-		QStandardPaths::AppDataLocation);
+	const auto overridden = qEnvironmentVariable("SPARK_PROFILE_DIR");
+	const auto root = overridden.isEmpty()
+		? QStandardPaths::writableLocation(QStandardPaths::AppDataLocation)
+		: overridden;
 	const auto path = QFileInfo(root).isAbsolute()
-		? root
-		: QDir::current().absoluteFilePath(root);
+		? root : QDir::current().absoluteFilePath(root);
 	QDir().mkpath(path + QStringLiteral("/SparkDesktop/tdata"));
 	return path + QStringLiteral("/SparkDesktop");
+}
+
+QString SettingsFile() {
+	if (!qEnvironmentVariable("SPARK_PROFILE_DIR").isEmpty()) {
+		return AbsoluteAppData() + QStringLiteral("/settings.ini");
+	}
+	return QSettings(QSettings::IniFormat, QSettings::UserScope,
+		QStringLiteral("SparkDesktop"), QStringLiteral("Spark")).fileName();
+}
+
+QString ModelFile(const QString &name) {
+	const auto packaged = QCoreApplication::applicationDirPath()
+		+ QStringLiteral("/spark_runtime/models/") + name;
+	return QFileInfo::exists(packaged) ? packaged
+		: AbsoluteAppData() + QStringLiteral("/models/") + name;
 }
 
 } // namespace
@@ -34,8 +51,7 @@ struct SparkSettings::State {
 	rpl::event_stream<QString> changes;
 	std::unordered_map<PeerId, GhostSubModes> peerOverrides;
 
-	State() : store(QSettings::IniFormat, QSettings::UserScope,
-		QStringLiteral("SparkDesktop"), QStringLiteral("Spark")) {
+	State() : store(SettingsFile(), QSettings::IniFormat) {
 		store.beginGroup(QString::fromUtf8(kGroup));
 		const auto size = store.beginReadArray(QStringLiteral("GhostPeerOverrides"));
 		for (auto i = 0; i < size; ++i) {
@@ -252,9 +268,13 @@ void SparkSettings::setSendReadOnOutgoing(bool value) {
 
 QString SparkSettings::pythonHome() {
 	const auto configured = ReadString(QStringLiteral("pythonHome"), QString());
-	return configured.isEmpty()
-		? appDataDir() + QStringLiteral("/python311")
-		: configured;
+	if (!configured.isEmpty()) {
+		return configured;
+	}
+	const auto packaged = QCoreApplication::applicationDirPath()
+		+ QStringLiteral("/spark_runtime/python");
+	return QFileInfo::exists(packaged + QStringLiteral("/Lib/encodings/__init__.py"))
+		? packaged : appDataDir() + QStringLiteral("/python311");
 }
 
 void SparkSettings::setPythonHome(const QString &value) {
@@ -296,7 +316,7 @@ void SparkSettings::setPluginsEnabled(bool value) {
 
 QString SparkSettings::llmModelPath() {
 	return ReadString(QStringLiteral("llmModelPath"),
-		appDataDir() + QStringLiteral("/models/Qwen2.5-0.5B-Instruct-Q4_K_M.gguf"));
+		ModelFile(QStringLiteral("Qwen2.5-0.5B-Instruct-Q4_K_M.gguf")));
 }
 
 void SparkSettings::setLlmModelPath(const QString &value) {
@@ -305,7 +325,7 @@ void SparkSettings::setLlmModelPath(const QString &value) {
 
 QString SparkSettings::whisperModelPath() {
 	return ReadString(QStringLiteral("whisperModelPath"),
-		appDataDir() + QStringLiteral("/models/ggml-base.bin"));
+		ModelFile(QStringLiteral("ggml-base.bin")));
 }
 
 void SparkSettings::setWhisperModelPath(const QString &value) {
@@ -314,7 +334,7 @@ void SparkSettings::setWhisperModelPath(const QString &value) {
 
 QString SparkSettings::embeddingModelPath() {
 	return ReadString(QStringLiteral("embeddingModelPath"),
-		appDataDir() + QStringLiteral("/models/multilingual-e5-small-int8.onnx"));
+		ModelFile(QStringLiteral("multilingual-e5-small-int8.onnx")));
 }
 
 void SparkSettings::setEmbeddingModelPath(const QString &value) {

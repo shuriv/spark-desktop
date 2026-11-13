@@ -58,6 +58,7 @@ private:
 // "descriptors") array applies every entry in order; a bare descriptor applies
 // just that one widget.
 void applyPluginSettingDescriptor(const QJsonObject &descriptor);
+void ShowPluginManager(QWidget *parent);
 
 } // namespace Ui
 } // namespace Spark

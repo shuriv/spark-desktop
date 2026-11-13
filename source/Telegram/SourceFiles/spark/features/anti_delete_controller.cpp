@@ -1,6 +1,8 @@
 #include "spark/features/anti_delete_controller.h"
 
 #include "spark/spark_host.h"
+#include "spark/ai/spark_ai_engine.h"
+#include "spark/plugins/spark_plugin_engine.h"
 #include "spark/spark_settings.h"
 #include "spark/storage/spark_database.h"
 
@@ -38,6 +40,7 @@ namespace {
 
 // Runtime mirror of TextWithEntities::entities. It is Spark's own JSON blob in
 // spark_storage.db, not a TL field: no MTPMessageEntity is written or read.
+#if defined(SPARK_DESKTOP_BUILD)
 [[nodiscard]] QByteArray SerializeEntities(const TextWithEntities &text) {
 	QJsonArray array;
 	for (const auto &entity : text.entities) {
@@ -50,6 +53,7 @@ namespace {
 	}
 	return QJsonDocument(array).toJson(QJsonDocument::Compact);
 }
+#endif
 
 } // namespace
 
@@ -102,6 +106,9 @@ bool AntiDeleteController::isTtlExpiration(
 
 void AntiDeleteController::onMessagesReceived(
 		const QVector<MessageSnapshot> &snapshots) {
+	if (SparkSettings::streamerMode() || !StorageQueue::instance().acceptsWork()) {
+		return;
+	}
 	auto &cache = MemorySnapshotCache::instance();
 	for (const auto &snapshot : snapshots) {
 		if (snapshot.valid()) {
@@ -112,9 +119,15 @@ void AntiDeleteController::onMessagesReceived(
 
 void AntiDeleteController::onItemReceived(HistoryItem *item) {
 #if defined(SPARK_DESKTOP_BUILD)
+	if (!StorageQueue::instance().acceptsWork()) {
+		return;
+	}
 	const auto snapshot = snapshotFromItem(item);
-	if (snapshot.valid()) {
-		MemorySnapshotCache::instance().put(snapshot); // RAM only
+	if (snapshot.valid() && IsServerMsgId(item->id)
+		&& !SparkSettings::streamerMode()) {
+		MemorySnapshotCache::instance().put(snapshot);
+		Ai::Engine::instance().indexIncoming(snapshot);
+		Plugins::PythonEngine::instance().notifyMessage(snapshot);
 	}
 #else
 	Q_UNUSED(item);

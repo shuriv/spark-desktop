@@ -101,8 +101,8 @@ VALUES(?,?,?,?);
 )sql";
 
 constexpr std::string_view kInsertVec = R"sql(
-INSERT OR REPLACE INTO spark_msg_vec(msg_rowid, peer_id, embedding)
-VALUES(?,?,?);
+INSERT OR REPLACE INTO spark_msg_vec_accounts(msg_rowid, account_id, peer_id, embedding)
+VALUES(?,?,?,?);
 )sql";
 
 class Statement final {
@@ -621,7 +621,10 @@ bool StorageQueue::bindMessageIndex(
 		FtsRecord &record,
 		TopicRootId topicRootId,
 		std::int64_t &rowId) {
-	const auto accountId = host().activeAccountId();
+	const auto accountId = record.accountId;
+	if (!accountId || !record.peerId || !record.msgId) {
+		return false;
+	}
 	{
 		Statement statement(db, kUpsertMessageIndex);
 		if (!statement.ok()
@@ -648,6 +651,17 @@ bool StorageQueue::bindMessageIndex(
 }
 
 bool StorageQueue::bindFts(sqlite3 *db, const FtsRecord &record) {
+	Statement owner(db, "SELECT 1 FROM spark_msg_index WHERE msg_rowid = ? "
+		"AND account_id = ? AND peer_id = ? AND msg_id = ?;");
+	if (!record.accountId
+		|| !owner.ok()
+		|| !owner.bindInt(1, record.msgRowId)
+		|| !owner.bindInt(2, record.accountId)
+		|| !owner.bindInt(3, record.peerId)
+		|| !owner.bindInt(4, record.msgId)
+		|| !owner.stepRow()) {
+		return false;
+	}
 	{
 		Statement remove(db, kDeleteFtsRow);
 		if (!remove.ok()
@@ -668,12 +682,23 @@ bool StorageQueue::bindFts(sqlite3 *db, const FtsRecord &record) {
 bool StorageQueue::bindEmbedding(
 		sqlite3 *db,
 		const EmbeddingRecord &record) {
+	Statement owner(db, "SELECT 1 FROM spark_msg_index WHERE msg_rowid = ? "
+		"AND account_id = ? AND peer_id = ?;");
+	if (!record.valid()
+		|| !owner.ok()
+		|| !owner.bindInt(1, record.msgRowId)
+		|| !owner.bindInt(2, record.accountId)
+		|| !owner.bindInt(3, record.peerId)
+		|| !owner.stepRow()) {
+		return false;
+	}
 	Statement statement(db, kInsertVec);
 	return statement.ok()
 		&& statement.bindInt(1, record.msgRowId)
-		&& statement.bindInt(2, record.peerId)
+		&& statement.bindInt(2, record.accountId)
+		&& statement.bindInt(3, record.peerId)
 		&& statement.bindBlob(
-			3,
+			4,
 			record.embedding.data(),
 			static_cast<int>(record.embedding.size()))
 		&& statement.stepDone();
@@ -702,7 +727,7 @@ bool StorageQueue::writeBatch(sqlite3 *db, const Batch &batch) {
 		auto record = *it;
 		if (record.msgRowId == 0) {
 			std::int64_t rowId = 0;
-			ok = bindMessageIndex(db, record, kNoTopic, rowId);
+			ok = bindMessageIndex(db, record, record.topicRootId, rowId);
 			if (!ok) {
 				break;
 			}
@@ -772,6 +797,7 @@ void StorageQueue::prepareStart() {
 void StorageQueue::prepareSuspend() {
 	_suspended.store(true, std::memory_order_release);
 	_accepting.store(false, std::memory_order_release);
+	_wake.notify_all();
 }
 
 void StorageQueue::start() {
@@ -789,6 +815,7 @@ void StorageQueue::start() {
 			_running = false;
 		}
 		_accepting.store(false, std::memory_order_release);
+	_wake.notify_all();
 		qWarning("Spark: storage queue did not start; the database could not "
 			"be opened");
 		return;
@@ -800,6 +827,7 @@ void StorageQueue::start() {
 		return;
 	}
 	_mounted.store(true, std::memory_order_release);
+	_wake.notify_all();
 	_ticker = std::thread([this] { tickerLoop(); });
 }
 
@@ -856,6 +884,7 @@ void StorageQueue::flush() {
 void StorageQueue::stop() {
 	_suspended.store(true, std::memory_order_release);
 	_accepting.store(false, std::memory_order_release);
+	_wake.notify_all();
 	{
 		const std::lock_guard lock(_mutex);
 		if (!_running) {
@@ -876,6 +905,7 @@ void StorageQueue::stop() {
 void StorageQueue::unmount() {
 	_suspended.store(true, std::memory_order_release);
 	_accepting.store(false, std::memory_order_release);
+	_wake.notify_all();
 	flush();
 	{
 		const std::lock_guard lock(_mutex);
@@ -899,27 +929,43 @@ void StorageQueue::remount() {
 	}
 	_accepting.store(true, std::memory_order_release);
 	_mounted.store(true, std::memory_order_release);
+	_wake.notify_all();
 	qInfo("Spark: archive remounted");
 }
 
 bool StorageQueue::isMounted() const {
-	return _mounted.load(std::memory_order_acquire);
+	return _mounted.load(std::memory_order_acquire)
+		&& _accepting.load(std::memory_order_acquire)
+		&& !_suspended.load(std::memory_order_acquire);
 }
 
-#define SPARK_ENQUEUE(field, value)                                  \
-	{                                                                      \
-		if (!_accepting.load(std::memory_order_acquire)) {                     \
-			return;                                                        \
-		}                                                                  \
-		std::size_t pending = 0;                                           \
-		{                                                                  \
-			const std::lock_guard lock(_mutex);                             \
-			_pending.field.emplace_back(std::move(value));                 \
-			pending = _pending.size();                                     \
-		}                                                                  \
-		if (pending >= kFlushThreshold) {                                  \
-			flush();                                                       \
-		}                                                                  \
+bool StorageQueue::waitForMount(std::chrono::milliseconds timeout) {
+	auto lock = std::unique_lock(_mutex);
+	_wake.wait_for(lock, timeout, [this] {
+		return _mounted.load(std::memory_order_acquire)
+			|| !_accepting.load(std::memory_order_acquire);
+	});
+	return isMounted();
+}
+
+#define SPARK_ENQUEUE(field, value) \
+	{ \
+		if (!_accepting.load(std::memory_order_acquire)) { \
+			return; \
+		} \
+		auto wake = false; \
+		{ \
+			const auto lock = std::lock_guard(_mutex); \
+			if (!_accepting.load(std::memory_order_acquire)) { \
+				return; \
+			} \
+			_pending.field.emplace_back(std::move(value)); \
+			wake = _pending.size() >= kFlushThreshold; \
+			_flushNow = _flushNow || wake; \
+		} \
+		if (wake) { \
+			_wake.notify_all(); \
+		} \
 	}
 
 void StorageQueue::enqueueDeleted(DeletedRecord record) {

@@ -5,6 +5,8 @@
 #include <pybind11/stl.h>
 
 #include <QtCore/QCoreApplication>
+#include <QtCore/QMetaObject>
+#include <QtCore/QFileInfo>
 #include <QtCore/QDir>
 #include <QtCore/QDirIterator>
 #include <QtCore/QFile>
@@ -35,6 +37,28 @@ namespace py = pybind11;
 namespace Spark {
 namespace Plugins {
 namespace {
+
+void MainResult(Task task) {
+	if (const auto app = QCoreApplication::instance()) {
+		if (!QMetaObject::invokeMethod(app, std::move(task), Qt::QueuedConnection)) {
+			return;
+		}
+	}
+}
+
+class NativeContext final {
+public:
+	NativeContext(AccountId accountId, PeerId peerId)
+		: _account(nativeContextAccount()), _peer(nativeContextPeer()) {
+		setNativeContext(accountId, peerId);
+	}
+	~NativeContext() { setNativeContext(_account, _peer); }
+
+private:
+	AccountId _account = 0;
+	PeerId _peer = 0;
+
+};
 
 constexpr const char *kSparkAppVersionBaseline = "12.5.1";
 constexpr const char *kSparkSdkTarget = "1.4.3.10";
@@ -382,62 +406,75 @@ bool PythonEngine::start() {
 	if (!SparkSettings::pluginsEnabled()) {
 		return false;
 	}
-	// Allow a clean restart after stop() (AsyncQueue cannot be restarted).
 	if (_pythonQueue->isStopping()) {
 		_pythonQueue = std::make_unique<AsyncQueue>();
 		_ioQueue = std::make_unique<AsyncQueue>();
 	}
-	try {
-		// scoped_interpreter acquires the GIL on this (the startup) thread.
-		_interpreter = std::make_unique<pybind11::scoped_interpreter>();
-		setupPythonEnvironment(); // runs with the GIL held
-		// Release the GIL immediately after startup so the Qt GUI thread never
-		// holds it; the dedicated python worker acquires it per dispatch.
-		_gilRelease = std::make_unique<pybind11::gil_scoped_release>();
-		_running.store(true, std::memory_order_release);
-		appendLog(QStringLiteral("system"),
-			QStringLiteral("Embedded CPython 3.11 runtime started"));
-		return true;
-	} catch (const std::exception &error) {
-		appendLog(QStringLiteral("system"),
-			QStringLiteral("Python runtime start failed: %1")
-				.arg(QString::fromUtf8(error.what())));
-		_gilRelease.reset();
-		_interpreter.reset();
-		return false;
-	}
+	return onPythonThread([this] {
+		if (running()) {
+			return true;
+		}
+		try {
+			PyConfig config;
+			PyConfig_InitIsolatedConfig(&config);
+			config.parse_argv = 0;
+			config.install_signal_handlers = 0;
+			config.site_import = 0;
+			const auto home = SparkSettings::pythonHome().toStdWString();
+			const auto status = PyConfig_SetString(&config, &config.home, home.c_str());
+			if (PyStatus_Exception(status)) {
+				PyConfig_Clear(&config);
+				return false;
+			}
+			_interpreter = std::make_unique<pybind11::scoped_interpreter>(&config, 0, nullptr, false);
+			setupPythonEnvironment();
+			_gilRelease = std::make_unique<pybind11::gil_scoped_release>();
+			_running.store(true, std::memory_order_release);
+			appendLog(QStringLiteral("system"), QStringLiteral("Portable CPython runtime started on its owning worker"));
+			return true;
+		} catch (const std::exception &) {
+			_gilRelease.reset();
+			_interpreter.reset();
+			appendLog(QStringLiteral("system"), QStringLiteral("Portable Python runtime could not start"));
+			return false;
+		}
+	});
 }
 
 void PythonEngine::stop() {
-	if (!running()) {
+	if (!_running.exchange(false, std::memory_order_acq_rel)) {
 		return;
 	}
-	// 1) Join workers so none of them holds the GIL.
 	_ioQueue->stop();
+	onPythonThread([this] {
+		_gilRelease.reset();
+		{
+			clearLoadedUnderGil();
+			py::module_::import("base_plugin").attr("_menu_registry").attr("clear")();
+			setNativeContext(0, 0);
+		}
+		_interpreter.reset();
+	});
 	_pythonQueue->stop();
-	// 2) Re-acquire the GIL on the startup thread (must match start()).
-	_gilRelease.reset();
-	{
-		pybind11::gil_scoped_acquire gil;
-		clearLoadedUnderGil();
-	}
-	// 3) Finalize the interpreter with the GIL held.
-	_interpreter.reset();
-	_running.store(false, std::memory_order_release);
-	appendLog(QStringLiteral("system"),
-		QStringLiteral("Embedded CPython 3.11 runtime stopped"));
+	appendLog(QStringLiteral("system"), QStringLiteral("Python runtime stopped on its owning worker"));
 }
 
 void PythonEngine::setupPythonEnvironment() {
 	py::module_ sys = py::module_::import("sys");
 	py::object path = sys.attr("path");
 
+	QString sdkDir = QCoreApplication::applicationDirPath() + QStringLiteral("/spark_runtime/spark_sdk");
+	if (!QFileInfo::exists(sdkDir + QStringLiteral("/base_plugin.py"))) {
+		sdkDir = QCoreApplication::applicationDirPath() + QStringLiteral("/spark_sdk");
+	}
 #ifdef SPARK_SDK_PATH
-	const QString sdkDir = QString::fromUtf8(SPARK_SDK_PATH);
-#else
-	const QString sdkDir = QCoreApplication::applicationDirPath()
-		+ QStringLiteral("/spark_sdk");
+	if (!QFileInfo::exists(sdkDir + QStringLiteral("/base_plugin.py"))) {
+		sdkDir = QString::fromUtf8(SPARK_SDK_PATH);
+	}
 #endif
+	if (!QFileInfo::exists(sdkDir + QStringLiteral("/base_plugin.py"))) {
+		throw std::runtime_error("Spark SDK runtime files are missing");
+	}
 	const QStringList entries = {
 		sdkDir,
 		SparkSettings::sitePackagesDir(),
@@ -659,13 +696,22 @@ bool PythonEngine::loadPlugin(const PluginMeta &meta) {
 	}
 	return onPythonThread([this, meta]() -> bool {
 		pybind11::gil_scoped_acquire gil;
+		{
+			const auto lock = std::lock_guard(_stateMutex);
+			const auto existing = _loaded.find(meta.id);
+			if (existing != _loaded.end()) {
+				return existing->second.accountId == nativeContextAccount();
+			}
+		}
 		try {
 			py::module_ importlib = py::module_::import("importlib.util");
 			const std::string moduleName =
 				"_spark_plugin_" + meta.id.toStdString();
+			const auto sourceLoader = py::module_::import("importlib.machinery").attr("SourceFileLoader")(
+				py::str(moduleName), py::str(meta.filePath.toStdString()));
 			py::object spec = importlib.attr("spec_from_file_location")(
-				py::str(moduleName),
-				py::str(meta.filePath.toStdString()));
+				py::str(moduleName), py::str(meta.filePath.toStdString()),
+				py::arg("loader") = sourceLoader);
 			if (spec.is_none()) {
 				appendLog(meta.id,
 					QStringLiteral("importlib produced no spec"));
@@ -735,6 +781,7 @@ bool PythonEngine::loadPlugin(const PluginMeta &meta) {
 
 			Loaded loaded;
 			loaded.meta = meta;
+			loaded.accountId = nativeContextAccount();
 			loaded.module = module;
 			loaded.instance = instance;
 			{
@@ -779,6 +826,7 @@ void PythonEngine::unloadPlugin(const QString &id) {
 			} catch (py::error_already_set &) {
 				// Unload keeps going for the remaining plugins.
 			}
+			removePluginMenus(entry.first);
 			py::module_ sys = py::module_::import("sys");
 			py::object modules = sys.attr("modules");
 			const py::str moduleName = py::str(
@@ -1109,6 +1157,134 @@ QString PythonEngine::consoleLog(const QString &pluginId) const {
 		result += line;
 	}
 	return result;
+}
+
+void PythonEngine::requestStart(std::function<void(bool)> done) {
+	if (_pythonQueue->isStopping()) {
+		_pythonQueue = std::make_unique<AsyncQueue>();
+		_ioQueue = std::make_unique<AsyncQueue>();
+	}
+	_pythonQueue->post([this, done = std::move(done)] {
+		const auto ok = start();
+		if (done) {
+			MainResult([done, ok] { done(ok); });
+		}
+	});
+}
+
+void PythonEngine::requestDiscover(std::function<void(QVector<PluginMeta>)> done) {
+	_pythonQueue->post([this, done = std::move(done)] {
+		QVector<PluginMeta> metas;
+		try {
+			if (running()) {
+				metas = discoverPlugins();
+			}
+		} catch (...) {
+			appendLog(QStringLiteral("system"), QStringLiteral("Plugin metadata discovery failed"));
+		}
+		MainResult([done, metas = std::move(metas)] { if (done) { done(metas); } });
+	});
+}
+
+void PythonEngine::requestLoad(PluginMeta meta, AccountId accountId, std::function<void(bool)> done) {
+	_pythonQueue->post([this, meta = std::move(meta), accountId, done = std::move(done)] {
+		const auto context = NativeContext(accountId, 0);
+		auto ok = false;
+		{
+			const auto lock = std::lock_guard(_stateMutex);
+			if (std::find(_liveAccounts.begin(), _liveAccounts.end(), accountId) == _liveAccounts.end()) {
+				MainResult([done] { if (done) { done(false); } });
+				return;
+			}
+		}
+		try {
+			ok = accountId && loadPlugin(meta);
+			if (ok) {
+				Storage::setPluginSetting(meta.id, QStringLiteral("enabled"), QStringLiteral("true"));
+			}
+		} catch (...) {
+			appendLog(meta.id, QStringLiteral("Plugin activation failed"));
+		}
+		MainResult([done, ok] { if (done) { done(ok); } });
+	});
+}
+
+void PythonEngine::requestUnload(QString id, std::function<void()> done) {
+	_pythonQueue->post([this, id = std::move(id), done = std::move(done)] {
+		try {
+			unloadPlugin(id);
+			Storage::setPluginSetting(id, QStringLiteral("enabled"), QStringLiteral("false"));
+		} catch (...) {
+			appendLog(id, QStringLiteral("Plugin deactivation failed"));
+		}
+		MainResult([done] { if (done) { done(); } });
+	});
+}
+
+void PythonEngine::notifyMessage(const MessageSnapshot &snapshot) {
+	if (!running() || !snapshot.accountId || !snapshot.valid()) {
+		return;
+	}
+	_pythonQueue->post([this, snapshot] {
+		if (!running()) {
+			return;
+		}
+		{
+			const auto lock = std::lock_guard(_stateMutex);
+			if (std::find(_liveAccounts.begin(), _liveAccounts.end(), snapshot.accountId) == _liveAccounts.end()) {
+				return;
+			}
+		}
+		const auto context = NativeContext(snapshot.accountId, snapshot.peerId);
+		pybind11::gil_scoped_acquire gil;
+		QJsonObject fields;
+		fields.insert(QStringLiteral("account_id"), QString::number(snapshot.accountId));
+		fields.insert(QStringLiteral("peer_id"), QString::number(snapshot.peerId));
+		fields.insert(QStringLiteral("msg_id"), QString::number(snapshot.msgId));
+		fields.insert(QStringLiteral("topic_root_id"), QString::number(snapshot.topicRootId));
+		fields.insert(QStringLiteral("text"), snapshot.textPlain);
+		const auto payload = SchemaBridge::jsonToPy(fields);
+		std::vector<py::object> instances;
+		{
+			const auto lock = std::lock_guard(_stateMutex);
+			for (const auto &[id, loaded] : _loaded) {
+				if (loaded.accountId == snapshot.accountId) {
+					instances.push_back(loaded.instance);
+				}
+			}
+		}
+		for (const auto &instance : instances) {
+			try {
+				if (py::hasattr(instance, "on_spark_message")) {
+					instance.attr("on_spark_message")(payload);
+				}
+			} catch (const py::error_already_set &) {
+				appendLog(QStringLiteral("system"), QStringLiteral("Native message plugin callback failed"));
+			}
+		}
+	});
+}
+
+void PythonEngine::accountAttached(AccountId accountId) {
+	const auto lock = std::lock_guard(_stateMutex);
+	if (accountId && std::find(_liveAccounts.begin(), _liveAccounts.end(), accountId) == _liveAccounts.end()) {
+		_liveAccounts.push_back(accountId);
+	}
+}
+
+void PythonEngine::accountDetached(AccountId accountId) {
+	std::vector<QString> ids;
+	{
+		const auto lock = std::lock_guard(_stateMutex);
+		_liveAccounts.erase(std::remove(_liveAccounts.begin(), _liveAccounts.end(), accountId), _liveAccounts.end());
+		for (const auto &[id, loaded] : _loaded) {
+			if (loaded.accountId == accountId) { ids.push_back(id); }
+		}
+	}
+	_pythonQueue->post([this, ids = std::move(ids), accountId] {
+		const auto context = NativeContext(accountId, 0);
+		for (const auto &id : ids) { unloadPlugin(id); }
+	});
 }
 
 } // namespace Plugins

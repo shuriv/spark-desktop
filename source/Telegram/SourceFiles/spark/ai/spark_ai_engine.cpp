@@ -1,106 +1,69 @@
-// Spark Desktop - Module D/E: on-device AI orchestrator.
-//
-// This is the ONLY class the UI patches / command palette talk to. Every
-// GGML/ONNX/SQLite operation is posted to Impl::worker; translation tokens are
-// marshalled back to the Qt main thread via host().runOnMain() and delivered
-// through pushTranslationToken()/finishTranslation() plus an rpl stream.
 #include "spark/ai/spark_ai_engine.h"
 
-#include "spark/ai/spark_embedding_engine.h"
 #include "spark/ai/spark_hybrid_search.h"
 #include "spark/ai/spark_llama_engine.h"
 #include "spark/ai/spark_whisper_engine.h"
 #include "spark/spark_host.h"
 #include "spark/spark_settings.h"
+#include "spark/storage/spark_database.h"
 
-#include <QtCore/QString>
-#include <QtCore/QVector>
+#include <QtCore/QCoreApplication>
+#include <QtCore/QMetaObject>
 
 #include <algorithm>
-#include <atomic>
-#include <functional>
-#include <future>
+#include <mutex>
 #include <utility>
+#include <vector>
 
-namespace Spark {
-namespace Ai {
+namespace Spark::Ai {
 namespace {
 
-constexpr int kDefaultMaxTokens = 512;
-constexpr int kDefaultDigestMessages = 40;
-
-// A deterministic, LLM-free digest used when no GGUF model is available so the
-// command palette still produces useful, fully offline output.
-[[nodiscard]] QString FallbackDigest(const QVector<MessageSnapshot> &head) {
-	QStringList bullets;
-	for (const auto &s : head) {
-		const QString clean = s.textPlain.simplified();
-		bullets.push_back(QStringLiteral("- msg %1: %2")
-			.arg(static_cast<qlonglong>(s.msgId))
-			.arg(clean.isEmpty()
-				? QStringLiteral("(media / no text)")
-				: clean.left(140)));
+void Main(Task task) {
+	if (const auto app = QCoreApplication::instance()) {
+		if (!QMetaObject::invokeMethod(app, std::move(task), Qt::QueuedConnection)) {
+			return;
+		}
 	}
-	return bullets.join(QLatin1Char('\n'));
 }
 
-// Clickable jump link for a cited message. Channels/supergroups (negative or
-// large peer ids) use tg://privatepost; ordinary chats use a tg://openmessage
-// HistoryItem jump. Both are handled by tdesktop's link resolver / host hook.
-[[nodiscard]] QString JumpLink(const MessageSnapshot &s) {
-	const qlonglong peer = static_cast<qlonglong>(s.peerId);
-	const qlonglong msg = static_cast<qlonglong>(s.msgId);
-	// Telegram channel / supergroup ids are negative; user & basic-group chats
-	// are positive and resolve through the HistoryItem jump link instead.
-	const bool channelLike = s.peerId < 0;
-	const QString url = channelLike
-		? QStringLiteral("tg://privatepost?channel=%1&post=%2")
-			.arg(peer).arg(msg)
-		: QStringLiteral("tg://openmessage?user_id=%1&msg_id=%2")
-			.arg(peer).arg(msg);
-	const QString label = QStringLiteral("msg %1").arg(msg);
-	const QString excerpt = s.textPlain.simplified().left(60);
-	return QStringLiteral("- [%1](%2)%3\n")
-		.arg(label,
-			url,
-			excerpt.isEmpty() ? QString() : QStringLiteral(" — ") + excerpt);
+[[nodiscard]] bool Allowed(
+		const RequestHandle &request,
+		const std::shared_ptr<std::atomic<bool>> &running) {
+	return request && request->accountId != 0 && !request->cancelled.load(std::memory_order_acquire)
+		&& running->load(std::memory_order_acquire);
 }
 
-[[nodiscard]] QString BuildDigest(
-		const QVector<MessageSnapshot> &unread,
-		int maxMessages) {
-	const int count = (std::max)(0,
-		(std::min)(maxMessages <= 0
-			? kDefaultDigestMessages
-			: maxMessages,
-			static_cast<int>(unread.size())));
-	QVector<MessageSnapshot> head;
-	head.reserve(count);
-	for (int i = 0; i < count; ++i) {
-		head.push_back(unread.at(i));
-	}
-	const QString prompt = LlamaEngine::buildDigestPrompt(head, count);
-	QString summary = LlamaEngine::instance().generate(
-		prompt, std::function<bool(QString)>{}, kDefaultMaxTokens);
-	summary = summary.trimmed();
-	if (summary.isEmpty()) {
-		summary = FallbackDigest(head);
-	}
-	QString out = summary;
-	out += QStringLiteral("\n\nJump to messages:\n");
-	for (const auto &s : head) {
-		out += JumpLink(s);
-	}
-	return out;
+void Complete(
+		RequestHandle request,
+		std::shared_ptr<std::atomic<bool>> running,
+		TextDone done,
+		QString text,
+		QString error = {}) {
+	Main([request, running, done = std::move(done), text = std::move(text), error = std::move(error)]() mutable {
+		if (Allowed(request, running) && hasHost(request->accountId)
+			&& !SparkSettings::streamerMode() && done) {
+			done(std::move(text), std::move(error));
+		}
+	});
 }
 
-} // namespace
+[[nodiscard]] QString Extractive(const QVector<MessageSnapshot> &messages) {
+	QStringList result;
+	for (const auto &message : messages) {
+		result.push_back(QStringLiteral("- %1").arg(message.textPlain.simplified().left(240)));
+	}
+	return result.join(QLatin1Char('\n'));
+}
+
+}
 
 struct Engine::Impl {
-	AsyncQueue worker;
-	std::atomic<bool> running{ false };
-	rpl::event_stream<QString> translationTokens;
-	QString lastTranslation; // diagnostic: full result of the last translation
+	AsyncQueue text;
+	AsyncQueue search;
+	AsyncQueue speech;
+	std::shared_ptr<std::atomic<bool>> running = std::make_shared<std::atomic<bool>>(false);
+	std::mutex mutex;
+	std::vector<std::weak_ptr<Request>> requests;
 };
 
 Engine::Engine() : _impl(std::make_unique<Impl>()) {
@@ -111,136 +74,228 @@ Engine::~Engine() {
 }
 
 Engine &Engine::instance() {
-	static Engine engine;
-	return engine;
+	static Engine result;
+	return result;
 }
 
 void Engine::start() {
-	bool expected = false;
-	if (!_impl->running.compare_exchange_strong(expected, true)) {
-		return;
-	}
-	// Warm up on the worker so no engine singleton (and no model load) is
-	// constructed on the Qt GUI thread during the first user action.
-	_impl->worker.post([]() {
-		LlamaEngine::instance();
-		WhisperEngine::instance();
-		EmbeddingEngine::instance();
-		HybridSearch::instance();
-	});
+	_impl->running->store(true, std::memory_order_release);
 }
 
 void Engine::stop() {
-	bool expected = true;
-	if (!_impl->running.compare_exchange_strong(expected, false)) {
-		return;
-	}
-	_impl->worker.drain();
+	_impl->running->store(false, std::memory_order_release);
+	cancelAll();
+	_impl->text.drain();
+	_impl->search.drain();
+	_impl->speech.drain();
 }
 
 bool Engine::running() const noexcept {
-	return _impl->running.load(std::memory_order_acquire);
+	return _impl->running->load(std::memory_order_acquire);
 }
 
-rpl::producer<QString> Engine::translateStream(
-		const QString &text,
-		const QString &targetLanguage) {
-	auto producer = _impl->translationTokens.events();
-	_impl->worker.post([this, text, targetLanguage]() {
-		host().runOnMain([this]() {
-			host().setTranslationBarVisible(true);
-		});
-		const QString prompt = LlamaEngine::buildTranslationPrompt(
-			text, targetLanguage);
-		const QString full = LlamaEngine::instance().generate(
-			prompt,
-			[this](const QString &token) -> bool {
-				host().runOnMain([this, token]() {
-					_impl->translationTokens.fire_copy(token);
-					host().pushTranslationToken(token);
-				});
-				return true;
-			},
-			kDefaultMaxTokens);
-		host().runOnMain([this, full]() {
-			// `full` is consumed here: the [[nodiscard]] result drives the
-			// final bar state and is retained as a diagnostic.
-			_impl->lastTranslation = full;
-			host().finishTranslation();
-			host().setTranslationBarVisible(!full.isEmpty());
-		});
-	});
-	return producer;
+void Engine::cancel(const RequestHandle &request) {
+	if (request) {
+		request->cancelled.store(true, std::memory_order_release);
+	}
 }
 
-QString Engine::digest(
-		const QVector<MessageSnapshot> &unread,
-		int maxMessages) {
-	auto promise = std::make_shared<std::promise<QString>>();
-	auto future = promise->get_future();
-	_impl->worker.post([promise, unread, maxMessages]() {
-		promise->set_value(BuildDigest(unread, maxMessages));
-	});
-	return future.get();
-}
-
-QString Engine::rewrite(const QString &text, const QString &tone) {
-	auto promise = std::make_shared<std::promise<QString>>();
-	auto future = promise->get_future();
-	_impl->worker.post([promise, text, tone]() {
-		const QString prompt = LlamaEngine::buildRewritePrompt(text, tone);
-		QString polished = LlamaEngine::instance().generate(
-			prompt, std::function<bool(QString)>{}, kDefaultMaxTokens);
-		polished = polished.trimmed();
-		// Graceful offline fallback: never lose the user's draft.
-		if (polished.isEmpty()) {
-			polished = text;
+void Engine::cancelAccount(AccountId accountId) {
+	const auto lock = std::lock_guard(_impl->mutex);
+	for (const auto &weak : _impl->requests) {
+		if (const auto request = weak.lock()) {
+			if (request->accountId == accountId) {
+				cancel(request);
+			}
 		}
-		promise->set_value(polished);
-	});
-	return future.get();
+	}
 }
 
-QString Engine::transcribe(const QString &mediaPath) {
-	auto promise = std::make_shared<std::promise<QString>>();
-	auto future = promise->get_future();
-	_impl->worker.post([promise, mediaPath]() {
-		if (!SparkSettings::voiceTranscriptionEnabled()) {
-			promise->set_value(QString());
+void Engine::cancelAll() {
+	const auto lock = std::lock_guard(_impl->mutex);
+	for (const auto &weak : _impl->requests) {
+		cancel(weak.lock());
+	}
+}
+
+RequestHandle Engine::beginRequest(AccountId accountId) {
+	auto result = std::make_shared<Request>();
+	result->accountId = accountId;
+	if (!accountId || !running() || SparkSettings::streamerMode()) {
+		cancel(result);
+	}
+	const auto lock = std::lock_guard(_impl->mutex);
+	auto &requests = _impl->requests;
+	requests.erase(std::remove_if(requests.begin(), requests.end(),
+		[](const auto &value) { return value.expired(); }), requests.end());
+	requests.push_back(result);
+	return result;
+}
+
+RequestHandle Engine::requestTranslation(
+		AccountId accountId, QString text, QString targetLanguage,
+		TextDone done, TokenDone token) {
+	const auto request = beginRequest(accountId);
+	const auto alive = _impl->running;
+	_impl->text.post([request, alive, text = std::move(text), targetLanguage = std::move(targetLanguage),
+		done = std::move(done), token = std::move(token)]() mutable {
+		if (!Allowed(request, alive)) {
 			return;
 		}
-		promise->set_value(
-			WhisperEngine::instance().transcribeFile(mediaPath));
+		try {
+			if (!LlamaEngine::instance().loadModel(SparkSettings::llmModelPath())) {
+				Complete(request, alive, std::move(done), {}, QStringLiteral("Local GGUF model is unavailable."));
+				return;
+			}
+			const auto result = LlamaEngine::instance().generate(
+				LlamaEngine::buildTranslationPrompt(text, targetLanguage),
+				[request, alive, token](QString value) {
+					if (!Allowed(request, alive)) {
+						return false;
+					}
+					if (token) {
+						Main([request, alive, token, value = std::move(value)] {
+							if (Allowed(request, alive) && hasHost(request->accountId)) {
+								token(value);
+							}
+						});
+					}
+					return true;
+				}, 512).trimmed();
+			Complete(request, alive, std::move(done), result,
+				result.isEmpty() ? QStringLiteral("Local translation produced no output.") : QString());
+		} catch (...) {
+			Complete(request, alive, std::move(done), {}, QStringLiteral("Local translation failed."));
+		}
 	});
-	return future.get();
+	return request;
+}
+
+RequestHandle Engine::requestRewrite(AccountId accountId, QString text, QString tone, TextDone done) {
+	const auto request = beginRequest(accountId);
+	const auto alive = _impl->running;
+	_impl->text.post([request, alive, text = std::move(text), tone = std::move(tone), done = std::move(done)]() mutable {
+		if (!Allowed(request, alive)) {
+			return;
+		}
+		try {
+			if (!LlamaEngine::instance().loadModel(SparkSettings::llmModelPath())) {
+				Complete(request, alive, std::move(done), {}, QStringLiteral("Local GGUF model is unavailable; draft unchanged."));
+				return;
+			}
+			const auto result = LlamaEngine::instance().generate(
+				LlamaEngine::buildRewritePrompt(text, tone),
+				[request, alive](QString) { return Allowed(request, alive); }, 512).trimmed();
+			Complete(request, alive, std::move(done), result,
+				result.isEmpty() ? QStringLiteral("Local rewrite produced no output; draft unchanged.") : QString());
+		} catch (...) {
+			Complete(request, alive, std::move(done), {}, QStringLiteral("Local rewrite failed; draft unchanged."));
+		}
+	});
+	return request;
+}
+
+RequestHandle Engine::requestDigest(
+		AccountId accountId, QVector<MessageSnapshot> unread, int maxMessages, TextDone done) {
+	const auto request = beginRequest(accountId);
+	const auto alive = _impl->running;
+	unread.erase(std::remove_if(unread.begin(), unread.end(), [=](const auto &value) {
+		return value.accountId != accountId;
+	}), unread.end());
+	maxMessages = std::clamp(maxMessages, 1, 40);
+	if (unread.size() > maxMessages) {
+		unread.resize(maxMessages);
+	}
+	_impl->text.post([request, alive, unread = std::move(unread), done = std::move(done)]() mutable {
+		if (!Allowed(request, alive)) {
+			return;
+		}
+		if (unread.isEmpty()) {
+			Complete(request, alive, std::move(done), {}, QStringLiteral("No unread messages in this chat/topic."));
+			return;
+		}
+		try {
+			if (!LlamaEngine::instance().loadModel(SparkSettings::llmModelPath())) {
+				Complete(request, alive, std::move(done), QStringLiteral("Extractive digest (GGUF unavailable):\n") + Extractive(unread));
+				return;
+			}
+			const auto result = LlamaEngine::instance().generate(
+				LlamaEngine::buildDigestPrompt(unread, static_cast<int>(unread.size())),
+				[request, alive](QString) { return Allowed(request, alive); }, 512).trimmed();
+			Complete(request, alive, std::move(done), result.isEmpty() ? Extractive(unread) : result);
+		} catch (...) {
+			Complete(request, alive, std::move(done), {}, QStringLiteral("Local digest failed."));
+		}
+	});
+	return request;
+}
+
+RequestHandle Engine::requestTranscription(AccountId accountId, QString mediaPath, TextDone done) {
+	const auto request = beginRequest(accountId);
+	const auto alive = _impl->running;
+	_impl->speech.post([request, alive, mediaPath = std::move(mediaPath), done = std::move(done)]() mutable {
+		if (!Allowed(request, alive)) {
+			return;
+		}
+		try {
+			if (!SparkSettings::voiceTranscriptionEnabled()
+				|| !WhisperEngine::instance().loadModel(SparkSettings::whisperModelPath())) {
+				Complete(request, alive, std::move(done), {}, QStringLiteral("Local Whisper model is unavailable or transcription is disabled."));
+				return;
+			}
+			const auto result = WhisperEngine::instance().transcribeFile(mediaPath,
+				[request, alive] { return !Allowed(request, alive); }).trimmed();
+			Complete(request, alive, std::move(done), result,
+				result.isEmpty() ? QStringLiteral("No local transcription output.") : QString());
+		} catch (...) {
+			Complete(request, alive, std::move(done), {}, QStringLiteral("Local transcription failed."));
+		}
+	});
+	return request;
+}
+
+RequestHandle Engine::requestSearch(
+		AccountId accountId, QString query, int limit, PeerId peerFilter, SearchDone done) {
+	const auto request = beginRequest(accountId);
+	const auto alive = _impl->running;
+	_impl->search.post([request, alive, query = std::move(query), limit, peerFilter, done = std::move(done)]() mutable {
+		if (!Allowed(request, alive)) {
+			return;
+		}
+		QVector<SearchHit> result;
+		QString error;
+		try {
+			if (!StorageQueue::instance().waitForMount(std::chrono::milliseconds(1000))) {
+				error = QStringLiteral("The private archive is not mounted.");
+			} else {
+				result = HybridSearch::instance().search(request->accountId, query, limit, peerFilter);
+			}
+		} catch (...) {
+			error = QStringLiteral("Local search failed.");
+		}
+		Main([request, alive, result = std::move(result), error = std::move(error), done = std::move(done)]() mutable {
+			if (Allowed(request, alive) && hasHost(request->accountId)
+				&& !SparkSettings::streamerMode() && done) {
+				done(std::move(result), std::move(error));
+			}
+		});
+	});
+	return request;
 }
 
 void Engine::indexIncoming(const MessageSnapshot &snapshot) {
-	if (!snapshot.valid() || snapshot.textPlain.trimmed().isEmpty()) {
+	if (!running() || !snapshot.accountId || !snapshot.valid() || snapshot.msgId <= 0
+		|| (snapshot.ttlPeriod > 0 && !SparkSettings::saveTtlExpiredMessages())
+		|| snapshot.textPlain.trimmed().isEmpty() || SparkSettings::streamerMode()) {
 		return;
 	}
 	FtsRecord record;
+	record.accountId = snapshot.accountId;
 	record.peerId = snapshot.peerId;
 	record.msgId = snapshot.msgId;
 	record.textPlain = snapshot.textPlain;
-	const TopicRootId topic = snapshot.topicRootId;
-	_impl->worker.post([record, topic]() {
-		HybridSearch::instance().indexMessage(record, topic);
-	});
+	record.topicRootId = snapshot.topicRootId;
+	HybridSearch::instance().indexMessage(std::move(record), snapshot.topicRootId);
 }
 
-QVector<SearchHit> Engine::semanticSearch(
-		const QString &query,
-		int limit,
-		PeerId peerFilter) {
-	auto promise = std::make_shared<std::promise<QVector<SearchHit>>>();
-	auto future = promise->get_future();
-	_impl->worker.post([promise, query, limit, peerFilter]() {
-		promise->set_value(
-			HybridSearch::instance().search(query, limit, peerFilter));
-	});
-	return future.get();
 }
-
-} // namespace Ai
-} // namespace Spark
