@@ -39,6 +39,12 @@
 - Ни один worker не запускает сборки и не меняет product sources без новой явной disjoint assignment.
 - Один build writer; общий budget максимум два build jobs, Cargo максимум один; не менять build inputs во время активного процесса. Не удалять OBJ/PCH/deps/candidates/tdata, не использовать FORCE, не выключать фичи для сокрытия ошибок.
 
+## LIVE BUILD — collect before doing any source work
+
+Guarded one-pass native build started: **`pwsh-613b19e9d0ae4780`**. [Driver log](<.buildenv/native-build/alpha-native-driver.log>); actual `guard-build-*.log` path is printed by that driver. Two Ninja jobs including one Cargo job, no clean, no auto retry, no FORCE, LTO OFF. Source snapshot already pushed on `alpha-integration`: `c5e0c6f573075ee678ca3fc96299745475c44880`, remote verified. Do NOT edit/copy consumed checkout sources/headers/CMake/generated files while this job runs. Only independent root test materials/docs may be prepared. Collect output/outcome before another build, packaging or source correction. Existing dist candidates/account data remain untouched.
+
+Latest sampled native progress: 103/607, no compiler/fatal diagnostics; composed Rust release finished its own step (7m50s), not the whole app. Independent [probe builder](<scripts/build_native_alpha_probe.py>) and [synthetic-data test source](<scripts/tests/native_alpha_probe.cpp>) prepared, default inspection-only, refuse another Ninja writer; **do not compile during active application build**. Python instrumentation/safety tests29 PASS. Synthetic Windows TTS fixture job `pwsh-089ea76006a44c3e` completed/collected exit0, 279576-byte WAV under `.buildenv/native-probe/`, no real user voice/account used. [Verification plan](<docs/NATIVE_VERIFICATION_PLAN.md>) records all remaining oracles and their limits.
+
 ## Следующие действия (по порядку)
 
 1. Восстановление архива, guard inspection, private GitHub repo и первый безопасный push завершены. Review tasks 1/2 переданы lead и completed; их [AI review](<.audit/review-ai-20261113.md>) и [plugin review](<.audit/review-plugins-20261113.md>) сохранены. Не возобновлять сбойных workers.
