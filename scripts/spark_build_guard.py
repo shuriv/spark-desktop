@@ -88,7 +88,6 @@ def inspect_build(build: Path) -> dict:
     graph = graph_file.read_text(encoding='utf-8')
     api_id = cache.get('TDESKTOP_API_ID', '')
     api_hash = cache.get('TDESKTOP_API_HASH', '')
-    report['api_id'] = api_id
     report['api_hash_length'] = len(api_hash)
     report['blockers'].extend(api_problems(api_id, api_hash))
     report['force_link'] = bool(re.search(r'/FORCE(?::[A-Za-z]+)?(?:\s|$)', graph, re.I))

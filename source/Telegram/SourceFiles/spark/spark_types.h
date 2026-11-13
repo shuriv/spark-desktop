@@ -4,6 +4,8 @@
 // and in the runtime fields mirrored on HistoryItem by the upstream hooks.
 #pragma once
 
+#include "spark/spark_fwd.h"
+
 #include <QtCore/QByteArray>
 #include <QtCore/QString>
 #include <QtCore/QStringList>
@@ -17,15 +19,6 @@
 #include <vector>
 
 namespace Spark {
-
-using AccountId = std::int64_t;
-using PeerId = std::int64_t;
-using MsgId = std::int64_t;
-using TopicRootId = std::int64_t;
-using SenderId = std::int64_t;
-using StoryId = std::int32_t;
-using TimeId = std::int64_t;
-using RowId = std::int64_t;
 
 inline constexpr TopicRootId kNoTopic = 0;
 inline constexpr MsgId kNoMsgId = 0;

@@ -37,13 +37,13 @@
     },
     {
       "path": "patches/tdesktop-v7.4.1.patch",
-      "bytes": 50381,
-      "sha256": "37f48f1c8fbe64641368a12e7facb66d4d8aa54361aff93d03803b3ece8562de"
+      "bytes": 50377,
+      "sha256": "c76cae4a9282481c6fa08e812c885b45de1b370a3c8d967b8da0385b820d40e6"
     },
     {
       "path": "source/Telegram/SourceFiles/spark/AGENTS.md",
-      "bytes": 3309,
-      "sha256": "604cc34443ff46b429f6dc3dfbc227fce5ddf4a90489520818ef62a7851e3b2d"
+      "bytes": 2525,
+      "sha256": "8142f79a6a09bcaf91c1cde89ca5a458b4396ae4463f071b5db8abd410627b11"
     },
     {
       "path": "source/Telegram/SourceFiles/spark/ai/spark_ai_engine.cpp",
@@ -321,6 +321,11 @@
       "sha256": "5508e895550ce40c8f32d17624f2305dd3ab522c166324f253d9c7d749b5ead3"
     },
     {
+      "path": "source/Telegram/SourceFiles/spark/spark_fwd.h",
+      "bytes": 406,
+      "sha256": "990735610b25443550dcf840a32e19229ebc181bedeef6556b5162a0571a8e34"
+    },
+    {
       "path": "source/Telegram/SourceFiles/spark/spark_host.cpp",
       "bytes": 5697,
       "sha256": "14db491fcb39cb9db3abfea2f32482bb8623508b2bf7b69fdebee4154791c4eb"
@@ -362,8 +367,8 @@
     },
     {
       "path": "source/Telegram/SourceFiles/spark/spark_types.h",
-      "bytes": 8403,
-      "sha256": "1e415b7fb3dce85ff1710b6bfab45bde4741336d434f588daa63572bd9d8bb15"
+      "bytes": 8184,
+      "sha256": "2b4c43de1b6ba0655581e32c00dc3b77527d3abcb2c5c54314bb789302dcc286"
     },
     {
       "path": "source/Telegram/SourceFiles/spark/storage/spark_archive_crypto.cpp",

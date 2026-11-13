@@ -44,7 +44,7 @@ def main(argv=None) -> int:
             result = subprocess.run(arguments, cwd=source, stdout=output, stderr=subprocess.STDOUT, env=environment)
     text = log.read_text(encoding='utf-8', errors='replace').replace(api_hash, '<redacted-api-hash>')
     log.write_text(text, encoding='utf-8')
-    print(json.dumps({'configure_exit': result.returncode, 'api_id': api_id, 'hash_length': len(api_hash),
+    print(json.dumps({'configure_exit': result.returncode, 'hash_length': len(api_hash),
         'lto': 'OFF', 'build_started': False, 'log': str(log)}, indent=2))
     return result.returncode
 

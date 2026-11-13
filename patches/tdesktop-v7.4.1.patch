@@ -803,7 +803,7 @@ index e1e0971..a4031e8 100644
  }
  
 diff --git a/Telegram/SourceFiles/data/data_session.h b/Telegram/SourceFiles/data/data_session.h
-index 9bb5d92..47f4640 100644
+index 9bb5d92..0675110 100644
 --- a/Telegram/SourceFiles/data/data_session.h
 +++ b/Telegram/SourceFiles/data/data_session.h
 @@ -16,6 +16,10 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
@@ -811,7 +811,7 @@ index 9bb5d92..47f4640 100644
  #include "storage/storage_databases.h"
  
 +// Spark includes
-+#include "spark/spark_types.h"
++#include "spark/spark_fwd.h"
 +
 +
  class Image;
@@ -892,7 +892,7 @@ index f86dda5..6515cf6 100644
  		const auto finish = [=, peer = peer] {
  			_incrementViewsRequests.remove(peer);
 diff --git a/Telegram/SourceFiles/data/data_stories.h b/Telegram/SourceFiles/data/data_stories.h
-index f384c2d..6deb704 100644
+index f384c2d..c8f10c5 100644
 --- a/Telegram/SourceFiles/data/data_stories.h
 +++ b/Telegram/SourceFiles/data/data_stories.h
 @@ -13,6 +13,10 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
@@ -900,7 +900,7 @@ index f384c2d..6deb704 100644
  #include "data/data_story.h"
  
 +// Spark includes
-+#include "spark/spark_types.h"
++#include "spark/spark_fwd.h"
 +
 +
  namespace Data {
