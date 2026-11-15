@@ -242,8 +242,8 @@
     },
     {
       "path": "source/Telegram/SourceFiles/spark/plugins/spark_plugin_engine.cpp",
-      "bytes": 42526,
-      "sha256": "d4c3814dfc33ddd6cb46b3952f24a89a8c2a6c562d0792b977b76e8f85b44cac"
+      "bytes": 43658,
+      "sha256": "6f97faf65a61cdeeefe65b61978f75de7b66b1984ccf57793c06d6c699e69eae"
     },
     {
       "path": "source/Telegram/SourceFiles/spark/plugins/spark_plugin_engine.h",

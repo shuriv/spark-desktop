@@ -35,6 +35,10 @@
 
 Проверено: активных compiler/app/probe jobs нет. Старые job IDs runtime больше не адресует — не дублировать их по старым записям. Root Git содержит непушенные docs/harness изменения, actual checkout содержит непушенные три backend corrections. Уже staged приложение **ещё pre-fix**: backend tests прошли isolated probe, поэтому три corrections нужно включить коротким incremental native build, не очередным600-object pass.
 
+## Текущая plugin batch
+
+Own synthetic plugin probe now **exit0, 34/34 assertions PASS** on job `pwsh-5ab59acccf394551` (completed/collected). [Log](<.buildenv/native-probe/plugin-probe-20261116-context-fixed.log>) and [verification note](<docs/PLUGIN_NATIVE_VERIFICATION.md>). Actual engine fixes: owning account context app-event/unload, STOP clear-all/menu cleanup, failed module/menu rollback. Portable bootstrap, `.plugin` loader, account isolation, disabled persistence, unload/reload/detach and runtime restart all exercised. Targeted engine+fixture compile/link0, unchanged assertions. No active builds/jobs. Native cached-menu UI/dispatch plus composer/multiwindow curtain seams remain next; latest successful model-fix push `439c0170dec480f50e48efa8944dd0cdf2a7f54b` verified.
+
 ## Следующие действия по порядку
 
 1. Запушить этот current checkpoint, модельный PASS и точные backend corrections (пометить: staged app пока pre-fix).

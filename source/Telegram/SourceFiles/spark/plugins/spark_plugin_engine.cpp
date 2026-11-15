@@ -60,6 +60,31 @@ private:
 
 };
 
+class LoadRollback final {
+public:
+	LoadRollback(QString pluginId, std::string moduleName)
+		: _pluginId(std::move(pluginId)), _moduleName(std::move(moduleName)) {
+	}
+	~LoadRollback() {
+		if (_committed) {
+			return;
+		}
+		try {
+			removePluginMenus(_pluginId);
+			py::module_::import("sys").attr("modules").attr("pop")(
+				py::str(_moduleName), py::none());
+		} catch (const py::error_already_set &) {
+		}
+	}
+	void commit() { _committed = true; }
+
+private:
+	QString _pluginId;
+	std::string _moduleName;
+	bool _committed = false;
+
+};
+
 constexpr const char *kSparkAppVersionBaseline = "12.5.1";
 constexpr const char *kSparkSdkTarget = "1.4.3.10";
 
@@ -707,6 +732,7 @@ bool PythonEngine::loadPlugin(const PluginMeta &meta) {
 			py::module_ importlib = py::module_::import("importlib.util");
 			const std::string moduleName =
 				"_spark_plugin_" + meta.id.toStdString();
+			auto rollback = LoadRollback(meta.id, moduleName);
 			const auto sourceLoader = py::module_::import("importlib.machinery").attr("SourceFileLoader")(
 				py::str(moduleName), py::str(meta.filePath.toStdString()));
 			py::object spec = importlib.attr("spec_from_file_location")(
@@ -788,6 +814,7 @@ bool PythonEngine::loadPlugin(const PluginMeta &meta) {
 				const std::lock_guard lock(_stateMutex);
 				_loaded.insert_or_assign(meta.id, std::move(loaded));
 			}
+			rollback.commit();
 			appendLog(meta.id, QStringLiteral("loaded"));
 			return true;
 		} catch (py::error_already_set &error) {
@@ -817,6 +844,7 @@ void PythonEngine::unloadPlugin(const QString &id) {
 		}
 		for (auto &entry : removed) {
 			Loaded &loaded = entry.second;
+			const auto context = NativeContext(loaded.accountId, 0);
 			try {
 				if (!loaded.instance.is_none()) {
 					loaded.instance.attr("on_app_event")(
@@ -859,8 +887,10 @@ void PythonEngine::clearLoadedUnderGil() {
 	for (auto &entry : taken) {
 		const QString &id = entry.first;
 		Loaded &loaded = entry.second;
+		const auto context = NativeContext(loaded.accountId, 0);
 		try {
 			if (!loaded.instance.is_none()) {
+				loaded.instance.attr("on_app_event")(py::int_(kAppStop));
 				loaded.instance.attr("on_plugin_unload")();
 			}
 		} catch (py::error_already_set &error) {
@@ -868,6 +898,7 @@ void PythonEngine::clearLoadedUnderGil() {
 			appendLog(id, QStringLiteral("unload error: %1")
 				.arg(QString::fromUtf8(message.c_str())));
 		}
+		removePluginMenus(id);
 		py::module_ sys = py::module_::import("sys");
 		py::object modules = sys.attr("modules");
 		const py::str moduleName = py::str(
@@ -927,18 +958,28 @@ void PythonEngine::dispatchAppEvent(int appEvent) {
 	if (!running()) {
 		return;
 	}
-	const int event = appEventFromQt(appEvent);
+	const auto event = appEventFromQt(appEvent);
 	_pythonQueue->post([this, event] {
+		if (!running()) {
+			return;
+		}
 		pybind11::gil_scoped_acquire gil;
-		const std::vector<pybind11::object> instances = instancesUnderGil();
-		for (const pybind11::object &instance : instances) {
+		std::vector<std::pair<AccountId, py::object>> instances;
+		{
+			const auto lock = std::lock_guard(_stateMutex);
+			for (const auto &[id, loaded] : _loaded) {
+				if (std::find(_liveAccounts.begin(), _liveAccounts.end(), loaded.accountId)
+					!= _liveAccounts.end()) {
+					instances.emplace_back(loaded.accountId, loaded.instance);
+				}
+			}
+		}
+		for (const auto &[accountId, instance] : instances) {
+			const auto context = NativeContext(accountId, 0);
 			try {
 				instance.attr("on_app_event")(py::int_(event));
-			} catch (py::error_already_set &error) {
-				const std::string message = error.what();
-				appendLog(QStringLiteral("system"),
-					QStringLiteral("on_app_event error: %1")
-						.arg(QString::fromUtf8(message.c_str())));
+			} catch (const py::error_already_set &) {
+				appendLog(QStringLiteral("system"), QStringLiteral("Plugin app event failed"));
 			}
 		}
 	});
