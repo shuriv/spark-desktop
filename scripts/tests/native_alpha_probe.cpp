@@ -3,7 +3,6 @@
 #include "spark/ai/spark_hybrid_search.h"
 #include "spark/plugins/spark_plugin_engine.h"
 #include "spark/spark_host.h"
-#include "spark/spark_host_adapter.h"
 #include "spark/spark_settings.h"
 #include "spark/storage/spark_database.h"
 
@@ -25,8 +24,48 @@
 
 namespace {
 
-Spark::DesktopHostAdapter *A = nullptr;
-Spark::DesktopHostAdapter *B = nullptr;
+class FixtureHost final : public Spark::HostAdapter {
+public:
+	explicit FixtureHost(Spark::AccountId account) : _account(account) {}
+	Spark::AccountId activeAccountId() const override { return _account; }
+	Spark::PeerId activePeerId() const override { return 777; }
+	Spark::TopicRootId activeTopicRootId() const override { return 0; }
+	void runOnMain(Spark::Task task) override { _null.runOnMain(std::move(task)); }
+	QWidget *mainWindow() override { return nullptr; }
+	void showToast(const QString &) override {}
+	void openMessage(Spark::PeerId, Spark::MsgId) override {}
+	std::optional<Spark::MessageSnapshot> liveSnapshot(Spark::PeerId, Spark::MsgId) const override { return {}; }
+	bool markItemDeleted(Spark::PeerId, Spark::MsgId, bool, Spark::TimeId) override { return false; }
+	void requestItemRepaint(Spark::PeerId, Spark::MsgId) override {}
+	bool injectDeletedItem(Spark::PeerId, Spark::TopicRootId, const Spark::DeletedRecord &) override { return false; }
+	void showRevisionsBox(Spark::PeerId, Spark::MsgId) override {}
+	void clearDeletedBadges() override {}
+	QVector<Spark::MessageSnapshot> unreadSnapshots(Spark::PeerId, Spark::TopicRootId, int) const override { return {}; }
+	Spark::MsgId serverReadInboxMaxId(Spark::PeerId, Spark::TopicRootId) const override { return 0; }
+	int countMessagesAbove(Spark::PeerId, Spark::TopicRootId, Spark::MsgId) const override { return 0; }
+	void applyLocalGhostReadTill(Spark::PeerId, Spark::TopicRootId, Spark::MsgId) override {}
+	void setUnreadCount(Spark::PeerId, Spark::TopicRootId, int) override {}
+	void sendReadHistory(Spark::PeerId, Spark::TopicRootId, Spark::MsgId) override {}
+	void sendAccountUpdateStatus(bool) override {}
+	void setStoryViewed(Spark::PeerId, Spark::StoryId) override {}
+	void pushTranslationToken(const QString &) override {}
+	void finishTranslation() override {}
+	void setTranslationBarVisible(bool) override {}
+	void setComposerText(const QString &text) override { _composer = text; }
+	QString composerText() const override { return _composer; }
+	void blurSensitiveChats(bool) override {}
+	void setSparkMenusVisible(bool) override {}
+	void setStreamerOverlaysVisible(bool) override {}
+
+private:
+	Spark::AccountId _account = 0;
+	QString _composer;
+	Spark::NullHostAdapter _null;
+
+};
+
+FixtureHost *A = nullptr;
+FixtureHost *B = nullptr;
 
 Spark::HostAdapter *Resolve(Spark::AccountId account) {
 	return account == 101 ? A : account == 202 ? B : nullptr;
@@ -83,10 +122,8 @@ int main(int argc, char **argv) {
 	app.setApplicationName(QStringLiteral("SparkNativeProbe"));
 	const auto runtime = QDir(QString::fromLocal8Bit(argv[1])).absolutePath();
 	QDir().mkpath(QString::fromLocal8Bit(argv[2]));
-	Spark::DesktopHostAdapter hostA;
-	Spark::DesktopHostAdapter hostB;
-	hostA.setActiveAccountId(101);
-	hostB.setActiveAccountId(202);
+	FixtureHost hostA(101);
+	FixtureHost hostB(202);
 	A = &hostA;
 	B = &hostB;
 	Spark::installHostResolver(&Resolve);

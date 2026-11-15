@@ -192,7 +192,7 @@ QVector<SearchHit> HybridSearch::runSearch(
 				for (const auto peer : peers) {
 					Statement statement(db,
 						"SELECT msg_rowid,distance FROM spark_msg_vec_accounts "
-						"WHERE embedding MATCH ? AND k=" + std::to_string(candidateLimit)
+						"WHERE embedding MATCH vec_int8(?) AND k=" + std::to_string(candidateLimit)
 						+ " AND account_id=? AND peer_id=?;");
 					if (statement.ok() && statement.bindBlob(1, vector)
 						&& statement.bindInt(2, accountId) && statement.bindInt(3, peer)) {

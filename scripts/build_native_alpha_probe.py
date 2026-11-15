@@ -12,7 +12,7 @@ ROOT = Path(__file__).resolve().parent.parent
 BUILD = ROOT / '.buildenv/tdesktop/out/SparkWin64'
 SOURCES = ROOT / '.buildenv/tdesktop/Telegram/SourceFiles'
 PROBE_SOURCES = [
-    'spark/spark_settings.cpp', 'spark/spark_host.cpp', 'spark/spark_host_adapter.cpp',
+    'spark/spark_settings.cpp', 'spark/spark_host.cpp',
     'spark/storage/spark_database.cpp', 'spark/storage/spark_archive_crypto.cpp',
     'spark/ai/spark_llama_engine.cpp', 'spark/ai/spark_whisper_engine.cpp',
     'spark/ai/spark_embedding_engine.cpp', 'spark/ai/spark_hybrid_search.cpp',
@@ -52,7 +52,7 @@ def command_for(cache, relative):
 
 def probe_command(command, old_source, source, output):
     argument = r'(?:"[^"]*"|[^\s]+)'
-    for flag in ('Fo', 'Fd', 'Fp', 'Yu', 'Yc'):
+    for flag in ('Fo', 'Fd', 'Fp', 'Yu', 'Yc', 'FI'):
         command = re.sub(rf'\s[-/]{flag}{argument}', ' ', command, flags=re.I)
     command = re.sub(r'\s/showIncludes\b|\s[-/]MP\d*\b', ' ', command, flags=re.I)
     command = re.sub(r'\s[-/]DSPARK_DESKTOP_BUILD(?:=\S+)?', ' ', command)
@@ -60,7 +60,7 @@ def probe_command(command, old_source, source, output):
     command = re.sub(r'\s[-/]DLANG_KEYS_SUBSET(?:=\S+)?', ' ', command)
     command = command.replace(old_source.as_posix(), source.as_posix())
     command = command.replace(str(old_source).replace('/', '\\'), str(source).replace('/', '\\'))
-    return command + ' /Fo"' + str(output) + '"'
+    return command + ' /FI"' + str(SOURCES.parent / 'lib_base/base/basic_types.h') + '" /Fo"' + str(output) + '"'
 
 
 def native_libraries():

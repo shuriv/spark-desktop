@@ -98,23 +98,30 @@ namespace {
 	if (!ctx || tokens.empty()) {
 		return false;
 	}
-	llama_batch batch = llama_batch_init(
-		static_cast<std::int32_t>(tokens.size()), 0, 1);
-	if (!batch.token) {
+	const auto limit = (std::max)(std::size_t(1), static_cast<std::size_t>(llama_n_batch(ctx)));
+	for (auto offset = std::size_t(0); offset < tokens.size();) {
+		const auto count = (std::min)(limit, tokens.size() - offset);
+		auto batch = llama_batch_init(static_cast<std::int32_t>(count), 0, 1);
+		if (!batch.token || !batch.pos || !batch.n_seq_id || !batch.seq_id || !batch.logits) {
+			llama_batch_free(batch);
+			return false;
+		}
+		batch.n_tokens = static_cast<std::int32_t>(count);
+		for (auto i = std::size_t(0); i < count; ++i) {
+			batch.token[i] = tokens[offset + i];
+			batch.pos[i] = startPos + static_cast<std::int32_t>(offset + i);
+			batch.n_seq_id[i] = 1;
+			batch.seq_id[i][0] = 0;
+			batch.logits[i] = logitsForLast && (offset + i + 1 == tokens.size());
+		}
+		const auto rc = llama_decode(ctx, batch);
 		llama_batch_free(batch);
-		return false;
+		if (rc != 0) {
+			return false;
+		}
+		offset += count;
 	}
-	for (std::size_t i = 0; i < tokens.size(); ++i) {
-		batch.token[i] = tokens[i];
-		batch.pos[i] = startPos + static_cast<std::int32_t>(i);
-		batch.n_seq_id[i] = 1;
-		batch.seq_id[i][0] = 0;
-		batch.logits[i] =
-			(logitsForLast && (i + 1 == tokens.size())) ? 1 : 0;
-	}
-	const int rc = llama_decode(ctx, batch);
-	llama_batch_free(batch);
-	return rc == 0;
+	return true;
 }
 #endif
 

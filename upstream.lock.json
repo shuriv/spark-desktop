@@ -67,8 +67,8 @@
     },
     {
       "path": "source/Telegram/SourceFiles/spark/ai/spark_hybrid_search.cpp",
-      "bytes": 10495,
-      "sha256": "47325e2366c1e131c7c7dc66f2ffe781fc9b8715ae64485e8550733626ca36f8"
+      "bytes": 10505,
+      "sha256": "4abe00102336ed0cda20dd660ce0d688c8670f18f2ab06df46a34a2e77ec2065"
     },
     {
       "path": "source/Telegram/SourceFiles/spark/ai/spark_hybrid_search.h",
@@ -77,8 +77,8 @@
     },
     {
       "path": "source/Telegram/SourceFiles/spark/ai/spark_llama_engine.cpp",
-      "bytes": 19788,
-      "sha256": "be7f3b002a035da97f2f9d2a1fb9ee30bbaf3f53ab2fc632628abe67d06e9b19"
+      "bytes": 20202,
+      "sha256": "cc3c7a92b20c7560218f27ee4ecd88f43818c8666bd79a1eb9555687e77e550a"
     },
     {
       "path": "source/Telegram/SourceFiles/spark/ai/spark_llama_engine.h",
@@ -382,8 +382,8 @@
     },
     {
       "path": "source/Telegram/SourceFiles/spark/storage/spark_database.cpp",
-      "bytes": 37670,
-      "sha256": "a695425c18904e403e7ce355278b6b77643dc1994096440f9e7d4b0c0497115e"
+      "bytes": 37680,
+      "sha256": "8ddc63cdff47c3684c54e27811e7a7344635b75adeaa45d964eb1ee5e4eb46f6"
     },
     {
       "path": "source/Telegram/SourceFiles/spark/storage/spark_database.h",

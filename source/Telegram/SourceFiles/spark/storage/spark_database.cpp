@@ -102,7 +102,7 @@ VALUES(?,?,?,?);
 
 constexpr std::string_view kInsertVec = R"sql(
 INSERT OR REPLACE INTO spark_msg_vec_accounts(msg_rowid, account_id, peer_id, embedding)
-VALUES(?,?,?,?);
+VALUES(?,?,?,vec_int8(?));
 )sql";
 
 class Statement final {

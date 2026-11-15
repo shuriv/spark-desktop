@@ -17,13 +17,15 @@ class NativeProbeTemplateTests(unittest.TestCase):
         old = Path(r'C:\checkout\spark\ai.cpp')
         new = Path(r'C:\probe\test.cpp')
         output = Path(r'C:\probe\test.obj')
-        command = ('cl.exe /Fo"old.obj" /Fd"old.pdb" /Fp"old.pch" /Yu"stdafx.h" /showIncludes '
+        command = ('cl.exe /Fo"old.obj" /Fd"old.pdb" /Fp"old.pch" /Yu"stdafx.h" /FI"stdafx.h" /showIncludes '
             '-DSPARK_DESKTOP_BUILD=1 -DSPARK_ENABLE_ONNX=1 -DSPARK_ENABLE_WHISPER=1 '
             '-DTDESKTOP_API_ID=123 -DTDESKTOP_API_HASH=synthetic-private '
             '-DLANG_KEYS_SUBSET=generated -c ' + old.as_posix())
         result = probe.probe_command(command, old, new, output)
         self.assertNotIn('/Yu', result)
         self.assertNotIn('/Fp', result)
+        self.assertNotIn('/FI"stdafx.h"', result)
+        self.assertIn('basic_types.h', result)
         self.assertNotIn('TDESKTOP_API_', result)
         self.assertNotIn('SPARK_DESKTOP_BUILD', result)
         self.assertNotIn('old.obj', result)
