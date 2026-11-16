@@ -11,6 +11,8 @@
 #include "main/main_session.h"
 
 #include <map>
+#include <QtWidgets/QApplication>
+#include <QtWidgets/QWidget>
 #include <rpl/rpl.h>
 
 namespace Spark {
@@ -62,6 +64,11 @@ void sessionStarted(Main::Session *session) {
 
 void privacyModeChanged(bool active) {
 	auto &runtime = state();
+	if (active) {
+		for (const auto widget : QApplication::topLevelWidgets()) {
+			if (widget->property("sparkSensitiveOverlay").toBool()) { widget->close(); }
+		}
+	}
 	for (const auto &[accountId, count] : runtime.sessions) {
 		host(accountId).blurSensitiveChats(active);
 		host(accountId).setSparkMenusVisible(!active);

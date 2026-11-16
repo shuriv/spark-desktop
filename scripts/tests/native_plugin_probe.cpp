@@ -3,6 +3,7 @@
 #include "spark/spark_settings.h"
 #include "spark/storage/spark_database.h"
 
+#include <QtCore/QJsonArray>
 #include <QtCore/QCoreApplication>
 #include <QtCore/QDir>
 #include <QtCore/QElapsedTimer>
@@ -27,8 +28,14 @@ __category__ = "tools"
 from base_plugin import BasePlugin, MenuItemData, MenuItemType
 from client_utils import get_current_account, get_current_peer
 import math
+from ui.settings import Header, Switch, Input, Selector
 
 class OwnerPlugin(BasePlugin):
+    def create_settings(self):
+        return [Header("Synthetic settings"), Switch("flag", False, label="Flag"),
+            Input("label", "fixture", label="Label", max_length=32),
+            Selector("mode", [(1, "One"), (2, "Two")], default=1)]
+
     def on_plugin_load(self):
         self.set_setting("loaded_account", get_current_account())
         self.set_setting("message_count", 0)
@@ -98,7 +105,7 @@ void Save(const QString &path, const char *source) {
 }
 
 QString Setting(const char *key, const QString &fallback = {}) {
-	return Spark::Storage::pluginSetting(QStringLiteral("spark-fixture-owner"), QString::fromLatin1(key), fallback);
+	return Spark::Storage::pluginSetting(Spark::Plugins::accountPluginKey(101, QStringLiteral("spark-fixture-owner")), QString::fromLatin1(key), fallback);
 }
 
 void Barrier() {
@@ -160,6 +167,33 @@ int main(int argc, char **argv) {
 		Check(Setting("loaded_account") == QStringLiteral("101"), "plugin_load_frozen_owner_context");
 		Check(Setting("portable_stdlib") == QStringLiteral("true"), "packaged_python_stdlib_is_reachable");
 		Check(HasMenu(owner.id), "loaded_plugin_menu_registered");
+		const auto menuItems = engine.cachedMenuItems(101);
+		Check(menuItems.size() == 1 && engine.cachedMenuItems(202).isEmpty(), "cached_menu_is_owner_scoped");
+		QJsonObject menuContext;
+		menuContext.insert(QStringLiteral("peer_id"), QStringLiteral("777"));
+		done = false;
+		engine.requestMenu(menuItems[0], menuContext, [&](bool ok) { loaded = ok; done = true; });
+		Check(Until([&] { return done; }) && loaded && Setting("menu_account") == QStringLiteral("101")
+			&& Setting("menu_peer") == QStringLiteral("777"), "async_menu_callback_owner_peer_context");
+		QJsonObject descriptorResponse;
+		done = false;
+		engine.requestSettings(owner.id, 101, [&](QJsonObject response) { descriptorResponse = response; done = true; });
+		Check(Until([&] { return done; }) && descriptorResponse.value(QStringLiteral("settings")).toArray().size() == 4,
+			"real_create_settings_descriptors_exported");
+		done = false;
+		engine.requestSettingUpdate(owner.id, 101, QStringLiteral("flag"), true, [&](bool ok) { loaded = ok; done = true; });
+		Check(Until([&] { return done; }) && loaded && Setting("flag") == QStringLiteral("true"), "typed_async_setting_persists");
+		done = false;
+		engine.requestSettingUpdate(owner.id, 202, QStringLiteral("flag"), false, [&](bool ok) { loaded = ok; done = true; });
+		Check(Until([&] { return done; }) && !loaded && Setting("flag") == QStringLiteral("true"), "foreign_account_setting_update_rejected");
+		Check(Spark::Storage::pluginSetting(Spark::Plugins::accountPluginKey(202, owner.id), QStringLiteral("flag")).isEmpty(),
+			"plugin_settings_namespace_is_account_isolated");
+		done = false;
+		engine.requestSettingUpdate(owner.id, 101, QStringLiteral("flag"), QStringLiteral("not-a-bool"), [&](bool ok) { loaded = ok; done = true; });
+		Check(Until([&] { return done; }) && !loaded, "invalid_setting_type_rejected");
+		done = false;
+		engine.requestUnload(owner.id, 202, [&](bool ok) { loaded = ok; done = true; });
+		Check(Until([&] { return done; }) && !loaded && engine.loadedPlugins().size() == 1, "foreign_account_cannot_unload_owner_plugin");
 		Spark::MessageSnapshot message;
 		message.accountId = 101; message.peerId = 777; message.msgId = 1;
 		message.textPlain = QStringLiteral("synthetic local message");
@@ -175,11 +209,14 @@ int main(int argc, char **argv) {
 		Barrier();
 		Check(Setting("event_kind") == QStringLiteral("2") && Setting("event_account") == QStringLiteral("101"), "app_event_uses_loaded_owner_context");
 		done = false;
-		engine.requestUnload(owner.id, [&] { done = true; });
+		engine.requestUnload(owner.id, 101, [&](bool ok) { Check(ok, "owner_disable_accepted"); done = true; });
 		Check(Until([&] { return done; }) && engine.loadedPlugins().isEmpty(), "async_unload_removes_instance");
 		Check(Setting("unload_account") == QStringLiteral("101"), "unload_uses_loaded_owner_context");
 		Check(!HasMenu(owner.id), "unload_cleans_custom_menu_handles");
-		Check(Spark::Storage::pluginSetting(owner.id, QStringLiteral("enabled")) == QStringLiteral("false"), "disabled_preference_persists");
+		done = false;
+		engine.requestMenu(menuItems[0], menuContext, [&](bool ok) { loaded = ok; done = true; });
+		Check(Until([&] { return done; }) && !loaded, "stale_cached_menu_handle_rejected_after_unload");
+		Check(Spark::Storage::pluginSetting(Spark::Plugins::accountPluginKey(101, owner.id), QStringLiteral("enabled")) == QStringLiteral("false"), "disabled_preference_persists");
 		done = false;
 		engine.requestLoad(broken, 101, [&](bool ok) { loaded = ok; done = true; });
 		Check(Until([&] { return done; }) && !loaded && engine.loadedPlugins().isEmpty(), "failed_load_is_not_enabled");

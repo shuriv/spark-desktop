@@ -2,9 +2,9 @@
 
 ## Result
 
-The real embedded-Python probe passed **34 assertions, exit0**, with portable CPython/SDK from the staged runtime and deliberately authored synthetic plugins. No real Telegram account/messages, third-party plugin download, pip command or network operation was used.
+The real embedded-Python probe first passed34 lifecycle assertions, then passed **44 assertions, exit0** including real cached menu dispatch and typed/account-scoped settings. Portable CPython/SDK and deliberately authored synthetic plugins were used; no real Telegram account/messages, third-party plugin download, pip command or network operation was used.
 
-[Actual fixture](<../scripts/tests/native_plugin_probe.cpp>), [targeted builder](<../scripts/build_native_plugin_probe.py>), [passing log](<../.buildenv/native-probe/plugin-probe-20261116-context-fixed.log>).
+[Actual fixture](<../scripts/tests/native_plugin_probe.cpp>), [targeted builder](<../scripts/build_native_plugin_probe.py>), [lifecycle log](<../.buildenv/native-probe/plugin-probe-20261116-context-fixed.log>), [expanded menu/settings log](<../.buildenv/native-probe/plugin-menu-settings-test.log>).
 
 ## Established contracts
 
@@ -22,4 +22,4 @@ The unchanged probe found app-event owner-context0. Lead corrected per-instance 
 
 ## Not claimed
 
-A callback registered in a Python module is not itself a reachable menu. Native cached menu UI/dispatch, per-plugin descriptor editing and multi-account settings namespaces still need integration review. The plugin runtime is unrestricted process-permission Python, **not a security sandbox**. Arbitrary Android/Xposed/JVM UI or MTProto mutation compatibility is not part of accepted alpha.
+Native cached-menu dispatch and account-scoped typed setting export/update are exercised by the44-assertion probe; actual classic/replies menu call sites and the per-dialog editor are implemented and undergoing final Debug validation/application build. The plugin runtime remains unrestricted process-permission Python, **not a security sandbox**. Arbitrary Android/Xposed/JVM UI or MTProto mutation compatibility is not part of accepted alpha.

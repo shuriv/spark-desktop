@@ -2,6 +2,9 @@
 
 #include "spark/spark_host.h"
 #include "spark/spark_types.h"
+#include "spark/spark_settings.h"
+#include "ui/widgets/fields/input_field.h"
+#include <QtCore/QTimer>
 
 #include <QtCore/QCoreApplication>
 #include <QtCore/QString>
@@ -77,9 +80,18 @@ class PrivacyCurtain final : public ::Ui::RpWidget {
 public:
 	explicit PrivacyCurtain(QWidget *parent) : RpWidget(parent) {
 		setAttribute(Qt::WA_OpaquePaintEvent);
-		setFocusPolicy(Qt::StrongFocus);
+		setFocusPolicy(Qt::NoFocus);
 		parent->installEventFilter(this);
 		setGeometry(parent->rect());
+		const auto ensureTop = new QTimer(this);
+		ensureTop->setInterval(100);
+		connect(ensureTop, &QTimer::timeout, this, [this] {
+			if (parentWidget() && isVisible()) {
+				setGeometry(parentWidget()->rect());
+				raise();
+			}
+		});
+		ensureTop->start();
 		auto layout = new QVBoxLayout(this);
 		layout->setContentsMargins(0, 0, 0, 0);
 		auto label = new QLabel(u"Spark privacy mode — Ctrl+Shift+H to exit"_q, this);
@@ -194,6 +206,14 @@ void DesktopHostAdapter::detach() {
 		_screenCurtain->deleteLater();
 	}
 	_contentProtectionLifetime.destroy();
+	for (const auto &context : _windows) {
+		if (context->curtain) {
+			context->curtain->hide();
+			context->curtain->deleteLater();
+		}
+	}
+	_windows.clear();
+	_inputs.clear();
 #endif
 	_screenCurtain = nullptr;
 	_session = nullptr;
@@ -226,13 +246,7 @@ void DesktopHostAdapter::setController(Window::SessionController *controller) {
 		_mainWindow = controller->widget().get();
 		refreshActiveChatFromController();
 	}
-	_contentProtectionLifetime.destroy();
-	if (controller) {
-		Core::App().screenshotProtection().addContentReason(
-			controller->widget(),
-			_sensitiveBlurred.value(),
-			_contentProtectionLifetime);
-	}
+	if (controller) { addWindow(controller); }
 #else
 	Q_UNUSED(controller);
 #endif
@@ -282,10 +296,101 @@ void DesktopHostAdapter::removeComposer(HistoryWidget *composer) {
 
 bool DesktopHostAdapter::ownsWindow(QWidget *window) const {
 #if defined(SPARK_DESKTOP_BUILD)
-	return bound() && window && std::any_of(_composers.begin(), _composers.end(),
+	if (!bound() || !window) { return false; }
+	for (const auto &context : _windows) {
+		if (!context->controller || !context->window) { continue; }
+		for (auto candidate = window; candidate; candidate = candidate->parentWidget()) {
+			if (candidate == context->window) { return true; }
+		}
+	}
+	return std::any_of(_composers.begin(), _composers.end(),
 		[=](const auto &value) { return value && value->window() == window; });
 #else
 	return window && _mainWindow.data() == window;
+#endif
+}
+
+void DesktopHostAdapter::addWindow(Window::SessionController *controller) {
+#if defined(SPARK_DESKTOP_BUILD)
+	if (!controller || !onMainThread()) { return; }
+	_windows.erase(std::remove_if(_windows.begin(), _windows.end(), [](const auto &value) {
+		return !value->controller || !value->window;
+	}), _windows.end());
+	if (std::none_of(_windows.begin(), _windows.end(), [=](const auto &value) {
+		return value->controller.get() == controller;
+	})) {
+		auto context = std::make_unique<WindowContext>();
+		context->controller = base::make_weak(controller);
+		context->window = controller->widget().get();
+		Core::App().screenshotProtection().addContentReason(controller->widget(),
+			_sensitiveBlurred.value(), context->protection);
+		_windows.push_back(std::move(context));
+	}
+	QTimer::singleShot(0, controller->widget().get(), [this] {
+		if (bound()) { syncPrivacyWindows(); }
+	});
+#else
+	Q_UNUSED(controller);
+#endif
+}
+
+void DesktopHostAdapter::removeWindow(Window::SessionController *controller) {
+#if defined(SPARK_DESKTOP_BUILD)
+	for (const auto &context : _windows) {
+		if (context->controller.get() == controller && context->curtain) {
+			context->curtain->hide();
+			context->curtain->deleteLater();
+		}
+	}
+	_windows.erase(std::remove_if(_windows.begin(), _windows.end(), [=](const auto &value) {
+		return !value->controller || value->controller.get() == controller || !value->window;
+	}), _windows.end());
+	if (_controller.get() == controller) {
+		_controller = _windows.empty() ? base::weak_ptr<Window::SessionController>() : _windows.back()->controller;
+		_mainWindow = _windows.empty() ? nullptr : _windows.back()->window.data();
+	}
+#else
+	Q_UNUSED(controller);
+#endif
+}
+
+void DesktopHostAdapter::addInputField(::Ui::InputField *field, std::function<void(QString)> apply) {
+#if defined(SPARK_DESKTOP_BUILD)
+	if (!field || !apply || !onMainThread()) { return; }
+	removeInputField(field);
+	_inputs.push_back({ field, std::move(apply) });
+#else
+	Q_UNUSED(field);
+	Q_UNUSED(apply);
+#endif
+}
+
+void DesktopHostAdapter::removeInputField(::Ui::InputField *field) {
+#if defined(SPARK_DESKTOP_BUILD)
+	_inputs.erase(std::remove_if(_inputs.begin(), _inputs.end(), [=](const auto &input) {
+		return !input.field || input.field.data() == field;
+	}), _inputs.end());
+#else
+	Q_UNUSED(field);
+#endif
+}
+
+void DesktopHostAdapter::syncPrivacyWindows() {
+#if defined(SPARK_DESKTOP_BUILD)
+	if (!onMainThread() || !bound()) { return; }
+	const auto active = _sensitiveBlurred.current() || SparkSettings::streamerMode();
+	for (const auto &context : _windows) {
+		if (!context->controller || !context->window) { continue; }
+		if (active && !context->curtain) {
+			context->curtain = new PrivacyCurtain(context->window);
+			context->curtain->show();
+			context->curtain->raise();
+		} else if (!active && context->curtain) {
+			context->curtain->hide();
+			context->curtain->deleteLater();
+			context->curtain = nullptr;
+		}
+	}
 #endif
 }
 
@@ -360,6 +465,12 @@ Window::SessionController *DesktopHostAdapter::liveController() const {
 #if defined(SPARK_DESKTOP_BUILD)
 	if (onMainThread()) {
 		const auto activeWindow = QApplication::activeWindow();
+		for (const auto &context : _windows) {
+			if (!context->controller || !context->window) { continue; }
+			for (auto candidate = activeWindow; candidate; candidate = candidate->parentWidget()) {
+				if (candidate == context->window) { return context->controller.get(); }
+			}
+		}
 		for (const auto &value : _composers) {
 			if (value && value->window() == activeWindow) {
 				return value->controller().get();
@@ -378,11 +489,27 @@ AccountId DesktopHostAdapter::activeAccountId() const {
 }
 
 PeerId DesktopHostAdapter::activePeerId() const {
+#if defined(SPARK_DESKTOP_BUILD)
+	if (onMainThread()) {
+		if (const auto controller = liveController()) {
+			const auto peer = controller->activeChatCurrent().peer();
+			return peer ? static_cast<PeerId>(peer->id.value) : 0;
+		}
+	}
+#endif
 	const std::lock_guard lock(_mutex);
 	return _activePeerId;
 }
 
 TopicRootId DesktopHostAdapter::activeTopicRootId() const {
+#if defined(SPARK_DESKTOP_BUILD)
+	if (onMainThread()) {
+		if (const auto controller = liveController()) {
+			const auto topic = controller->activeChatCurrent().topic();
+			return topic ? static_cast<TopicRootId>(topic->rootId().bare) : kNoTopic;
+		}
+	}
+#endif
 	const std::lock_guard lock(_mutex);
 	return _activeTopicRootId;
 }
@@ -820,6 +947,12 @@ void DesktopHostAdapter::setComposerText(const QString &text) {
 		return;
 	}
 	const auto activeWindow = QApplication::activeWindow();
+	for (const auto &input : _inputs) {
+		if (input.field && input.field->isVisible() && input.field->window() == activeWindow) {
+			input.apply(text);
+			return;
+		}
+	}
 	for (const auto &composer : _composers) {
 		if (composer && composer->window() == activeWindow) {
 			composer->setComposerText(text);
@@ -833,6 +966,11 @@ QString DesktopHostAdapter::composerText() const {
 #if defined(SPARK_DESKTOP_BUILD)
 	if (onMainThread()) {
 		const auto activeWindow = QApplication::activeWindow();
+		for (const auto &input : _inputs) {
+			if (input.field && input.field->isVisible() && input.field->window() == activeWindow) {
+				return static_cast<::Ui::InputField*>(input.field.data())->getLastText();
+			}
+		}
 		for (const auto &composer : _composers) {
 			if (composer && composer->window() == activeWindow) {
 				return composer->composerText();
@@ -856,26 +994,8 @@ QString DesktopHostAdapter::composerText() const {
 }
 
 void DesktopHostAdapter::blurSensitiveChats(bool blurred) {
-#if defined(SPARK_DESKTOP_BUILD)
-	const auto controller = liveController();
-	if (!controller) {
-		return;
-	}
-	if (blurred) {
-		if (!_screenCurtain) {
-			const auto curtain = new PrivacyCurtain(controller->content().get());
-			_screenCurtain = curtain;
-			curtain->show();
-			curtain->raise();
-			curtain->setFocus();
-		}
-	} else if (_screenCurtain) {
-		_screenCurtain->hide();
-		_screenCurtain->deleteLater();
-		_screenCurtain = nullptr;
-	}
-#endif
 	_sensitiveBlurred = blurred;
+	syncPrivacyWindows();
 }
 
 void DesktopHostAdapter::setSparkMenusVisible(bool visible) {
@@ -985,6 +1105,38 @@ void unregisterDesktopComposer(HistoryWidget *composer) {
 	for (const auto adapter : adapters) {
 		adapter->removeComposer(composer);
 	}
+}
+
+void registerDesktopWindow(Main::Session *session, Window::SessionController *controller) {
+	if (!session || !controller) { return; }
+	attachAccountHost(session);
+	const auto adapter = static_cast<DesktopHostAdapter*>(ResolveAccountAdapter(AccountIdFor(session)));
+	if (adapter) { adapter->setController(controller); }
+}
+
+void unregisterDesktopWindow(Window::SessionController *controller) {
+	std::vector<DesktopHostAdapter*> adapters;
+	{
+		const auto lock = std::lock_guard(AdaptersMutex);
+		for (const auto &[id, adapter] : Adapters) { if (adapter) { adapters.push_back(adapter); } }
+	}
+	for (const auto adapter : adapters) { adapter->removeWindow(controller); }
+}
+
+void registerDesktopInput(Main::Session *session, ::Ui::InputField *field, std::function<void(QString)> apply) {
+	if (!session || !field) { return; }
+	attachAccountHost(session);
+	const auto adapter = static_cast<DesktopHostAdapter*>(ResolveAccountAdapter(AccountIdFor(session)));
+	if (adapter) { adapter->addInputField(field, std::move(apply)); }
+}
+
+void unregisterDesktopInput(::Ui::InputField *field) {
+	std::vector<DesktopHostAdapter*> adapters;
+	{
+		const auto lock = std::lock_guard(AdaptersMutex);
+		for (const auto &[id, adapter] : Adapters) { if (adapter) { adapters.push_back(adapter); } }
+	}
+	for (const auto adapter : adapters) { adapter->removeInputField(field); }
 }
 
 void detachAccountHost(AccountId accountId) {

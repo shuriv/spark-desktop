@@ -33,6 +33,7 @@
 #include <rpl/variable.h>
 
 class QWidget;
+namespace Ui { class InputField; }
 
 namespace Main {
 class Session;
@@ -70,6 +71,11 @@ public:
 	void setComposer(HistoryWidget *composer);
 	void removeComposer(HistoryWidget *composer);
 	[[nodiscard]] bool ownsWindow(QWidget *window) const;
+	void addWindow(Window::SessionController *controller);
+	void removeWindow(Window::SessionController *controller);
+	void addInputField(::Ui::InputField *field, std::function<void(QString)> apply);
+	void removeInputField(::Ui::InputField *field);
+	void syncPrivacyWindows();
 	// Pushed by the chat section screen whenever the open chat or forum topic
 	// changes; this is the adapter's answer for activePeerId() and
 	// activeTopicRootId().
@@ -164,6 +170,20 @@ private:
 	base::weak_ptr<Window::SessionController> _controller;
 	QPointer<QWidget> _mainWindow;
 	QPointer<QWidget> _screenCurtain;
+#if defined(SPARK_DESKTOP_BUILD)
+	struct WindowContext {
+		base::weak_ptr<Window::SessionController> controller;
+		QPointer<QWidget> window;
+		QPointer<QWidget> curtain;
+		rpl::lifetime protection;
+	};
+	struct InputContext {
+		QPointer<QWidget> field;
+		std::function<void(QString)> apply;
+	};
+	std::vector<std::unique_ptr<WindowContext>> _windows;
+	std::vector<InputContext> _inputs;
+#endif
 	std::vector<QPointer<HistoryWidget>> _composers;
 	// The live chat screen owning this account's composer, for the
 	// translate/prewrite paths that must change the text the user sees.
@@ -217,6 +237,10 @@ void attachAccountHost(Main::Session *session);
 [[nodiscard]] HostAdapter *activeDesktopHost();
 void registerDesktopComposer(Main::Session *session, HistoryWidget *composer);
 void unregisterDesktopComposer(HistoryWidget *composer);
+void registerDesktopWindow(Main::Session *session, Window::SessionController *controller);
+void unregisterDesktopWindow(Window::SessionController *controller);
+void registerDesktopInput(Main::Session *session, ::Ui::InputField *field, std::function<void(QString)> apply);
+void unregisterDesktopInput(::Ui::InputField *field);
 #endif
 
 void detachAccountHost(AccountId accountId);

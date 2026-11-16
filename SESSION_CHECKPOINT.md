@@ -1,10 +1,10 @@
 # Spark — живой checkpoint / seamless handoff
 
-Обновлено: 2026-11-16, Asia/Yekaterinburg. Координатор: `lead`.
+Обновлено: 2026-11-17, Asia/Yekaterinburg. Координатор: `lead`.
 
 ## Прямой запрос и неизменяемые правила
 
-Завершить утверждённую реализацию до проверенной рабочей альфы; регулярно сохранять память, состояние и следующие действия здесь; создавать безопасные коммиты и пушить через авторизованный `gh`. Последний прямой запрос: **«продолжи работу»**; persisted goal resumed (revision2).
+Завершить утверждённую реализацию до проверенной рабочей альфы; регулярно сохранять память, состояние и следующие действия здесь; создавать безопасные коммиты и пушить через авторизованный `gh`. Последний прямой запрос: сначала закончить прежнюю альфу, затем desktop-only48 из [roadmap](<docs/DESKTOP_ROADMAP_48.md>). Persisted goal updated/resumed revision4, cap96. Не менять already-working features; не имитировать невозможные/server-only возможности. Следующая новая product batch после alpha closure: Spark branding/assets/tray и separate Spark settings. Сохранить лицензии и attribution; пользовательское имя/UI — Spark.
 
 - Только native DSH tools. Orca запрещён; три Orca-backed skills удалены. Не возобновлять прежних workers: их cached context вызывал DSH/OpenAI cross-resource HTTP400. Работает один lead.
 - Секреты только `.buildenv/private/`; не выводить API hashes/IDs, login codes, QR tokens, user messages. Не пушить raw chats, модели, бинарники/кэши или tdata. GitHub repo private.
@@ -38,6 +38,12 @@
 ## Текущая plugin batch
 
 Own synthetic plugin probe now **exit0, 34/34 assertions PASS** on job `pwsh-5ab59acccf394551` (completed/collected). [Log](<.buildenv/native-probe/plugin-probe-20261116-context-fixed.log>) and [verification note](<docs/PLUGIN_NATIVE_VERIFICATION.md>). Actual engine fixes: owning account context app-event/unload, STOP clear-all/menu cleanup, failed module/menu rollback. Portable bootstrap, `.plugin` loader, account isolation, disabled persistence, unload/reload/detach and runtime restart all exercised. Targeted engine+fixture compile/link0, unchanged assertions. No active builds/jobs. Native cached-menu UI/dispatch plus composer/multiwindow curtain seams remain next; latest successful model-fix push `439c0170dec480f50e48efa8944dd0cdf2a7f54b` verified.
+
+## WIP menus/settings batch
+
+После validated lifecycle commit `b4ea60f751c63b8a3d237171fc679def1d2b6c56` добавлены: cache-only native plugin menu enumeration, owner/generation checked worker dispatch, real `create_settings()` descriptors, account-bound async editor вместо global representative UI, account-specific storage namespace (legacy rows сохранены), запрет foreign-account disable/settings. Classic/replies context menus уже вызывают cached actions. Narrow plugin fixture job `pwsh-5d548138ba834ffd` completed/collected: **44/44 assertions PASS, exit0**, [лог](<.buildenv/native-probe/plugin-menu-settings-test.log>). Меню owner/generation и actual descriptors/settings namespace verified; compiled app пока pre-fix.
+
+Завершены source window/input registration seams: weak per-window controllers, generic visible compose fields for replies/topics, undo+draft save, opaque per-window curtains, close sensitive local AI/plugin overlays при panic. Первые host/runtime Debug checks PASS. Палитра выявила missing SettingsButton definition после removal transitive editor includes; исправлен прямым `ui/widgets/buttons.h`. Continuation job **`pwsh-cae9b3b658fc43f0` completed/collected exit0**: 8/8 remaining TUs PASS; initial host/runtime2 PASS. [Results](<.buildenv/native-validation/alpha-final-ui-round2/results.json>). No active compiler/linker. Следующий шаг: exact source export/safety push, settle legitimate lang codegen if needed, inspect object plan and один short app build; затем GUI/API/no-op и переход к roadmap48. После него один short native build/staging, GUI/API/no-op. [Логотипы](<ЛОГОТИП/Сияющий%20логотип%20«Спарк».png>) и новый roadmap от пользователя сохранены, оригинальные assets не тронуты.
 
 ## Следующие действия по порядку
 

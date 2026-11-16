@@ -800,7 +800,25 @@ bool PythonEngine::loadPlugin(const PluginMeta &meta) {
 			}
 			instance.attr("__requirements__") = requirements;
 
-			instance.attr("create_settings")();
+			QJsonArray descriptors;
+			const auto settings = instance.attr("create_settings")();
+			if (!settings.is_none()) {
+				if (!py::isinstance<py::list>(settings) && !py::isinstance<py::tuple>(settings)) {
+					throw std::runtime_error("Plugin settings must be a list of descriptors");
+				}
+				for (const auto &entry : settings) {
+					if (descriptors.size() >= 128) {
+						throw std::runtime_error("Too many plugin settings");
+					}
+					const auto descriptor = py::hasattr(entry, "to_dict")
+						? entry.attr("to_dict")() : py::reinterpret_borrow<py::object>(entry);
+					const auto value = SchemaBridge::pyToJson(descriptor);
+					if (!value.isObject()) {
+						throw std::runtime_error("Invalid plugin setting descriptor");
+					}
+					descriptors.push_back(value);
+				}
+			}
 			instance.attr("on_plugin_load")();
 			instance.attr("on_app_event")(
 				py::int_(Spark::Plugins::kAppStart));
@@ -810,11 +828,13 @@ bool PythonEngine::loadPlugin(const PluginMeta &meta) {
 			loaded.accountId = nativeContextAccount();
 			loaded.module = module;
 			loaded.instance = instance;
+			loaded.settings = std::move(descriptors);
 			{
 				const std::lock_guard lock(_stateMutex);
 				_loaded.insert_or_assign(meta.id, std::move(loaded));
 			}
 			rollback.commit();
+			refreshMenusUnderGil();
 			appendLog(meta.id, QStringLiteral("loaded"));
 			return true;
 		} catch (py::error_already_set &error) {
@@ -863,6 +883,7 @@ void PythonEngine::unloadPlugin(const QString &id) {
 				modules.attr("__delitem__")(moduleName);
 			}
 		}
+		refreshMenusUnderGil();
 		appendLog(id, QStringLiteral("unloaded"));
 	});
 }
@@ -907,6 +928,7 @@ void PythonEngine::clearLoadedUnderGil() {
 			modules.attr("__delitem__")(moduleName);
 		}
 	}
+	refreshMenusUnderGil();
 }
 
 QVector<PluginMeta> PythonEngine::loadedPlugins() const {
@@ -1241,7 +1263,7 @@ void PythonEngine::requestLoad(PluginMeta meta, AccountId accountId, std::functi
 		try {
 			ok = accountId && loadPlugin(meta);
 			if (ok) {
-				Storage::setPluginSetting(meta.id, QStringLiteral("enabled"), QStringLiteral("true"));
+				Storage::setPluginSetting(accountPluginKey(accountId, meta.id), QStringLiteral("enabled"), QStringLiteral("true"));
 			}
 		} catch (...) {
 			appendLog(meta.id, QStringLiteral("Plugin activation failed"));
@@ -1250,15 +1272,25 @@ void PythonEngine::requestLoad(PluginMeta meta, AccountId accountId, std::functi
 	});
 }
 
-void PythonEngine::requestUnload(QString id, std::function<void()> done) {
-	_pythonQueue->post([this, id = std::move(id), done = std::move(done)] {
+void PythonEngine::requestUnload(QString id, AccountId accountId, std::function<void(bool)> done) {
+	_pythonQueue->post([this, id = std::move(id), accountId, done = std::move(done)] {
+		auto permitted = false;
+		{
+			const auto lock = std::lock_guard(_stateMutex);
+			const auto found = _loaded.find(id);
+			permitted = running() && accountId && found != _loaded.end()
+				&& found->second.accountId == accountId;
+		}
 		try {
-			unloadPlugin(id);
-			Storage::setPluginSetting(id, QStringLiteral("enabled"), QStringLiteral("false"));
+			if (permitted) {
+				unloadPlugin(id);
+				Storage::setPluginSetting(accountPluginKey(accountId, id), QStringLiteral("enabled"), QStringLiteral("false"));
+			}
 		} catch (...) {
+			permitted = false;
 			appendLog(id, QStringLiteral("Plugin deactivation failed"));
 		}
-		MainResult([done] { if (done) { done(); } });
+		MainResult([done, permitted] { if (done) { done(permitted); } });
 	});
 }
 
@@ -1318,6 +1350,9 @@ void PythonEngine::accountDetached(AccountId accountId) {
 	{
 		const auto lock = std::lock_guard(_stateMutex);
 		_liveAccounts.erase(std::remove(_liveAccounts.begin(), _liveAccounts.end(), accountId), _liveAccounts.end());
+		_menuCache.erase(std::remove_if(_menuCache.begin(), _menuCache.end(), [=](const auto &item) {
+			return item.accountId == accountId;
+		}), _menuCache.end());
 		for (const auto &[id, loaded] : _loaded) {
 			if (loaded.accountId == accountId) { ids.push_back(id); }
 		}
@@ -1325,6 +1360,128 @@ void PythonEngine::accountDetached(AccountId accountId) {
 	_pythonQueue->post([this, ids = std::move(ids), accountId] {
 		const auto context = NativeContext(accountId, 0);
 		for (const auto &id : ids) { unloadPlugin(id); }
+	});
+}
+
+void PythonEngine::refreshMenusUnderGil() {
+	const auto registered = registeredMenuItems();
+	const auto lock = std::lock_guard(_stateMutex);
+	++_menuGeneration;
+	_menuCache.clear();
+	for (auto menu : registered) {
+		const auto found = _loaded.find(menu.pluginId);
+		if (found == _loaded.end()
+			|| std::find(_liveAccounts.begin(), _liveAccounts.end(), found->second.accountId) == _liveAccounts.end()) {
+			continue;
+		}
+		menu.accountId = found->second.accountId;
+		menu.generation = _menuGeneration;
+		_menuCache.push_back(std::move(menu));
+	}
+	std::stable_sort(_menuCache.begin(), _menuCache.end(), [](const auto &a, const auto &b) {
+		return a.priority > b.priority;
+	});
+}
+
+QVector<RegisteredMenuItem> PythonEngine::cachedMenuItems(AccountId accountId) const {
+	QVector<RegisteredMenuItem> result;
+	const auto lock = std::lock_guard(_stateMutex);
+	if (!running() || !accountId
+		|| std::find(_liveAccounts.begin(), _liveAccounts.end(), accountId) == _liveAccounts.end()) {
+		return result;
+	}
+	for (const auto &item : _menuCache) {
+		if (item.accountId == accountId) { result.push_back(item); }
+	}
+	return result;
+}
+
+void PythonEngine::requestMenu(RegisteredMenuItem item, QJsonObject fields, std::function<void(bool)> done) {
+	_pythonQueue->post([this, item = std::move(item), fields = std::move(fields), done = std::move(done)] {
+		auto permitted = false;
+		{
+			const auto lock = std::lock_guard(_stateMutex);
+			permitted = running() && item.accountId && item.generation == _menuGeneration
+				&& std::find(_liveAccounts.begin(), _liveAccounts.end(), item.accountId) != _liveAccounts.end()
+				&& std::any_of(_menuCache.begin(), _menuCache.end(), [&](const auto &current) {
+					return current.accountId == item.accountId && current.pluginId == item.pluginId
+						&& current.handle == item.handle && current.generation == item.generation;
+				});
+		}
+		auto ok = false;
+		if (permitted && !SparkSettings::streamerMode()) {
+			const auto peerId = fields.value(QStringLiteral("peer_id")).toString().toLongLong();
+			const auto context = NativeContext(item.accountId, peerId);
+			ok = invokeMenuItem(item.handle, fields);
+		}
+		MainResult([done, ok] { if (done) { done(ok); } });
+	});
+}
+
+void PythonEngine::requestSettings(QString id, AccountId accountId, std::function<void(QJsonObject)> done) {
+	_pythonQueue->post([this, id = std::move(id), accountId, done = std::move(done)] {
+		QJsonArray descriptors;
+		auto permitted = false;
+		{
+			const auto lock = std::lock_guard(_stateMutex);
+			const auto found = _loaded.find(id);
+			permitted = running() && found != _loaded.end() && found->second.accountId == accountId
+				&& std::find(_liveAccounts.begin(), _liveAccounts.end(), accountId) != _liveAccounts.end();
+			if (permitted) { descriptors = found->second.settings; }
+		}
+		QJsonObject response;
+		if (permitted) {
+			for (auto i = 0; i < descriptors.size(); ++i) {
+				auto descriptor = descriptors[i].toObject();
+				const auto key = descriptor.value(QStringLiteral("key")).toString();
+				if (!key.isEmpty()) {
+					const auto fallback = descriptor.value(QStringLiteral("default"));
+					const auto stored = Storage::pluginSetting(accountPluginKey(accountId, id), key);
+					const auto values = QJsonDocument::fromJson(QByteArray("[") + stored.toUtf8() + "]").array();
+					descriptor.insert(QStringLiteral("value"), values.size() == 1 ? values[0] : fallback);
+				}
+				descriptors[i] = descriptor;
+			}
+			response.insert(QStringLiteral("settings"), descriptors);
+		} else {
+			response.insert(QStringLiteral("error"), QStringLiteral("Enable this trusted plugin for this account before editing its settings."));
+		}
+		MainResult([done, response] { if (done) { done(response); } });
+	});
+}
+
+void PythonEngine::requestSettingUpdate(QString id, AccountId accountId, QString key,
+		QJsonValue value, std::function<void(bool)> done) {
+	_pythonQueue->post([this, id = std::move(id), accountId, key = std::move(key), value, done = std::move(done)] {
+		auto permitted = false;
+		{
+			const auto lock = std::lock_guard(_stateMutex);
+			const auto found = _loaded.find(id);
+			if (running() && accountId && found != _loaded.end() && found->second.accountId == accountId
+				&& std::find(_liveAccounts.begin(), _liveAccounts.end(), accountId) != _liveAccounts.end()
+				&& key != QStringLiteral("enabled")) {
+				for (const auto &entry : found->second.settings) {
+					const auto descriptor = entry.toObject();
+					if (descriptor.value(QStringLiteral("key")).toString() != key) { continue; }
+					const auto type = descriptor.value(QStringLiteral("type")).toString();
+					if (type == QStringLiteral("switch")) { permitted = value.isBool(); }
+					if (type == QStringLiteral("input")) {
+						const auto limit = descriptor.value(QStringLiteral("max_length")).toInt(4096);
+						permitted = value.isString() && value.toString().size() <= std::clamp(limit, 1, 4096);
+					}
+					if (type == QStringLiteral("selector")) {
+						for (const auto &option : descriptor.value(QStringLiteral("options")).toArray()) {
+							permitted = permitted || option.toObject().value(QStringLiteral("value")) == value;
+						}
+					}
+				}
+			}
+		}
+		if (permitted) {
+			auto bytes = QJsonDocument(QJsonArray{ value }).toJson(QJsonDocument::Compact);
+			Storage::setPluginSetting(accountPluginKey(accountId, id), key, QString::fromUtf8(bytes.mid(1, bytes.size() - 2)));
+		}
+		MainResult([done, permitted] { if (done) { done(permitted); } });
 	});
 }
 

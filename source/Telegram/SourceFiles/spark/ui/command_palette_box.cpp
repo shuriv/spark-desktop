@@ -25,6 +25,7 @@
 #if defined(SPARK_DESKTOP_BUILD)
 #include "boxes/abstract_box.h"
 #include "settings/settings_common.h"
+#include "ui/widgets/buttons.h"
 #include "ui/vertical_list.h"
 #include "ui/widgets/fields/input_field.h"
 #include "ui/wrap/slide_wrap.h"
@@ -47,6 +48,7 @@ void TextResult(QWidget *parent, const QString &title, const QString &text) {
 	}
 	const auto box = new QDialog(parent);
 	box->setAttribute(Qt::WA_DeleteOnClose);
+	box->setProperty("sparkSensitiveOverlay", true);
 	box->setWindowTitle(title);
 #if defined(SPARK_DESKTOP_BUILD)
 	box->resize(st::boxWideWidth * 2, st::boxMaxListHeight);
@@ -388,6 +390,7 @@ CommandPaletteBox::CommandPaletteBox(QWidget *parent)
 void CommandPaletteBox::Show(QWidget *parent) {
 	const auto box = new CommandPaletteBox(parent);
 	box->setAttribute(Qt::WA_DeleteOnClose);
+	box->setProperty("sparkSensitiveOverlay", true);
 	box->show();
 }
 
@@ -409,6 +412,7 @@ void ShowLocalTranscription(QWidget *parent, AccountId accountId, const QString 
 	}
 	const auto box = new QDialog(parent);
 	box->setAttribute(Qt::WA_DeleteOnClose);
+	box->setProperty("sparkSensitiveOverlay", true);
 	box->setWindowTitle(QStringLiteral("Spark local Whisper transcription"));
 #if defined(SPARK_DESKTOP_BUILD)
 	box->resize(st::boxWideWidth * 2, st::boxMaxListHeight);

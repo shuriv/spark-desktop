@@ -924,21 +924,22 @@ index f384c2d..c8f10c5 100644
  	~Stories();
  
 diff --git a/Telegram/SourceFiles/history/history_inner_widget.cpp b/Telegram/SourceFiles/history/history_inner_widget.cpp
-index 78c2bf8..a00a00a 100644
+index 78c2bf8..919eed6 100644
 --- a/Telegram/SourceFiles/history/history_inner_widget.cpp
 +++ b/Telegram/SourceFiles/history/history_inner_widget.cpp
-@@ -7,6 +7,10 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
+@@ -7,6 +7,11 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
  */
  #include "history/history_inner_widget.h"
  
 +#include "spark/spark_host.h"
 +#include "spark/spark_settings.h"
 +#include "spark/ui/command_palette_box.h"
++#include "spark/plugins/spark_plugin_engine.h"
 +
  #include "api/api_polls.h"
  #include "chat_helpers/stickers_emoji_pack.h"
  #include "core/application.h"
-@@ -3907,6 +3911,26 @@ void HistoryInner::showContextMenu(QContextMenuEvent *e, bool showFromTouch) {
+@@ -3907,6 +3912,37 @@ void HistoryInner::showContextMenu(QContextMenuEvent *e, bool showFromTouch) {
  			_controller);
  	}
  
@@ -946,6 +947,17 @@ index 78c2bf8..a00a00a 100644
 +		const auto accountId = static_cast<Spark::AccountId>(leaderOrSelf->history()->session().userId().bare);
 +		const auto peerId = static_cast<Spark::PeerId>(leaderOrSelf->history()->peer->id.value);
 +		const auto msgId = static_cast<Spark::MsgId>(leaderOrSelf->id.bare);
++		QJsonObject pluginContext;
++		pluginContext.insert(QStringLiteral("account_id"), QString::number(accountId));
++		pluginContext.insert(QStringLiteral("peer_id"), QString::number(peerId));
++		pluginContext.insert(QStringLiteral("msg_id"), QString::number(msgId));
++		for (const auto &action : Spark::Plugins::PythonEngine::instance().cachedMenuItems(accountId)) {
++			if (action.menuType == QStringLiteral("MESSAGE_CONTEXT_MENU")) {
++				_menu->addAction(action.text, crl::guard(this, [action, pluginContext] {
++					Spark::Plugins::PythonEngine::instance().requestMenu(action, pluginContext);
++				}));
++			}
++		}
 +		_menu->addAction(QStringLiteral("View Edit && Delete History"),
 +			crl::guard(this, [accountId, peerId, msgId] {
 +				Spark::host(accountId).showRevisionsBox(peerId, msgId);
@@ -1074,6 +1086,41 @@ index e192086..eb9a46c 100644
  
  	bool eventFilter(QObject *obj, QEvent *e) override;
  
+diff --git a/Telegram/SourceFiles/history/view/controls/history_view_compose_controls.cpp b/Telegram/SourceFiles/history/view/controls/history_view_compose_controls.cpp
+index c2b3044..edd0cc0 100644
+--- a/Telegram/SourceFiles/history/view/controls/history_view_compose_controls.cpp
++++ b/Telegram/SourceFiles/history/view/controls/history_view_compose_controls.cpp
+@@ -7,6 +7,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
+ */
+ #include "history/view/controls/history_view_compose_controls.h"
+ 
++#include "spark/spark_host_adapter.h"
++
+ #include "history/view/controls/history_view_bot_menu_button.h"
+ 
+ #include "base/call_delayed.h"
+@@ -1438,6 +1440,13 @@ ComposeControls::ComposeControls(
+ 		}, _wrap->lifetime());
+ 	}
+ 	init();
++	if (_regularWindow) {
++		Spark::registerDesktopInput(_session, _field, crl::guard(_wrap.get(), [this](QString text) {
++			if (!_history || !_field->isVisible()) { return; }
++			setFieldText({ std::move(text), TextWithTags::Tags() }, 0, FieldHistoryAction::NewEntry);
++			saveFieldToHistoryLocalDraft();
++		}));
++	}
+ 
+ 	session().data().botCommandsChanges(
+ 	) | rpl::filter([=](not_null<PeerData*> peer) {
+@@ -1463,6 +1472,7 @@ rpl::producer<> ComposeControls::botKeyboardToggleClicks() const {
+ }
+ 
+ ComposeControls::~ComposeControls() {
++	Spark::unregisterDesktopInput(_field);
+ 	saveFieldToHistoryLocalDraft();
+ 	unregisterDraftSources();
+ 	setTabbedPanel(nullptr);
 diff --git a/Telegram/SourceFiles/history/view/history_view_element.cpp b/Telegram/SourceFiles/history/view/history_view_element.cpp
 index c708665..960e844 100644
 --- a/Telegram/SourceFiles/history/view/history_view_element.cpp
@@ -1120,10 +1167,10 @@ index c708665..960e844 100644
  		return;
  	}
 diff --git a/Telegram/SourceFiles/history/view/history_view_list_widget.cpp b/Telegram/SourceFiles/history/view/history_view_list_widget.cpp
-index c0e8d04..da6a5e6 100644
+index c0e8d04..898ad73 100644
 --- a/Telegram/SourceFiles/history/view/history_view_list_widget.cpp
 +++ b/Telegram/SourceFiles/history/view/history_view_list_widget.cpp
-@@ -110,6 +110,13 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
+@@ -110,6 +110,14 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
  #include <QtWidgets/QApplication>
  #include <QtCore/QMimeData>
  
@@ -1132,12 +1179,13 @@ index c0e8d04..da6a5e6 100644
 +#include "spark/spark_types.h"
 +#include "spark/spark_settings.h"
 +#include "spark/ui/command_palette_box.h"
++#include "spark/plugins/spark_plugin_engine.h"
 +
 +
  namespace HistoryView {
  namespace {
  
-@@ -4455,6 +4462,7 @@ void ListWidget::contextMenuEvent(QContextMenuEvent *e) {
+@@ -4455,6 +4463,7 @@ void ListWidget::contextMenuEvent(QContextMenuEvent *e) {
  }
  
  void ListWidget::showContextMenu(QContextMenuEvent *e, bool showFromTouch) {
@@ -1145,7 +1193,7 @@ index c0e8d04..da6a5e6 100644
  	if (!controllerOrNull()) {
  		// Every entry of this menu needs a window, like in the chat preview.
  		return;
-@@ -4604,6 +4612,32 @@ void ListWidget::showContextMenu(QContextMenuEvent *e, bool showFromTouch) {
+@@ -4604,6 +4613,43 @@ void ListWidget::showContextMenu(QContextMenuEvent *e, bool showFromTouch) {
  				_overState));
  
  	_menu = FillContextMenu(this, request);
@@ -1157,6 +1205,17 @@ index c0e8d04..da6a5e6 100644
 +		const auto accountId = static_cast<Spark::AccountId>(overItem->history()->session().userId().bare);
 +		const auto peerId = static_cast<Spark::PeerId>(overItem->history()->peer->id.value);
 +		const auto msgId = static_cast<Spark::MsgId>(overItem->id.bare);
++		QJsonObject pluginContext;
++		pluginContext.insert(QStringLiteral("account_id"), QString::number(accountId));
++		pluginContext.insert(QStringLiteral("peer_id"), QString::number(peerId));
++		pluginContext.insert(QStringLiteral("msg_id"), QString::number(msgId));
++		for (const auto &action : Spark::Plugins::PythonEngine::instance().cachedMenuItems(accountId)) {
++			if (action.menuType == QStringLiteral("MESSAGE_CONTEXT_MENU")) {
++				_menu->addAction(action.text, crl::guard(this, [action, pluginContext] {
++					Spark::Plugins::PythonEngine::instance().requestMenu(action, pluginContext);
++				}));
++			}
++		}
 +		_menu->addAction(QStringLiteral("View Edit && Delete History"),
 +			crl::guard(this, [accountId, peerId, msgId] {
 +				Spark::host(accountId).showRevisionsBox(peerId, msgId);
@@ -1248,7 +1307,7 @@ index 3d045ca..fb7c726 100644
  		-> const base::flat_set<not_null<Window::SessionController*>> &;
  	[[nodiscard]] rpl::producer<> windowAdded() const;
 diff --git a/Telegram/SourceFiles/window/window_session_controller.cpp b/Telegram/SourceFiles/window/window_session_controller.cpp
-index b82712d..d37d816 100644
+index b82712d..31263d2 100644
 --- a/Telegram/SourceFiles/window/window_session_controller.cpp
 +++ b/Telegram/SourceFiles/window/window_session_controller.cpp
 @@ -114,6 +114,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
@@ -1259,7 +1318,15 @@ index b82712d..d37d816 100644
  #include "storage/file_upload.h"
  #include "storage/download_manager_mtproto.h"
  #include "storage/storage_account.h"
-@@ -2527,6 +2528,19 @@ void SessionController::setActiveChatEntry(Dialogs::RowDescriptor row) {
+@@ -1735,6 +1736,7 @@ SessionController::SessionController(
+ , _defaultChatTheme(std::make_shared<Ui::ChatTheme>())
+ , _chatStyle(std::make_unique<Ui::ChatStyle>(session->colorIndicesValue())) {
+ 	init();
++	Spark::registerDesktopWindow(session, this);
+ 
+ 	// WHY: the window keeps a raw pointer to its root topic or sublist, and
+ 	// subscribing before its sections lets this close destroy their later
+@@ -2527,6 +2529,19 @@ void SessionController::setActiveChatEntry(Dialogs::RowDescriptor row) {
  		_invitePeekTimer.cancel();
  	}
  	_activeChatEntry = row;
@@ -1279,3 +1346,11 @@ index b82712d..d37d816 100644
  	if (nowHistory) {
  		nowHistory->setFakeUnreadWhileOpened(true);
  		if (const auto channel = nowHistory->peer->asChannel()
+@@ -4328,6 +4343,7 @@ void SessionController::checkHighlightControl(
+ }
+ 
+ SessionController::~SessionController() {
++	Spark::unregisterDesktopWindow(this);
+ 	resetFakeUnreadWhileOpened();
+ 	dropSubsectionTabs();
+ }

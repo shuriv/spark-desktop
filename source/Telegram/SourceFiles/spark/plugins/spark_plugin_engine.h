@@ -38,6 +38,8 @@
 // Spark includes
 #include "spark/spark_async.h"
 #include "spark/spark_types.h"
+#include "spark/plugins/spark_python_modules.h"
+#include <QtCore/QJsonArray>
 
 namespace Spark {
 namespace Plugins {
@@ -95,10 +97,15 @@ public:
 	void requestStart(std::function<void(bool)> done = {});
 	void requestDiscover(std::function<void(QVector<PluginMeta>)> done);
 	void requestLoad(PluginMeta meta, AccountId accountId, std::function<void(bool)> done);
-	void requestUnload(QString id, std::function<void()> done = {});
+	void requestUnload(QString id, AccountId accountId, std::function<void(bool)> done = {});
 	void notifyMessage(const MessageSnapshot &snapshot);
 	void accountAttached(AccountId accountId);
 	void accountDetached(AccountId accountId);
+	[[nodiscard]] QVector<RegisteredMenuItem> cachedMenuItems(AccountId accountId) const;
+	void requestMenu(RegisteredMenuItem item, QJsonObject context, std::function<void(bool)> done = {});
+	void requestSettings(QString id, AccountId accountId, std::function<void(QJsonObject)> done);
+	void requestSettingUpdate(QString id, AccountId accountId, QString key,
+		QJsonValue value, std::function<void(bool)> done = {});
 
 	// Runs `python -m pip install --target <site-packages> <reqs>` on an
 	// AsyncQueue worker (never on the GUI thread, never holding the GIL),
@@ -160,6 +167,7 @@ private:
 
 	void setupPythonEnvironment();
 	void clearLoadedUnderGil();
+	void refreshMenusUnderGil();
 	[[nodiscard]] std::vector<pybind11::object> instancesUnderGil() const;
 	[[nodiscard]] ChainResult runHookChain(
 		const char *hookName,
@@ -178,6 +186,7 @@ private:
 		AccountId accountId = 0;
 		pybind11::object module;
 		pybind11::object instance;
+		QJsonArray settings;
 	};
 
 	std::unique_ptr<pybind11::scoped_interpreter> _interpreter;
@@ -188,6 +197,8 @@ private:
 	mutable std::mutex _stateMutex;
 	std::unordered_map<QString, Loaded> _loaded;
 	std::vector<AccountId> _liveAccounts;
+	QVector<RegisteredMenuItem> _menuCache;
+	std::uint64_t _menuGeneration = 0;
 	mutable std::unordered_map<QString, std::deque<QString>> _logs; // guarded by _stateMutex
 	std::atomic<bool> _running{ false };
 };

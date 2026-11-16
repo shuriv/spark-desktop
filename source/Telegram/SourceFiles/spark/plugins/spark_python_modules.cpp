@@ -658,20 +658,24 @@ PeerId nativeContextPeer() {
 	return ContextPeer;
 }
 
+QString accountPluginKey(AccountId accountId, const QString &pluginId) {
+	return accountId ? QStringLiteral("account:%1:plugin:%2").arg(accountId).arg(pluginId) : QString();
+}
+
 QString nativeGetSetting(
 		const QString &pluginId,
 		const QString &key,
 		const QString &fallbackJson) {
-	// Storage::pluginSetting dispatches onto the Database single-writer queue;
-	// it is never a GUI-thread SQLite call.
-	return Storage::pluginSetting(pluginId, key, fallbackJson);
+	const auto storageKey = accountPluginKey(nativeContextAccount(), pluginId);
+	return storageKey.isEmpty() ? fallbackJson : Storage::pluginSetting(storageKey, key, fallbackJson);
 }
 
 void nativeSetSetting(
 		const QString &pluginId,
 		const QString &key,
 		const QString &valueJson) {
-	Storage::setPluginSetting(pluginId, key, valueJson);
+	const auto storageKey = accountPluginKey(nativeContextAccount(), pluginId);
+	if (!storageKey.isEmpty()) { Storage::setPluginSetting(storageKey, key, valueJson); }
 }
 
 void registerEmbeddedModules() {

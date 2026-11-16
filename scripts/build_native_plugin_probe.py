@@ -18,6 +18,14 @@ def main():
         checked = subprocess.run(command, cwd=probe.BUILD, stdout=stream, stderr=subprocess.STDOUT)
     if checked.returncode:
         return checked.returncode
+    for relative in ('spark/plugins/spark_python_modules.cpp',):
+        module_source = probe.SOURCES / relative
+        module_object = output / (relative.replace('/', '__') + '.obj')
+        command = probe.probe_command(probe.command_for(cache, relative), module_source, module_source, module_object)
+        with (output / 'plugin-native-modules-compile.log').open('wb') as stream:
+            checked = subprocess.run(command, cwd=probe.BUILD, stdout=stream, stderr=subprocess.STDOUT)
+        if checked.returncode:
+            return checked.returncode
     source = probe.ROOT / 'scripts/tests/native_plugin_probe.cpp'
     template = 'spark/ai/spark_ai_engine.cpp'
     obj = output / 'native_plugin_probe.obj'

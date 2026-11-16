@@ -14,6 +14,10 @@ This table records source changes, not a claim that all real-account scenarios h
 | Plugin discovery/load ran synchronously or had no reachable lifecycle | Async trusted plugin manager and owning-worker portable CPython startup; explicit full-process trust warning |
 | Per-plugin fallback compatibility implied default activation | Fallback enabled preference defaults false; actual activation belongs to trusted manager |
 | Panic only changed active-account UI state | Privacy runtime routes curtain/menu state across owning accounts; pending AI callbacks cancelled |
+| Plugin settings used a process-global plugin ID and representative controls | Per-window owner-bound editor uses actual create_settings descriptors and async validated account-specific preferences |
+| Menu registry was not consumed by actual message menus | Classic and replies/topic menus use owner/generation-scoped cache and worker dispatch; stale handles are rejected |
+| AI composer seams only handled classic HistoryWidget | Registered visible ComposeControls input supports replies/topics with guarded apply, undo and draft persistence |
+| Streamer adapter held one curtain for the last window | Weak per-window contexts receive opaque window covers; sensitive result/settings overlays close on panic |
 
 ## Files
 

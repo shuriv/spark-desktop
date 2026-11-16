@@ -39,6 +39,7 @@ void setNativeContext(AccountId accountId, PeerId peerId);
 [[nodiscard]] AccountId nativeContextAccount();
 [[nodiscard]] PeerId nativeContextPeer();
 void removePluginMenus(const QString &pluginId);
+[[nodiscard]] QString accountPluginKey(AccountId accountId, const QString &pluginId);
 
 // A C++-native description of a menu item registered by a plugin. The Python
 // callback itself lives in the embedded module's registry (keyed by `handle`)
@@ -52,6 +53,8 @@ struct RegisteredMenuItem {
 	QString subtext;
 	int priority = 0;
 	std::int64_t handle = 0;
+	AccountId accountId = 0;
+	std::uint64_t generation = 0;
 };
 
 // Snapshot of every currently registered menu item (safe from any thread; the
