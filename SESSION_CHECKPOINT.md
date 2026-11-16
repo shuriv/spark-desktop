@@ -45,6 +45,12 @@ Own synthetic plugin probe now **exit0, 34/34 assertions PASS** on job `pwsh-5ab
 
 Завершены source window/input registration seams: weak per-window controllers, generic visible compose fields for replies/topics, undo+draft save, opaque per-window curtains, close sensitive local AI/plugin overlays при panic. Первые host/runtime Debug checks PASS. Палитра выявила missing SettingsButton definition после removal transitive editor includes; исправлен прямым `ui/widgets/buttons.h`. Continuation job **`pwsh-cae9b3b658fc43f0` completed/collected exit0**: 8/8 remaining TUs PASS; initial host/runtime2 PASS. [Results](<.buildenv/native-validation/alpha-final-ui-round2/results.json>). No active compiler/linker. Следующий шаг: exact source export/safety push, settle legitimate lang codegen if needed, inspect object plan and один short app build; затем GUI/API/no-op и переход к roadmap48. После него один short native build/staging, GUI/API/no-op. [Логотипы](<ЛОГОТИП/Сияющий%20логотип%20«Спарк».png>) и новый roadmap от пользователя сохранены, оригинальные assets не тронуты.
 
+## LIVE ALPHA CLOSURE BUILD
+
+Current source batch committed/pushed and remote verified: `0f57a5a5e38b00b12a520a9257f9b1786b287994` on `alpha-integration`. Final Debug sources10 PASS after diagnosed SettingsButton include fix. Guard healthy/depsVALID/no FORCE/LTOOFF. Legitimate language codegen settled; actual incremental plan **19 objects**, no large override.
+
+One native build now running: **`pwsh-fc23cec7496845d6`**, [driver](<.buildenv/native-build/alpha-closure-build-driver.log>), [actual log](<.buildenv/native-build/guard-build-20261116T193345700275Z.log>). Latest at00:37:21/23, all compilation completed, final linker active, no diagnostics. Do not edit/copy consumed checkout inputs, start another compiler or package incomplete EXE. Lead prepares only independent root docs/tests; collect build outcome before next operation. Existing candidate/account data remain intact. After exit0: separate staging, model/plugin regression as needed, native GUI/API and actual no-op; then begin new branding/Spark settings stage.
+
 ## Следующие действия по порядку
 
 1. Запушить этот current checkpoint, модельный PASS и точные backend corrections (пометить: staged app пока pre-fix).

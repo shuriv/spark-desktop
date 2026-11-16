@@ -98,6 +98,19 @@ try {
             Stop-Process -Id $pidOwned -Force
         }
     }
+    $paths = @(Join-Path $profile 'log.txt')
+    $debug = Join-Path $profile 'DebugLogs'
+    if (Test-Path -LiteralPath $debug) { $paths += @(Get-ChildItem -LiteralPath $debug -Filter '*.txt' -File | ForEach-Object { $_.FullName }) }
+    $text = ''
+    foreach ($path in $paths) {
+        if (Test-Path -LiteralPath $path) {
+            try { $text += [System.IO.File]::ReadAllText($path) } catch { }
+        }
+    }
+    $report.auth_login_token_constructor_count = [regex]::Matches($text,'auth_loginToken\b').Count
+    $report.api_id_invalid_count = [regex]::Matches($text,'API_ID_INVALID').Count
+    $report.api_probe_verified = $report.auth_login_token_constructor_count -gt 0 -and $report.api_id_invalid_count -eq 0
+    [System.IO.File]::WriteAllText($reportPath,($report | ConvertTo-Json -Depth 5), (New-Object System.Text.UTF8Encoding($false)))
 }
 $report | ConvertTo-Json -Depth 5
-if (-not $report.gui_startup_verified -or $report.api_id_invalid_count -gt 0) { exit 2 }
+if (-not $report.gui_startup_verified -or -not $report.api_probe_verified) { exit 2 }
