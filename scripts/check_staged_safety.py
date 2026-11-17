@@ -7,6 +7,8 @@ import re
 import subprocess
 import tempfile
 
+from spark_source_assets import asset_problems, is_source_asset
+
 ROOT = Path(__file__).resolve().parent.parent
 ALLOWED_ROOTS = {'source', 'scripts', 'patches', 'docs'}
 ALLOWED_FILES = {'.gitignore', '.gitattributes', 'AGENTS.md', 'SESSION_CHECKPOINT.md', 'README.md', 'LICENSE', 'upstream.lock.json'}
@@ -39,12 +41,15 @@ def check_path(name: str) -> list[str]:
     return problems
 
 
-def check_content(data: bytes, secrets: list[bytes]) -> list[str]:
+def check_content(data: bytes, secrets: list[bytes], name: str = '') -> list[str]:
     problems = []
-    if len(data) > 5 * 1024 * 1024:
-        problems.append('larger than source-only limit (5 MiB)')
-    if b'\0' in data:
-        problems.append('binary content')
+    if is_source_asset(name):
+        problems.extend(asset_problems(name, data))
+    else:
+        if len(data) > 5 * 1024 * 1024:
+            problems.append('larger than source-only limit (5 MiB)')
+        if b'\0' in data:
+            problems.append('binary content')
     if TOKEN.search(data):
         problems.append('credential token pattern')
     if API_HASH_LITERAL.search(data):
@@ -69,7 +74,7 @@ def main(argv=None) -> int:
     for name in names:
         data = git_data('show', ':' + name)
         total_bytes += len(data)
-        failures = check_path(name) + check_content(data, secrets)
+        failures = check_path(name) + check_content(data, secrets, name)
         if failures:
             problems.append({'path': name, 'reasons': failures})
     report = {'staged_files_checked': len(names), 'bytes_checked': total_bytes, 'problems': problems,

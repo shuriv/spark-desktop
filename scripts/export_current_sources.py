@@ -7,9 +7,11 @@ from pathlib import Path, PurePosixPath
 import subprocess
 import tempfile
 
+from spark_source_assets import ASSET_PREFIX, asset_problems, is_source_asset
+
 ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_CHECKOUT = ROOT / '.buildenv/tdesktop'
-PREFIXES = ('Telegram/SourceFiles/spark/', 'Telegram/cmake/', 'Telegram/tools/', 'scripts/')
+PREFIXES = ('Telegram/SourceFiles/spark/', 'Telegram/cmake/', 'Telegram/tools/', 'scripts/', ASSET_PREFIX)
 EXACT_FILES = ('build_win64_prod.ps1', 'build_linux_prod.sh')
 FORBIDDEN_PARTS = {'__pycache__', '.git', 'target', 'out', 'build', 'tdata', 'site-packages', 'private'}
 FORBIDDEN_SUFFIXES = {'.exe', '.dll', '.lib', '.obj', '.pdb', '.bin', '.gguf', '.onnx', '.db', '.key', '.pyc'}
@@ -62,7 +64,10 @@ def export(checkout: Path, verify: bool = False) -> dict:
         if not source.is_relative_to(checkout) or not source.is_file():
             raise ValueError(f'Unsafe source: {relative}')
         data = source.read_bytes()
-        if len(data) > 5 * 1024 * 1024 or b'\0' in data:
+        if is_source_asset(relative):
+            if asset_problems(relative, data):
+                raise ValueError(f'Invalid Spark source asset rejected: {relative}')
+        elif len(data) > 5 * 1024 * 1024 or b'\0' in data:
             raise ValueError(f'Non-source/oversized payload rejected: {relative}')
         payloads['source/' + relative] = data
     payloads['patches/tdesktop-v7.4.1.patch'] = git_bytes(checkout, 'diff', '--binary', '--no-ext-diff', '--ignore-submodules=all', 'HEAD')

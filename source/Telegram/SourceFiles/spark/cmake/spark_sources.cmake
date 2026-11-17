@@ -37,6 +37,7 @@ set(SPARK_CORE_HEADERS
   ${SPARK_SOURCE_ROOT}/spark/ai/spark_hybrid_search.h
   ${SPARK_SOURCE_ROOT}/spark/ui/command_palette_box.h
   ${SPARK_SOURCE_ROOT}/spark/ui/revisions_box.h
+  ${SPARK_SOURCE_ROOT}/spark/ui/spark_settings_box.h
   ${SPARK_SOURCE_ROOT}/spark/ui/plugin_settings_box.h
 )
 
@@ -60,6 +61,7 @@ set(SPARK_CORE_SOURCES
   ${SPARK_SOURCE_ROOT}/spark/ai/spark_hybrid_search.cpp
   ${SPARK_SOURCE_ROOT}/spark/ui/command_palette_box.cpp
   ${SPARK_SOURCE_ROOT}/spark/ui/revisions_box.cpp
+  ${SPARK_SOURCE_ROOT}/spark/ui/spark_settings_box.cpp
   ${SPARK_SOURCE_ROOT}/spark/ui/plugin_settings_box.cpp
 )
 

@@ -45,6 +45,60 @@ index e13027f..bb61cc7 100644
 +if(MSVC)
 +    set_property(TARGET Telegram PROPERTY MSVC_DEBUG_INFORMATION_FORMAT "$<$<CONFIG:Debug>:Embedded>")
 +endif()
+diff --git a/Telegram/Resources/qrc/telegram/telegram.qrc b/Telegram/Resources/qrc/telegram/telegram.qrc
+index 5799e66..9ac2cf3 100644
+--- a/Telegram/Resources/qrc/telegram/telegram.qrc
++++ b/Telegram/Resources/qrc/telegram/telegram.qrc
+@@ -5,8 +5,8 @@
+     <file alias="art/bg_initial.jpg">../../art/bg_initial.jpg</file>
+     <file alias="art/business_logo.png">../../art/business_logo.png</file>
+     <file alias="art/affiliate_logo.png">../../art/affiliate_logo.png</file>
+-    <file alias="art/logo_256.png">../../art/logo_256.png</file>
+-    <file alias="art/logo_256_no_margin.png">../../art/logo_256_no_margin.png</file>
++    <file alias="art/logo_256.png">../../spark/logo_256.png</file>
++    <file alias="art/logo_256_no_margin.png">../../spark/logo_256_no_margin.png</file>
+     <file alias="art/themeimage.jpg">../../art/themeimage.jpg</file>
+     <file alias="art/round_placeholder.jpg">../../art/round_placeholder.jpg</file>
+     <file alias="art/cocoon.webp">../../art/cocoon.webp</file>
+@@ -57,9 +57,9 @@
+     <file alias="icons/premium/superscript.svg">../../icons/premium/superscript.svg</file>
+     <file alias="icons/premium/bold.svg">../../icons/premium/bold.svg</file>
+     <file alias="icons/premium/code.svg">../../icons/premium/code.svg</file>
+-    <file alias="icons/tray/monochrome.svg">../../icons/tray_monochrome.svg</file>
+-    <file alias="icons/tray/monochrome_attention.svg">../../icons/tray_monochrome_attention.svg</file>
+-    <file alias="icons/tray/monochrome_mute.svg">../../icons/tray_monochrome_mute.svg</file>
++    <file alias="icons/tray/monochrome.svg">../../spark/tray_monochrome.svg</file>
++    <file alias="icons/tray/monochrome_attention.svg">../../spark/tray_monochrome_attention.svg</file>
++    <file alias="icons/tray/monochrome_mute.svg">../../spark/tray_monochrome_mute.svg</file>
+     <file alias="topic_icons/blue.svg">../../art/topic_icons/blue.svg</file>
+     <file alias="topic_icons/yellow.svg">../../art/topic_icons/yellow.svg</file>
+     <file alias="topic_icons/violet.svg">../../art/topic_icons/violet.svg</file>
+diff --git a/Telegram/Resources/winrc/Telegram.rc b/Telegram/Resources/winrc/Telegram.rc
+index 567f3dd..dffdbe2 100644
+--- a/Telegram/Resources/winrc/Telegram.rc
++++ b/Telegram/Resources/winrc/Telegram.rc
+@@ -36,7 +36,7 @@ LANGUAGE LANG_ENGLISH, SUBLANG_ENGLISH_US
+ 
+ // Icon with lowest ID value placed first to ensure application icon
+ // remains consistent on all systems.
+-IDI_ICON1               ICON                    "..\\art\\icon256.ico"
++IDI_ICON1               ICON                    "..\\spark\\spark.ico"
+ 
+ /////////////////////////////////////////////////////////////////////////////
+ //
+@@ -61,10 +61,10 @@ BEGIN
+         BLOCK "040904b0"
+         BEGIN
+             VALUE "CompanyName", "Telegram FZ-LLC"
+-            VALUE "FileDescription", "Telegram Desktop"
++            VALUE "FileDescription", "Spark"
+             VALUE "FileVersion", "7.4.1.0"
+             VALUE "LegalCopyright", "Copyright (C) 2014-2026"
+-            VALUE "ProductName", "Telegram Desktop"
++            VALUE "ProductName", "Spark"
+             VALUE "ProductVersion", "7.4.1.0"
+         END
+     END
 diff --git a/Telegram/SourceFiles/api/api_editing.cpp b/Telegram/SourceFiles/api/api_editing.cpp
 index 9a57d2c..e03dafe 100644
 --- a/Telegram/SourceFiles/api/api_editing.cpp
@@ -244,6 +298,19 @@ index 47a9222..47ceb32 100644
  	auto prepareFlags = Ui::ItemTextOptions(
  		history,
  		_session->user()).flags;
+diff --git a/Telegram/SourceFiles/boxes/about_box.cpp b/Telegram/SourceFiles/boxes/about_box.cpp
+index 31c60aa..af00506 100644
+--- a/Telegram/SourceFiles/boxes/about_box.cpp
++++ b/Telegram/SourceFiles/boxes/about_box.cpp
+@@ -65,7 +65,7 @@ rpl::producer<TextWithEntities> Text3() {
+ } // namespace
+ 
+ void AboutBox(not_null<Ui::GenericBox*> box) {
+-	box->setTitle(u"Telegram Desktop"_q);
++	box->setTitle(u"Spark"_q);
+ 
+ 	auto layout = box->verticalLayout();
+ 
 diff --git a/Telegram/SourceFiles/core/application.cpp b/Telegram/SourceFiles/core/application.cpp
 index 0279ccc..20ec178 100644
 --- a/Telegram/SourceFiles/core/application.cpp
@@ -272,6 +339,52 @@ index 0279ccc..20ec178 100644
  		autoRegisterUrlScheme();
  		Platform::NewVersionLaunched(old);
  	}
+diff --git a/Telegram/SourceFiles/core/crash_report_window.cpp b/Telegram/SourceFiles/core/crash_report_window.cpp
+index 2afcdd5..10780f8 100644
+--- a/Telegram/SourceFiles/core/crash_report_window.cpp
++++ b/Telegram/SourceFiles/core/crash_report_window.cpp
+@@ -40,7 +40,7 @@ PreLaunchWindow::PreLaunchWindow(QString title) {
+ 	setWindowIcon(Window::CreateIcon());
+ 	setWindowFlags(Qt::Dialog | Qt::CustomizeWindowHint | Qt::WindowTitleHint | Qt::WindowCloseButtonHint);
+ 
+-	setWindowTitle(title.isEmpty() ? u"Telegram"_q : title);
++	setWindowTitle(title.isEmpty() ? u"Spark"_q : title);
+ 
+ 	QPalette p(palette());
+ 	p.setColor(QPalette::Window, QColor(255, 255, 255));
+diff --git a/Telegram/SourceFiles/core/launcher.cpp b/Telegram/SourceFiles/core/launcher.cpp
+index 3e436f7..c32aa65 100644
+--- a/Telegram/SourceFiles/core/launcher.cpp
++++ b/Telegram/SourceFiles/core/launcher.cpp
+@@ -343,7 +343,8 @@ void Launcher::init() {
+ 	prepareSettings();
+ 	initQtMessageLogging();
+ 
+-	QApplication::setApplicationName(u"TelegramDesktop"_q);
++	QApplication::setApplicationName(u"Spark"_q);
++	QApplication::setApplicationDisplayName(u"Spark"_q);
+ 
+ #if QT_VERSION < QT_VERSION_CHECK(6, 0, 0)
+ 	// fallback session management is useless for tdesktop since it doesn't have
+diff --git a/Telegram/SourceFiles/core/version.h b/Telegram/SourceFiles/core/version.h
+index 4975f86..73b5678 100644
+--- a/Telegram/SourceFiles/core/version.h
++++ b/Telegram/SourceFiles/core/version.h
+@@ -18,10 +18,10 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
+ #endif // TDESKTOP_ALLOW_CLOSED_ALPHA
+ 
+ // used in Updater.cpp and Setup.iss for Windows
+-constexpr auto AppId = "{53F49750-6209-4FBF-9CA8-7A333C87D1ED}"_cs;
+-constexpr auto AppNameOld = "Telegram Win (Unofficial)"_cs;
+-constexpr auto AppName = "Telegram Desktop"_cs;
+-constexpr auto AppFile = "Telegram"_cs;
++constexpr auto AppId = "{61821EC5-D76C-4B0D-A041-A5E27DE782D9}"_cs;
++constexpr auto AppNameOld = "Spark"_cs;
++constexpr auto AppName = "Spark"_cs;
++constexpr auto AppFile = "Spark"_cs;
+ constexpr auto AppVersion = 7004001;
+ constexpr auto AppVersionStr = "7.4.1";
+ constexpr auto AppBetaVersion = false;
 diff --git a/Telegram/SourceFiles/data/data_forum_topic.cpp b/Telegram/SourceFiles/data/data_forum_topic.cpp
 index d2ce2db..ec8e807 100644
 --- a/Telegram/SourceFiles/data/data_forum_topic.cpp
@@ -1237,6 +1350,120 @@ index c0e8d04..898ad73 100644
  	if (_menu->empty()) {
  		_menu = nullptr;
  		return;
+diff --git a/Telegram/SourceFiles/intro/intro_qr.cpp b/Telegram/SourceFiles/intro/intro_qr.cpp
+index f5b68e7..ba1c9b1 100644
+--- a/Telegram/SourceFiles/intro/intro_qr.cpp
++++ b/Telegram/SourceFiles/intro/intro_qr.cpp
+@@ -575,7 +575,11 @@ QImage TelegramLogoImage() {
+ 		p.setBrush(QrActiveColor());
+ 		p.setPen(Qt::NoPen);
+ 		p.drawEllipse(QRect(QPoint(), size));
+-		st::introQrPlane.paintInCenter(p, QRect(QPoint(), size));
++		const auto inner = QImage(u":/gui/art/logo_256_no_margin.png"_q).scaled(
++			size * style::DevicePixelRatio(),
++			Qt::KeepAspectRatio,
++			Qt::SmoothTransformation);
++		p.drawImage(QRect(QPoint(), size), inner);
+ 	}
+ 	return result;
+ }
+diff --git a/Telegram/SourceFiles/intro/intro_start.cpp b/Telegram/SourceFiles/intro/intro_start.cpp
+index d1b835a..925b8e1 100644
+--- a/Telegram/SourceFiles/intro/intro_start.cpp
++++ b/Telegram/SourceFiles/intro/intro_start.cpp
+@@ -7,6 +7,9 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
+ */
+ #include "intro/intro_start.h"
+ 
++#include "spark/ui/spark_settings_box.h"
++#include "styles/style_intro.h"
++
+ #include "lang/lang_keys.h"
+ #include "intro/intro_qr.h"
+ #include "intro/intro_phone.h"
+@@ -22,13 +25,25 @@ StartWidget::StartWidget(
+ 	QWidget *parent,
+ 	not_null<Main::Account*> account,
+ 	not_null<Data*> data)
+-: Step(parent, account, data, true) {
++: Step(parent, account, data, true)
++, _sparkSettings(this, u"Spark Settings"_q, st::introLink) {
+ 	setMouseTracking(true);
+-	setTitleText(rpl::single(u"Telegram Desktop"_q));
+-	setDescriptionText(tr::lng_intro_about());
++	setTitleText(rpl::single(u"Spark"_q));
++	setDescriptionText(rpl::single(u"Your desktop messenger.\nPrivate local tools, your interface."_q));
++	_sparkSettings->setObjectName(u"sparkSettingsEntry"_q);
++	_sparkSettings->setClickedCallback([=] {
++		Spark::Ui::SparkSettingsBox::Show(window());
++	});
+ 	show();
+ }
+ 
++void StartWidget::resizeEvent(QResizeEvent *event) {
++	Step::resizeEvent(event);
++	_sparkSettings->move(
++		(width() - _sparkSettings->width()) / 2,
++		contentTop() + st::introNextTop + st::introNextButton.height + (st::introLinkTop * 2));
++}
++
+ void StartWidget::submit() {
+ 	account().destroyStaleAuthorizationKeys();
+ 	goNext<QrWidget>();
+@@ -44,6 +59,7 @@ rpl::producer<> StartWidget::nextButtonFocusRequests() const {
+ 
+ void StartWidget::activate() {
+ 	Step::activate();
++	_sparkSettings->show();
+ 	setInnerFocus();
+ }
+ 
+diff --git a/Telegram/SourceFiles/intro/intro_start.h b/Telegram/SourceFiles/intro/intro_start.h
+index 7a3fa1e..e3b9135 100644
+--- a/Telegram/SourceFiles/intro/intro_start.h
++++ b/Telegram/SourceFiles/intro/intro_start.h
+@@ -32,6 +32,8 @@ public:
+ 	void setInnerFocus() override;
+ 
+ private:
++	void resizeEvent(QResizeEvent *event) override;
++	object_ptr<Ui::LinkButton> _sparkSettings = { nullptr };
+ 	rpl::event_stream<> _nextButtonFocusRequests;
+ 
+ };
+diff --git a/Telegram/SourceFiles/intro/intro_step.cpp b/Telegram/SourceFiles/intro/intro_step.cpp
+index 7738e3f..2bc5009 100644
+--- a/Telegram/SourceFiles/intro/intro_step.cpp
++++ b/Telegram/SourceFiles/intro/intro_step.cpp
+@@ -466,16 +466,19 @@ void Step::paintCover(QPainter &p, int top) {
+ 	st::introCoverLeft.paint(p, left, coverHeight - st::introCoverLeft.height(), width());
+ 	st::introCoverRight.paint(p, width() - right - st::introCoverRight.width(), coverHeight - st::introCoverRight.height(), width());
+ 
+-	auto planeLeft = (width() - st::introCoverIcon.width()) / 2 - st::introCoverIconLeft;
+-	auto planeTop = top + st::introCoverIconTop;
+-	if (top < 0 && !_hasCover) {
+-		const auto ratio = float64(st::introPlaneWidth / st::introPlaneHeight);
+-		auto deltaLeft = -int(base::SafeRound(ratio * top));
+-//		auto deltaTop = top;
+-		planeLeft += deltaLeft;
+-	//	planeTop += top;
++	const auto side = st::introQrCenterSize * 2;
++	const auto dpr = style::DevicePixelRatio();
++	static auto cached = QImage();
++	if (cached.size() != QSize(side * dpr, side * dpr)) {
++		cached = QImage(u":/gui/art/logo_256_no_margin.png"_q).scaled(
++			QSize(side * dpr, side * dpr),
++			Qt::KeepAspectRatio,
++			Qt::SmoothTransformation);
++		cached.setDevicePixelRatio(dpr);
+ 	}
+-	st::introCoverIcon.paint(p, planeLeft, planeTop, width());
++	p.drawImage(
++		QPoint((width() - side) / 2, top + st::introCoverIconTop),
++		cached);
+ }
+ 
+ int Step::contentLeft() const {
 diff --git a/Telegram/SourceFiles/main/main_session.cpp b/Telegram/SourceFiles/main/main_session.cpp
 index 6c4c6f5..45d337b 100644
 --- a/Telegram/SourceFiles/main/main_session.cpp
@@ -1306,6 +1533,249 @@ index 3d045ca..fb7c726 100644
  	[[nodiscard]] auto windows() const
  		-> const base::flat_set<not_null<Window::SessionController*>> &;
  	[[nodiscard]] rpl::producer<> windowAdded() const;
+diff --git a/Telegram/SourceFiles/platform/win/tray_win.cpp b/Telegram/SourceFiles/platform/win/tray_win.cpp
+index be54999..95afc75 100644
+--- a/Telegram/SourceFiles/platform/win/tray_win.cpp
++++ b/Telegram/SourceFiles/platform/win/tray_win.cpp
+@@ -126,6 +126,29 @@ bool DarkTasbarValueValid/* = false*/;
+ 		} else if (monochrome && darkMode) {
+ 			return MonochromeIconFor(args.size, *darkMode);
+ 		}
++		if (smallIcon && args.size <= 48) {
++			auto badge = QImage(
++				args.size,
++				args.size,
++				QImage::Format_ARGB32_Premultiplied);
++			badge.fill(Qt::transparent);
++			auto p = QPainter(&badge);
++			auto hq = PainterHighQualityEnabler(p);
++			const auto u = args.size / 16.;
++			p.setPen(Qt::NoPen);
++			p.setBrush(QColor(34, 135, 232));
++			p.drawRoundedRect(
++				QRectF(0.8 * u, 0.8 * u, 14.4 * u, 14.4 * u),
++				3.6 * u,
++				3.6 * u);
++			auto f = QFile(u":/gui/icons/tray/monochrome.svg"_q);
++			if (f.open(QIODevice::ReadOnly)) {
++				QSvgRenderer(f.readAll()).render(
++					&p,
++					QRectF(1.6 * u, 1.6 * u, 12.8 * u, 12.8 * u));
++			}
++			return scaled.emplace(args.size, std::move(badge)).first->second;
++		}
+ 		return scaled.emplace(
+ 			args.size,
+ 			(smallIcon
+diff --git a/Telegram/SourceFiles/platform/win/windows_app_user_model_id.cpp b/Telegram/SourceFiles/platform/win/windows_app_user_model_id.cpp
+index 3d051f4..f6180d4 100644
+--- a/Telegram/SourceFiles/platform/win/windows_app_user_model_id.cpp
++++ b/Telegram/SourceFiles/platform/win/windows_app_user_model_id.cpp
+@@ -26,9 +26,9 @@ const PROPERTYKEY pkey_AppUserModel_StartPinOption = { { 0x9F4C2855, 0x9F79, 0x4
+ const PROPERTYKEY pkey_AppUserModel_ToastActivator = { { 0x9F4C2855, 0x9F79, 0x4B39, { 0xA8, 0xD0, 0xE1, 0xD4, 0x2D, 0xE1, 0xD5, 0xF3 } }, 26 };
+ 
+ #ifdef OS_WIN_STORE
+-const WCHAR AppUserModelIdBase[] = L"Telegram.TelegramDesktop.Store";
++const WCHAR AppUserModelIdBase[] = L"Spark.SparkDesktop.Store";
+ #else // OS_WIN_STORE
+-const WCHAR AppUserModelIdBase[] = L"Telegram.TelegramDesktop";
++const WCHAR AppUserModelIdBase[] = L"Spark.SparkDesktop";
+ #endif // OS_WIN_STORE
+ 
+ [[nodiscard]] QString PinnedIconsPath() {
+@@ -213,7 +213,7 @@ void CleanupShortcut() {
+ 		return;
+ 	}
+ 
+-	QString path = systemShortcutPath() + u"Telegram.lnk"_q;
++	QString path = systemShortcutPath() + u"Spark.lnk"_q;
+ 	std::wstring p = QDir::toNativeSeparators(path).toStdWString();
+ 
+ 	DWORD attributes = GetFileAttributes(p.c_str());
+@@ -345,10 +345,8 @@ bool checkInstalled(QString path = {}) {
+ 		}
+ 	}
+ 
+-	const auto installed = u"Telegram Desktop/Telegram.lnk"_q;
+-	const auto old = u"Telegram Win (Unofficial)/Telegram.lnk"_q;
+-	return validateShortcutAt(path + installed)
+-		|| validateShortcutAt(path + old);
++	const auto installed = u"Spark/Spark.lnk"_q;
++	return validateShortcutAt(path + installed);
+ }
+ 
+ bool ValidateShortcut() {
+@@ -358,7 +356,7 @@ bool ValidateShortcut() {
+ 	}
+ 
+ 	if (cAlphaVersion()) {
+-		path += u"TelegramAlpha.lnk"_q;
++		path += u"SparkAlpha.lnk"_q;
+ 		if (validateShortcutAt(path)) {
+ 			return true;
+ 		}
+@@ -367,7 +365,7 @@ bool ValidateShortcut() {
+ 			return true;
+ 		}
+ 
+-		path += u"Telegram.lnk"_q;
++		path += u"Spark.lnk"_q;
+ 		if (validateShortcutAt(path)) {
+ 			return true;
+ 		}
+diff --git a/Telegram/SourceFiles/settings/sections/settings_notifications.cpp b/Telegram/SourceFiles/settings/sections/settings_notifications.cpp
+index a16c3ee..6751fce 100644
+--- a/Telegram/SourceFiles/settings/sections/settings_notifications.cpp
++++ b/Telegram/SourceFiles/settings/sections/settings_notifications.cpp
+@@ -495,7 +495,7 @@ void NotificationsCount::prepareNotificationSampleLarge() {
+ 		p.setPen(st::dialogsNameFg);
+ 		p.setFont(st::msgNameFont);
+ 
+-		auto notifyTitle = st::msgNameFont->elided(u"Telegram Desktop"_q, rectForName.width());
++		auto notifyTitle = st::msgNameFont->elided(u"Spark"_q, rectForName.width());
+ 		p.drawText(rectForName.left(), rectForName.top() + st::msgNameFont->ascent, notifyTitle);
+ 
+ 		st::notifyClose.icon.paint(p, w - st::notifyClosePos.x() - st::notifyClose.width + st::notifyClose.iconPosition.x(), st::notifyClosePos.y() + st::notifyClose.iconPosition.y(), w);
+diff --git a/Telegram/SourceFiles/ui/controls/round_video_recorder.cpp b/Telegram/SourceFiles/ui/controls/round_video_recorder.cpp
+index b52b73b..1401b2e 100644
+--- a/Telegram/SourceFiles/ui/controls/round_video_recorder.cpp
++++ b/Telegram/SourceFiles/ui/controls/round_video_recorder.cpp
+@@ -858,7 +858,7 @@ void RoundVideoRecorder::Private::initCircularTextAdd() {
+ 	constexpr auto kCircularTextStartAngle = 125;
+ 	constexpr auto kCircularTextEndAngle = 145;
+ 	const auto image = CircularTextImage(
+-		u"Telegram"_q.toUpper(),
++		u"Spark"_q.toUpper(),
+ 		kSide,
+ 		kSide,
+ 		kCircularTextRadius,
+diff --git a/Telegram/SourceFiles/window/main_window.cpp b/Telegram/SourceFiles/window/main_window.cpp
+index 5af2ccf..4a60e12 100644
+--- a/Telegram/SourceFiles/window/main_window.cpp
++++ b/Telegram/SourceFiles/window/main_window.cpp
+@@ -220,8 +220,34 @@ QIcon CreateIcon(Main::Session *session, bool returnNullIfDefault) {
+ 		return supportIcon;
+ 	}
+ 
+-	const auto officialIcon = QIcon(
+-		Ui::PixmapFromImage(base::duplicate(Logo())));
++	static const auto officialIcon = [] {
++		auto result = QIcon();
++		for (const auto size : { 16, 20, 24, 32, 40, 48, 64, 128, 256 }) {
++			auto badge = QImage(
++				size,
++				size,
++				QImage::Format_ARGB32_Premultiplied);
++			badge.fill(Qt::transparent);
++			auto p = QPainter(&badge);
++			auto hq = PainterHighQualityEnabler(p);
++			const auto u = size / 16.;
++			p.setPen(Qt::NoPen);
++			p.setBrush(QColor(34, 135, 232));
++			p.drawRoundedRect(
++				QRectF(0.8 * u, 0.8 * u, 14.4 * u, 14.4 * u),
++				3.6 * u,
++				3.6 * u);
++			const auto mark = LogoNoMargin().scaled(
++				QSize(qRound(12.8 * u), qRound(12.8 * u)),
++				Qt::KeepAspectRatio,
++				Qt::SmoothTransformation);
++			p.drawImage(
++				QPoint((size - mark.width()) / 2, (size - mark.height()) / 2),
++				mark);
++			result.addPixmap(Ui::PixmapFromImage(std::move(badge)));
++		}
++		return result;
++	}();
+ 
+ 	if constexpr (!Platform::IsLinux()) {
+ 		return officialIcon;
+@@ -914,7 +940,7 @@ void MainWindow::updateTitle() {
+ 		: Dialogs::Key();
+ 	const auto thread = key ? key.thread() : nullptr;
+ 	if (!thread) {
+-		setTitle((user.isEmpty() ? u"Telegram"_q : user) + added + suffix);
++		setTitle((user.isEmpty() ? u"Spark"_q : user) + added + suffix);
+ 		return;
+ 	}
+ 	const auto history = thread->owningHistory();
+diff --git a/Telegram/SourceFiles/window/notifications_manager_default.cpp b/Telegram/SourceFiles/window/notifications_manager_default.cpp
+index e50548f..c6465fb 100644
+--- a/Telegram/SourceFiles/window/notifications_manager_default.cpp
++++ b/Telegram/SourceFiles/window/notifications_manager_default.cpp
+@@ -1035,7 +1035,7 @@ void Notification::updateNotifyDisplay() {
+ 				: TextWithEntities{ name };
+ 		};
+ 		auto title = options.hideNameAndPhoto
+-			? TextWithEntities{ u"Telegram Desktop"_q }
++			? TextWithEntities{ u"Spark"_q }
+ 			: reminder
+ 			? tr::lng_notification_reminder(tr::now, tr::marked)
+ 			: topicWithChat();
+diff --git a/Telegram/SourceFiles/window/window_main_menu.cpp b/Telegram/SourceFiles/window/window_main_menu.cpp
+index db8dcec..20a4d13 100644
+--- a/Telegram/SourceFiles/window/window_main_menu.cpp
++++ b/Telegram/SourceFiles/window/window_main_menu.cpp
+@@ -7,6 +7,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
+ */
+ #include "window/window_main_menu.h"
+ 
++#include "spark/ui/spark_settings_box.h"
++
+ #include "apiwrap.h"
+ #include "base/event_filter.h"
+ #include "base/qt_signal_producer.h"
+@@ -388,8 +390,8 @@ MainMenu::MainMenu(
+ 	parentResized();
+ 
+ 	_telegram->setMarkedText(tr::link(
+-		u"Telegram Desktop"_q,
+-		u"https://desktop.telegram.org"_q));
++		u"Spark"_q,
++		u"https://github.com/shuriv/spark-desktop"_q));
+ 	_telegram->setLinksTrusted();
+ 	// The canary version is too long for the "Version {version}" form.
+ 	_version->setMarkedText(
+@@ -767,6 +769,13 @@ void MainMenu::setupMenu() {
+ 			_controller->session().supportTemplates().reload();
+ 		});
+ 	}
++	addAction(
++		rpl::single(u"Spark Settings"_q),
++		{ &st::menuIconSettings }
++	)->setClickedCallback([=] {
++		Spark::Ui::SparkSettingsBox::Show(controller->widget().get(),
++			static_cast<Spark::AccountId>(controller->session().userId().bare));
++	});
+ 	addAction(
+ 		tr::lng_menu_settings(),
+ 		{ &st::menuIconSettings }
+diff --git a/Telegram/SourceFiles/window/window_restore_shell.cpp b/Telegram/SourceFiles/window/window_restore_shell.cpp
+index 3e49f93..567d617 100644
+--- a/Telegram/SourceFiles/window/window_restore_shell.cpp
++++ b/Telegram/SourceFiles/window/window_restore_shell.cpp
+@@ -28,7 +28,7 @@ RestoreShell::RestoreShell(
+ 	const QString &title,
+ 	Core::WindowPosition position)
+ : _window(base::make_unique_q<Ui::RpWindow>()) {
+-	_window->setTitle(title.isEmpty() ? u"Telegram"_q : title);
++	_window->setTitle(title.isEmpty() ? u"Spark"_q : title);
+ 	_window->setMinimumSize(
+ 		QSize(st::windowShellMinWidth, st::windowShellMinHeight));
+ 	setupBody();
+diff --git a/Telegram/SourceFiles/window/window_saved_windows.cpp b/Telegram/SourceFiles/window/window_saved_windows.cpp
+index 593ac75..cead74a 100644
+--- a/Telegram/SourceFiles/window/window_saved_windows.cpp
++++ b/Telegram/SourceFiles/window/window_saved_windows.cpp
+@@ -964,7 +964,7 @@ QString SavedWindows::shellTitle(
+ 		? st::wrap_rtl(session->user()->name())
+ 		: QString();
+ 	return name.isEmpty()
+-		? (user.isEmpty() ? u"Telegram"_q : user)
++		? (user.isEmpty() ? u"Spark"_q : user)
+ 		: user.isEmpty()
+ 		? name
+ 		: (name + u" @ "_q + user);
 diff --git a/Telegram/SourceFiles/window/window_session_controller.cpp b/Telegram/SourceFiles/window/window_session_controller.cpp
 index b82712d..31263d2 100644
 --- a/Telegram/SourceFiles/window/window_session_controller.cpp

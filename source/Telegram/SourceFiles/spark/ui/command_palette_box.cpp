@@ -5,6 +5,7 @@
 #include "spark/spark_runtime.h"
 #include "spark/spark_settings.h"
 #include "spark/ui/plugin_settings_box.h"
+#include "spark/ui/spark_settings_box.h"
 
 #include <QtCore/QTimer>
 #include <QtGui/QClipboard>
@@ -294,6 +295,10 @@ void CommandPaletteBox::prepare() {
 		rpl::single(QStringLiteral("Search this account's captured messages")), QString()));
 	Settings::AddButtonWithLabel(layout, rpl::single(QStringLiteral("Digest unread messages")),
 		rpl::single(QStringLiteral("local")), st::defaultSettingsButton)->setClickedCallback([this] { digest(); });
+	Settings::AddButtonWithLabel(layout, rpl::single(u"Spark Settings"_q),
+		rpl::single(u"privacy, local AI, history"_q), st::defaultSettingsButton)->setClickedCallback([this] {
+			SparkSettingsBox::Show(host(_accountId).mainWindow(), _accountId);
+		});
 	Settings::AddButtonWithLabel(layout, rpl::single(QStringLiteral("Plugin settings")),
 		rpl::single(QStringLiteral("trusted Python only")), st::defaultSettingsButton)->setClickedCallback([this] {
 			ShowPluginManager(host(_accountId).mainWindow());
