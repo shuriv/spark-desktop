@@ -99,6 +99,30 @@ Native job **`pwsh-fc23cec7496845d6` completed/collected exit0**,19-object plan.
   - In-window native settings verification PASS (`separate_qdialog_spawned: false`, all Batch 2 controls & 3 `"On disk"` AI models verified via UIA); `35/35` Python unit tests PASS; `export_current_sources.py --verify` (`102` source files, `72` tracked changed files, `0` mismatches).
 - **Next Batch (Roadmap Batch 3):** #9 Windows 11 Mica/Acrylic/Tabbed backdrop + custom monospace font override, #30 extra local favorite stickers/GIFs, #34 mention/keyword radar unified feed, #38 video `<`/`>` frame-stepping + auto-pause, #40 flood-wait-safe drip queue, #42 floating always-on-top audio mini-player, #43 parallel chunk download concurrency tuning.
 
+## SPARK ROADMAP 48 BATCH 3 COMPLETED (9 NEW FEATURES, 6x HYDROGEN SWARM)
+
+- **Implemented via 6 parallel `gemini-4-hydrogen-high` swarm workers (`16/16` Debug `/Zs` syntax checks PASS on first pass, `0` upstream `.h` files edited):**
+  - `spark/features/spark_media_radar.{h,cpp}` + `spark/ui/spark_batch3_ui.{h,cpp}` + narrow `.cpp`-only hooks:
+  - **#9** Windows 11 Backdrop Material (`Default`, `Mica`, `Acrylic`, `Mica Alt` via `DWMWA_SYSTEMBACKDROP_TYPE = 38` in `platform/win/main_window_win.cpp`) + custom monospace font family override (`QFont::insertSubstitution` in `core/application.cpp` + `ShowAppearanceMaterialAndMonoBox`).
+  - **#30** Unlimited extra local favorite stickers & GIFs (`spark_local_favorites` SQLite + `Serialize::Document::writeToStream`/`readStickerFromStream`/`readFromStream` in `chat_helpers/stickers_list_widget.cpp` and `chat_helpers/gifs_list_widget.cpp`).
+  - **#32** 2-Pane & 3-Pane side-by-side desktop chat window tiling (`TileSparkWindows` + `window_peer_menu.cpp` `"Spark: Split Window"`).
+  - **#33** Send local audio/video files as inline waveform Voice Notes or circular Round Video Messages (`SendFileAsVoiceOrVideoNote` via `audioCountWaveform` + `session.api().sendVoiceMessage`).
+  - **#34** Unified local Mention & Keyword/Regex Radar (`data/data_session.cpp` live incoming unread matcher + `spark_radar_hits` SQLite + toast alerts + `ShowRadarFeedBox` with click-to-jump).
+  - **#38** Video frame-stepping (`<` / `>` / `,` / `.` with auto-pause on playing video in `media_view_overlay_widget.cpp`) + seekbar hover timestamp pill (`media_view_playback_controls.cpp`).
+  - **#40** Bounded opt-in staggered Drip Send queue (`ShowDripSendBox` + 1-click `CancelActiveDripQueue`, max 50 parts, `2..30s` intervals, aborts cleanly on session detach or Streamer Mode).
+  - **#42** Floating always-on-top audio/voice/music mini-player (`ShowAudioMiniPlayer` / `ToggleAudioMiniPlayer` via `Ui::Platform::InitOnTopPanel`, `Alt+Click` or right-click on `media_player_widget.cpp` top bar).
+  - **#43** Parallel chunk download concurrency tuning (`Standard 8` / `Fast 12` / `Turbo 16` sessions in `storage/download_manager_mtproto.cpp`, preserving `128 KB` CDN hash safety and timeout backoff).
+- **Build, Candidate & Verification Evidence:**
+  - `configure_spark_native.py` exit `0` (`LTO=OFF`); `inspect_native_incremental.py --settle-lang` exit `0` (`planned_objects: 17`, `deps_status: "VALID"`, `force_link: false`).
+  - Guarded build [guard-build-20261118T014126122876Z.log](<.buildenv/native-build/guard-build-20261118T014126122876Z.log>) exit `0`; bounded no-op [guard-build-20261118T015248607572Z.log](<.buildenv/native-build/guard-build-20261118T015248607572Z.log>) exit `0` (`0` C++ objects, `0` relinks).
+  - Staged [roadmap48-full candidate](<dist/Spark-alpha-20261118-roadmap48-full/Spark.exe>) (`283621376` bytes, SHA256 `31c5a360c97e95a5f7ea565f0f086b22f2a74331cba6a22fa1fa1bac0e422898`), preserving all previous candidates.
+  - [Runtime check](<.audit/roadmap48-full-runtime-verification.json>) PASS (`928` files, `3` models SHA256, portable Python imports `PASS`).
+  - Isolated GUI/API smoke (`.buildenv/gui-alpha-20261118-roadmap48-full`) PASS (`window_name: "Spark"`, `auth_loginToken: 1`, `API_ID_INVALID: 0`); in-window UIA settings check PASS (`separate_qdialog_spawned: false`).
+  - `native-plugin-probe.exe` **44/44 PASS** (`NATIVE_PLUGIN_PROBE_PASS`); `native-alpha-probe.exe` **20/20 PASS** (`NATIVE_BACKEND_PROBE_PASS`); `35/35` Python unit tests PASS; `export_current_sources.py --verify` (`106` source files, `78` tracked changed files, `0` mismatches).
+- **Honest Boundaries & Authenticated User Testing:**
+  - No real Telegram login was performed by automation; authenticated end-to-end verification (live chat deletion retention, outbound Ghost Mode suppression, multi-window tiling, drip sends, voice/round-video file sends, protected-chat local saves, and local favorites) is ready for interactive user testing in `dist/Spark-alpha-20261118-roadmap48-full/Spark.exe`.
+  - Server-side Telegram limits are never misrepresented: `#5` Local Premium star is local visual decoration only; `#18` protected-chat forwarding re-uploads/copies cached bytes locally rather than claiming server `MTPmessages_ForwardMessages` bypass; `#19` TTL/view-once media can only be retained once received/cached locally; `#10` Python plugins run in-process with explicit trust consent (not OS-sandboxed); `#33` uses local file injection (`sendVoiceMessage`), not OS kernel virtual camera/microphone drivers; `#43` scales MTProto download sessions up to `16` (`128 KB` CDN-verified chunks) while respecting server/CDN bandwidth limits.
+
 ## Следующие действия по порядку
 
 1. Запушить этот current checkpoint, модельный PASS и точные backend corrections (пометить: staged app пока pre-fix).

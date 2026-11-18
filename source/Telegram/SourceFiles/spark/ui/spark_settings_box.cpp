@@ -1,12 +1,14 @@
 #include "spark/ui/spark_settings_box.h"
 
 #include "spark/features/anti_delete_controller.h"
+#include "spark/features/spark_media_radar.h"
 #include "spark/features/spark_power_tools.h"
 #include "spark/spark_host.h"
 #include "spark/spark_runtime.h"
 #include "spark/spark_settings.h"
 #include "spark/ui/command_palette_box.h"
 #include "spark/ui/plugin_settings_box.h"
+#include "spark/ui/spark_batch3_ui.h"
 #include "spark/ui/spark_power_boxes.h"
 
 #include <QtCore/QFileInfo>
@@ -210,6 +212,47 @@ constexpr DoubleClickOption kDoubleClickOptions[] = {
 	return u"Default"_q;
 }
 
+struct BackdropMaterialOption {
+	WindowBackdropMaterial value;
+	const char *label;
+};
+
+constexpr BackdropMaterialOption kBackdropMaterialOptions[] = {
+	{ WindowBackdropMaterial::Default, "Default" },
+	{ WindowBackdropMaterial::Mica, "Mica" },
+	{ WindowBackdropMaterial::Acrylic, "Acrylic" },
+	{ WindowBackdropMaterial::MicaAlt, "Mica Alt" },
+};
+
+[[nodiscard]] QString BackdropMaterialLabel(WindowBackdropMaterial value) {
+	for (const auto &option : kBackdropMaterialOptions) {
+		if (option.value == value) {
+			return QString::fromUtf8(option.label);
+		}
+	}
+	return u"Default"_q;
+}
+
+struct DownloadPresetOption {
+	DownloadSpeedPreset value;
+	const char *label;
+};
+
+constexpr DownloadPresetOption kDownloadPresetOptions[] = {
+	{ DownloadSpeedPreset::Standard, "Standard (8 sessions)" },
+	{ DownloadSpeedPreset::Fast, "Fast (12 sessions)" },
+	{ DownloadSpeedPreset::Turbo, "Turbo (16 sessions)" },
+};
+
+[[nodiscard]] QString DownloadPresetLabel(DownloadSpeedPreset value) {
+	for (const auto &option : kDownloadPresetOptions) {
+		if (option.value == value) {
+			return QString::fromUtf8(option.label);
+		}
+	}
+	return u"Standard (8 sessions)"_q;
+}
+
 [[nodiscard]] QString FormatModelQuickLabel(const QString &path) {
 	if (path.isEmpty()) {
 		return u"None · Missing"_q;
@@ -278,6 +321,14 @@ void BuildSparkSettingsContent(
 	) | rpl::on_next([=](QString key) {
 		crl::on_main(weakContainer, [=, key = std::move(key)] {
 			mainChanges->fire_copy(key);
+		});
+	}, container->lifetime());
+
+	MediaRadar::ensureLoaded();
+	MediaRadar::radarChanged(
+	) | rpl::on_next([=] {
+		crl::on_main(weakContainer, [=] {
+			mainChanges->fire_copy(u"mediaRadar"_q);
 		});
 	}, container->lifetime());
 
@@ -710,6 +761,88 @@ void BuildSparkSettingsContent(
 		[] { return PowerTools::expandedAccountLimit(); },
 		[](bool v) { PowerTools::setExpandedAccountLimit(v); });
 
+	{
+		const auto localMaterialChanged = container->lifetime().make_state<
+			rpl::event_stream<>
+		>();
+		auto materialLabel = rpl::single(
+			BackdropMaterialLabel(MediaRadar::windowBackdropMaterial())
+		) | rpl::then(
+			rpl::merge(
+				mainChanges->events() | rpl::map_to(rpl::empty),
+				localMaterialChanged->events()
+			) | rpl::map([] {
+				return BackdropMaterialLabel(
+					MediaRadar::windowBackdropMaterial());
+			})
+		) | rpl::distinct_until_changed();
+
+		const auto button = ::Settings::AddButtonWithLabel(
+			container,
+			rpl::single(u"Windows 11 Backdrop Material"_q),
+			std::move(materialLabel),
+			st::settingsButton,
+			{ &st::menuIconCustomize });
+		const auto menu = button->lifetime().make_state<
+			base::unique_qptr<::Ui::PopupMenu>
+		>();
+		button->setClickedCallback([=] {
+			*menu = base::make_unique_q<::Ui::PopupMenu>(
+				button,
+				st::popupMenuWithIcons);
+			const auto current = MediaRadar::windowBackdropMaterial();
+			for (const auto &option : kBackdropMaterialOptions) {
+				const auto materialValue = option.value;
+				const auto text = QString::fromUtf8(option.label);
+				(*menu)->addAction(
+					text,
+					[=] {
+						MediaRadar::setWindowBackdropMaterial(materialValue);
+						localMaterialChanged->fire({});
+					},
+					(materialValue == current)
+						? &st::menuIconMarkRead
+						: nullptr);
+			}
+			(*menu)->popup(QCursor::pos());
+		});
+	}
+
+	if (controller != nullptr) {
+		::Settings::AddButtonWithIcon(
+			container,
+			rpl::single(u"Window Backdrop & Monospace Font..."_q),
+			st::settingsButton,
+			{ &st::menuIconFont }
+		)->setClickedCallback([=] {
+			if (const auto strong = weakController.get()) {
+				ShowAppearanceMaterialAndMonoBox(strong);
+			}
+		});
+
+		::Settings::AddButtonWithIcon(
+			container,
+			rpl::single(u"Tile Chat Windows (2-Pane Split)"_q),
+			st::settingsButton,
+			{ &st::menuIconNewWindow }
+		)->setClickedCallback([=] {
+			if (const auto strong = weakController.get()) {
+				TileSparkWindows(strong, 2);
+			}
+		});
+
+		::Settings::AddButtonWithIcon(
+			container,
+			rpl::single(u"Tile Chat Windows (3-Pane Split)"_q),
+			st::settingsButton,
+			{ &st::menuIconNewWindow }
+		)->setClickedCallback([=] {
+			if (const auto strong = weakController.get()) {
+				TileSparkWindows(strong, 3);
+			}
+		});
+	}
+
 	::Ui::AddSkip(container);
 	::Ui::AddDividerText(
 		container,
@@ -890,6 +1023,97 @@ void BuildSparkSettingsContent(
 			u"Control local protected-chat saving, sender shadowbans, "
 			u"keyword/regex spam hiding, and the device name reported for "
 			u"this session."_q));
+
+	::Ui::AddSkip(container);
+	::Ui::AddSubsectionTitle(
+		container,
+		rpl::single(u"Radar & Downloads"_q));
+
+	addBoolToggle(
+		u"Mention & Keyword Radar"_q,
+		u"mediaRadar"_q,
+		&st::menuIconNotifications,
+		[] { return MediaRadar::radarEnabled(); },
+		[](bool v) { MediaRadar::setRadarEnabled(v); });
+	addBoolToggle(
+		u"Track @Mentions Automatically"_q,
+		u"mediaRadar"_q,
+		&st::menuIconUsername,
+		[] { return MediaRadar::radarTrackMentions(); },
+		[](bool v) { MediaRadar::setRadarTrackMentions(v); });
+	addBoolToggle(
+		u"Live Radar Toast Alerts"_q,
+		u"mediaRadar"_q,
+		&st::menuIconChatBubble,
+		[] { return MediaRadar::radarToastEnabled(); },
+		[](bool v) { MediaRadar::setRadarToastEnabled(v); });
+
+	if (controller != nullptr) {
+		::Settings::AddButtonWithIcon(
+			container,
+			rpl::single(u"Open Mention & Keyword Radar Feed..."_q),
+			st::settingsButton,
+			{ &st::menuIconSearch }
+		)->setClickedCallback([=] {
+			if (const auto strong = weakController.get()) {
+				ShowRadarFeedBox(strong);
+			}
+		});
+	}
+
+	{
+		const auto localPresetChanged = container->lifetime().make_state<
+			rpl::event_stream<>
+		>();
+		auto presetLabel = rpl::single(
+			DownloadPresetLabel(MediaRadar::downloadSpeedPreset())
+		) | rpl::then(
+			rpl::merge(
+				mainChanges->events() | rpl::map_to(rpl::empty),
+				localPresetChanged->events()
+			) | rpl::map([] {
+				return DownloadPresetLabel(MediaRadar::downloadSpeedPreset());
+			})
+		) | rpl::distinct_until_changed();
+
+		const auto button = ::Settings::AddButtonWithLabel(
+			container,
+			rpl::single(u"Parallel Download Concurrency"_q),
+			std::move(presetLabel),
+			st::settingsButton,
+			{ &st::menuIconDownload });
+		const auto menu = button->lifetime().make_state<
+			base::unique_qptr<::Ui::PopupMenu>
+		>();
+		button->setClickedCallback([=] {
+			*menu = base::make_unique_q<::Ui::PopupMenu>(
+				button,
+				st::popupMenuWithIcons);
+			const auto current = MediaRadar::downloadSpeedPreset();
+			for (const auto &option : kDownloadPresetOptions) {
+				const auto presetValue = option.value;
+				const auto text = QString::fromUtf8(option.label);
+				(*menu)->addAction(
+					text,
+					[=] {
+						MediaRadar::setDownloadSpeedPreset(presetValue);
+						localPresetChanged->fire({});
+					},
+					(presetValue == current)
+						? &st::menuIconMarkRead
+						: nullptr);
+			}
+			(*menu)->popup(QCursor::pos());
+		});
+	}
+
+	::Ui::AddSkip(container);
+	::Ui::AddDividerText(
+		container,
+		rpl::single(
+			u"Increases local MTProto media session ramp-up "
+			u"(128 KB CDN-verified chunks). Server-side bandwidth limits "
+			u"still apply."_q));
 
 	::Ui::AddSkip(container);
 	::Ui::AddSubsectionTitle(
@@ -1529,6 +1753,15 @@ void BuildSparkSettingsContent(
 			if (const auto strong = weakController.get()) {
 				ShowBackupRestoreBox(strong);
 			}
+		});
+
+		::Settings::AddButtonWithIcon(
+			container,
+			rpl::single(u"Floating Always-on-Top Audio Mini-Player"_q),
+			st::settingsButton,
+			{ &st::menuIconSoundOn }
+		)->setClickedCallback([] {
+			ToggleAudioMiniPlayer();
 		});
 
 		::Ui::AddSkip(container);

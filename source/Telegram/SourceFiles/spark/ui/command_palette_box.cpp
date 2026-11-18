@@ -1,6 +1,7 @@
 #include "spark/ui/command_palette_box.h"
 
 #include "spark/features/anti_delete_controller.h"
+#include "spark/features/spark_media_radar.h"
 #include "spark/features/spark_power_tools.h"
 #include "spark/plugins/spark_plugin_engine.h"
 #include "spark/spark_host.h"
@@ -8,6 +9,7 @@
 #include "spark/spark_settings.h"
 #include "spark/ui/plugin_settings_box.h"
 #include "spark/ui/revisions_box.h"
+#include "spark/ui/spark_batch3_ui.h"
 #include "spark/ui/spark_power_boxes.h"
 #include "spark/ui/spark_settings_box.h"
 
@@ -205,6 +207,11 @@ enum class PaletteQuickActionKind {
 	MathEvaluator,
 	DeviceModel,
 	BackupRestore,
+	RadarFeed,
+	AudioMiniPlayer,
+	AppearanceMaterial,
+	TileTwoPanes,
+	TileThreePanes,
 };
 
 struct PaletteQuickAction {
@@ -238,6 +245,31 @@ constexpr PaletteQuickAction kPaletteQuickActions[] = {
 		PaletteQuickActionKind::BackupRestore,
 		"Backup & Restore (.sparkbackup.json)",
 		{ "backup", "restore", "export", "import", "json" },
+	},
+	{
+		PaletteQuickActionKind::RadarFeed,
+		"Mention & Keyword Radar",
+		{ "radar", "mention", "mentions", "keyword" },
+	},
+	{
+		PaletteQuickActionKind::AudioMiniPlayer,
+		"Toggle Floating Audio Mini-Player",
+		{ "mini", "player", "audio", "music", "voice" },
+	},
+	{
+		PaletteQuickActionKind::AppearanceMaterial,
+		"Window Material & Monospace Font",
+		{ "mica", "acrylic", "material", "backdrop", "font", "mono", "monospace" },
+	},
+	{
+		PaletteQuickActionKind::TileTwoPanes,
+		"Tile Chat Windows (2-Pane Split)",
+		{ "tile", "split", "pane", "2-pane" },
+	},
+	{
+		PaletteQuickActionKind::TileThreePanes,
+		"Tile Chat Windows (3-Pane Split)",
+		{ "tile", "split", "pane", "3-pane" },
 	},
 };
 
@@ -1280,6 +1312,11 @@ void CommandPaletteBox::applyHits(
 		entries.push_back({
 			.text = u"[Action] %1"_q.arg(title),
 			.action = [this, kind, exprSeed] {
+				if (kind == PaletteQuickActionKind::AudioMiniPlayer) {
+					closeBox();
+					ToggleAudioMiniPlayer();
+					return;
+				}
 				const auto controller = ResolveWindowSessionController(
 					this,
 					_accountId);
@@ -1303,6 +1340,21 @@ void CommandPaletteBox::applyHits(
 					break;
 				case PaletteQuickActionKind::BackupRestore:
 					ShowBackupRestoreBox(controller);
+					break;
+				case PaletteQuickActionKind::RadarFeed:
+					ShowRadarFeedBox(controller);
+					break;
+				case PaletteQuickActionKind::AudioMiniPlayer:
+					ToggleAudioMiniPlayer();
+					break;
+				case PaletteQuickActionKind::AppearanceMaterial:
+					ShowAppearanceMaterialAndMonoBox(controller);
+					break;
+				case PaletteQuickActionKind::TileTwoPanes:
+					TileSparkWindows(controller, 2);
+					break;
+				case PaletteQuickActionKind::TileThreePanes:
+					TileSparkWindows(controller, 3);
 					break;
 				}
 			},
