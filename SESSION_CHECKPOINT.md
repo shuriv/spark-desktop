@@ -123,6 +123,18 @@ Native job **`pwsh-fc23cec7496845d6` completed/collected exit0**,19-object plan.
   - No real Telegram login was performed by automation; authenticated end-to-end verification (live chat deletion retention, outbound Ghost Mode suppression, multi-window tiling, drip sends, voice/round-video file sends, protected-chat local saves, and local favorites) is ready for interactive user testing in `dist/Spark-alpha-20261118-roadmap48-full/Spark.exe`.
   - Server-side Telegram limits are never misrepresented: `#5` Local Premium star is local visual decoration only; `#18` protected-chat forwarding re-uploads/copies cached bytes locally rather than claiming server `MTPmessages_ForwardMessages` bypass; `#19` TTL/view-once media can only be retained once received/cached locally; `#10` Python plugins run in-process with explicit trust consent (not OS-sandboxed); `#33` uses local file injection (`sendVoiceMessage`), not OS kernel virtual camera/microphone drivers; `#43` scales MTProto download sessions up to `16` (`128 KB` CDN-verified chunks) while respecting server/CDN bandwidth limits.
 
+## MULTI-LANGUAGE I18N (EN / RU / DE) & INDEPENDENT CARBON AUDIT COMPLETED
+
+- **Independent `gemini-4-carbon-high` Roast & 35 Next-Gen Features (`carbon-roaster`):** Completed full read-only codebase audit + 35 Desktop-first feature proposals across 7 categories (published in conversation artifact `spark_carbon_roast_and_35_features.md`).
+- **Full Reactive Multi-Language Localization (`spark/spark_i18n.{h,cpp}`):** Implemented via 6 parallel `gemini-4-hydrogen-high` workers across all 22 Spark UI `.cpp` files (`23/23` Debug `/Zs` checks PASS, `planned_objects: 24` — zero `lang_auto.h` 600-object rebuild). Automatically tracks `Lang::GetInstance().id()` / `baseId()` / `nativeName()` / `getNonDefaultValue("lng_menu_settings")` / `systemLangCode()` (`English`, `Русский`, `Deutsch`) and updates live on `Lang::GetInstance().idChanges()` / `updated()`. Also added localized per-peer `Spark: Ghost Mode` override submenu in `window_peer_menu.cpp` and fixed localized `"Repeat (+1)"` interception in `history_view_context_menu.cpp`.
+- **Build, Candidate & Verification Evidence:**
+  - `configure_spark_native.py` exit `0` (`LTO=OFF`); `inspect_native_incremental.py --settle-lang` exit `0` (`planned_objects: 24`, `deps_status: "VALID"`, `force_link: false`).
+  - Guarded build [guard-build-20261118T075556971914Z.log](<.buildenv/native-build/guard-build-20261118T075556971914Z.log>) exit `0`; bounded no-op [guard-build-20261118T081150230641Z.log](<.buildenv/native-build/guard-build-20261118T081150230641Z.log>) exit `0` (`0` C++ objects, `0` relinks).
+  - Staged [i18n candidate](<dist/Spark-alpha-20261118-i18n/Spark.exe>) (`283781632` bytes, SHA256 `0a2ee3a195a5feb698a28bf4b696bc10e1608f3861c4e4e4a18822ae77735176`), preserving all previous candidates.
+  - [Runtime check](<.audit/i18n-runtime-verification.json>) PASS (`928` files, `3` models SHA256, portable Python imports `PASS`).
+  - Isolated GUI/API smoke + live UIA verification across **Russian** (`"Настройки Spark"`, `"Режим призрака и невидимость"`), **German** (`"Spark-Einstellungen"`, `"Geistermodus & Tarnung"`), and **English** (`"Spark Settings"`, `"Ghost Mode & Stealth"`): all 3 **PASS** (`clicked: true`, `separate_qdialog_spawned: false`, `auth_loginToken: 1`, `API_ID_INVALID: 0`).
+  - `35/35` Python unit tests PASS; `export_current_sources.py --verify` (`108` source files, `78` tracked changed files, `0` mismatches).
+
 ## Следующие действия по порядку
 
 1. Запушить этот current checkpoint, модельный PASS и точные backend corrections (пометить: staged app пока pre-fix).

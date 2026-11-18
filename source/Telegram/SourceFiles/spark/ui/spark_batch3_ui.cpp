@@ -5,6 +5,7 @@
 #if defined(SPARK_DESKTOP_BUILD)
 
 #include "spark/features/spark_media_radar.h"
+#include "spark/spark_i18n.h"
 #include "spark/spark_settings.h"
 
 #include "api/api_common.h"
@@ -115,7 +116,7 @@ struct DripQueueState {
 
 [[nodiscard]] QString FormatLocalTimestamp(std::int64_t seconds) {
 	if (seconds <= 0) {
-		return u"Unknown time"_q;
+		return Spark::Tr("Unknown time", "Неизвестное время", "Unbekannte Zeit");
 	}
 	const auto dt = QDateTime::fromSecsSinceEpoch(seconds).toLocalTime();
 	return QLocale().toString(dt, QLocale::ShortFormat);
@@ -318,6 +319,11 @@ AudioMiniPlayerWidget::AudioMiniPlayerWidget()
 		}
 	}, lifetime());
 
+	Spark::UiLangChanged(
+	) | rpl::on_next([=] {
+		refreshFromPlayer();
+	}, lifetime());
+
 	refreshActiveType();
 	refreshFromPlayer();
 }
@@ -440,7 +446,10 @@ void AudioMiniPlayerWidget::handleTrackState(
 		_prevAvailable = false;
 		_nextAvailable = false;
 		_canSeek = false;
-		_title = u"No active audio playing — start any voice/music track"_q;
+		_title = Spark::Tr(
+			"No active audio playing — start any voice/music track",
+			"Нет активного аудио — запустите голосовое или музыку",
+			"Keine aktive Audiowiedergabe – starte eine Sprachnachricht oder Musik");
 		_subtitle = QString();
 		_timeText = u"0:00 / 0:00"_q;
 		_progress = 0.0;
@@ -454,15 +463,19 @@ void AudioMiniPlayerWidget::handleTrackState(
 			doc,
 			current.contextId()).composedName();
 		_title = composed.title.isEmpty()
-			? u"Voice Message"_q
+			? Spark::Tr("Voice Message", "Голосовое сообщение", "Sprachnachricht")
 			: composed.title;
 		_subtitle = composed.performer.isEmpty()
-			? (doc->isVideoMessage() ? u"Video Note"_q : u"Voice Message"_q)
+			? (doc->isVideoMessage()
+				? Spark::Tr("Video Note", "Видеосообщение", "Videonachricht")
+				: Spark::Tr("Voice Message", "Голосовое сообщение", "Sprachnachricht"))
 			: composed.performer;
 	} else {
 		const auto composed = ::Ui::Text::FormatSongNameFor(doc).composedName();
 		_title = composed.title.isEmpty()
-			? (doc->filename().isEmpty() ? u"Audio Track"_q : doc->filename())
+			? (doc->filename().isEmpty()
+				? Spark::Tr("Audio Track", "Аудиотрек", "Audiotrack")
+				: doc->filename())
 			: composed.title;
 		_subtitle = composed.performer;
 	}
@@ -762,16 +775,27 @@ void ShowRadarFeedBox(not_null<Window::SessionController*> controller) {
 	const auto weakController = base::make_weak(controller.get());
 
 	auto box = Box([=](not_null<::Ui::GenericBox*> box) {
-		box->setTitle(rpl::single(u"Mention & Keyword Radar"_q));
+		box->setTitle(Spark::TrValue(
+			"Mention & Keyword Radar",
+			"Радар упоминаний и ключевых слов",
+			"Erwähnungs- & Keyword-Radar"));
 		box->setWidth(st::boxWideWidth);
 
 		const auto layout = box->verticalLayout();
 		::Ui::AddSkip(layout);
-		::Ui::AddSubsectionTitle(layout, rpl::single(u"Radar Settings"_q));
+		::Ui::AddSubsectionTitle(
+			layout,
+			Spark::TrValue(
+				"Radar Settings",
+				"Настройки радара",
+				"Radar-Einstellungen"));
 
 		const auto enabledToggle = ::Settings::AddButtonWithIcon(
 			layout,
-			rpl::single(u"Enable Mention & Keyword Radar"_q),
+			Spark::TrValue(
+				"Enable Mention & Keyword Radar",
+				"Включить радар упоминаний и ключевых слов",
+				"Erwähnungs- & Keyword-Radar aktivieren"),
 			st::settingsButtonNoIcon);
 		enabledToggle->toggleOn(rpl::single(MediaRadar::radarEnabled()));
 		enabledToggle->toggledChanges(
@@ -781,7 +805,10 @@ void ShowRadarFeedBox(not_null<Window::SessionController*> controller) {
 
 		const auto mentionsToggle = ::Settings::AddButtonWithIcon(
 			layout,
-			rpl::single(u"Track @Mentions & Replies"_q),
+			Spark::TrValue(
+				"Track @Mentions & Replies",
+				"Отслеживать @упоминания и ответы",
+				"@Erwähnungen & Antworten verfolgen"),
 			st::settingsButtonNoIcon);
 		mentionsToggle->toggleOn(
 			rpl::single(MediaRadar::radarTrackMentions()));
@@ -792,7 +819,10 @@ void ShowRadarFeedBox(not_null<Window::SessionController*> controller) {
 
 		const auto toastToggle = ::Settings::AddButtonWithIcon(
 			layout,
-			rpl::single(u"Show Radar Toast Alerts"_q),
+			Spark::TrValue(
+				"Show Radar Toast Alerts",
+				"Показывать всплывающие уведомления радара",
+				"Radar-Toast-Benachrichtigungen anzeigen"),
 			st::settingsButtonNoIcon);
 		toastToggle->toggleOn(rpl::single(MediaRadar::radarToastEnabled()));
 		toastToggle->toggledChanges(
@@ -801,20 +831,28 @@ void ShowRadarFeedBox(not_null<Window::SessionController*> controller) {
 		}, toastToggle->lifetime());
 
 		::Ui::AddSkip(layout);
-		::Ui::AddSubsectionTitle(layout, rpl::single(u"Rule Builder"_q));
+		::Ui::AddSubsectionTitle(
+			layout,
+			Spark::TrValue(
+				"Rule Builder",
+				"Конструктор правил",
+				"Regel-Editor"));
 
 		const auto patternField = box->addRow(
 			object_ptr<::Ui::InputField>(
 				box,
 				st::defaultInputField,
 				::Ui::InputField::Mode::SingleLine,
-				rpl::single(u"Keyword or QRegularExpression pattern..."_q)),
+				Spark::TrValue(
+					"Keyword or QRegularExpression pattern...",
+					"Ключевое слово или шаблон QRegularExpression...",
+					"Schlüsselwort oder QRegularExpression-Muster...")),
 			st::boxRowPadding);
 
 		const auto regexCheckbox = box->addRow(
 			object_ptr<::Ui::Checkbox>(
 				box,
-				u"Regex"_q,
+				Spark::Tr("Regex", "Регулярное выражение", "Regex"),
 				false,
 				st::defaultCheckbox),
 			st::boxRowPadding);
@@ -828,14 +866,20 @@ void ShowRadarFeedBox(not_null<Window::SessionController*> controller) {
 
 		::Settings::AddButtonWithIcon(
 			layout,
-			rpl::single(u"Add Keyword / Rule"_q),
+			Spark::TrValue(
+				"Add Keyword / Rule",
+				"Добавить слово / правило",
+				"Schlüsselwort / Regel hinzufügen"),
 			st::settingsButtonLight,
 			{ &st::menuIconAdd }
 		)->setClickedCallback([=] {
 			const auto pattern = patternField->getLastText().trimmed();
 			if (pattern.isEmpty()) {
 				patternField->showError();
-				box->showToast(u"Enter a keyword or regex pattern."_q);
+				box->showToast(Spark::Tr(
+					"Enter a keyword or regex pattern.",
+					"Введите ключевое слово или шаблон regex.",
+					"Gib ein Schlüsselwort oder Regex-Muster ein."));
 				return;
 			}
 			QString err;
@@ -845,32 +889,51 @@ void ShowRadarFeedBox(not_null<Window::SessionController*> controller) {
 					&err)) {
 				patternField->showError();
 				box->showToast(err.isEmpty()
-					? u"Invalid radar rule."_q
+					? Spark::Tr(
+						"Invalid radar rule.",
+						"Некорректное правило радара.",
+						"Ungültige Radar-Regel.")
 					: err);
 				return;
 			}
 			patternField->clear();
-			box->showToast(u"Radar rule added."_q);
+			box->showToast(Spark::Tr(
+				"Radar rule added.",
+				"Правило радара добавлено.",
+				"Radar-Regel hinzugefügt."));
 			if (*rebuildRules) {
 				(*rebuildRules)();
 			}
 		});
 
 		::Ui::AddSkip(layout);
-		::Ui::AddSubsectionTitle(layout, rpl::single(u"Configured Rules"_q));
+		::Ui::AddSubsectionTitle(
+			layout,
+			Spark::TrValue(
+				"Configured Rules",
+				"Настроенные правила",
+				"Konfigurierte Regeln"));
 		*rulesLayout = box->addRow(
 			object_ptr<::Ui::VerticalLayout>(box),
 			QMargins());
 
 		::Ui::AddSkip(layout);
-		::Ui::AddSubsectionTitle(layout, rpl::single(u"Unified Radar Feed"_q));
+		::Ui::AddSubsectionTitle(
+			layout,
+			Spark::TrValue(
+				"Unified Radar Feed",
+				"Общая лента радара",
+				"Einheitlicher Radar-Feed"));
 
 		const auto searchField = box->addRow(
 			object_ptr<::Ui::InputField>(
 				box,
 				st::defaultInputField,
 				::Ui::InputField::Mode::SingleLine,
-				rpl::single(u"Search radar hits..."_q)),
+				Spark::TrValue(
+					"Search radar hits...",
+					"Поиск по срабатываниям радара...",
+					"Radar-Treffer durchsuchen...")),
 			st::boxRowPadding);
 		box->setFocusCallback([=] {
 			searchField->setFocusFast();
@@ -878,12 +941,15 @@ void ShowRadarFeedBox(not_null<Window::SessionController*> controller) {
 
 		::Settings::AddButtonWithIcon(
 			layout,
-			rpl::single(u"Clear Feed"_q),
+			Spark::TrValue("Clear Feed", "Очистить ленту", "Feed leeren"),
 			st::settingsButton,
 			{ &st::menuIconDelete }
 		)->setClickedCallback([=] {
 			MediaRadar::clearRadarHits(accountId);
-			box->showToast(u"Radar feed cleared."_q);
+			box->showToast(Spark::Tr(
+				"Radar feed cleared.",
+				"Лента радара очищена.",
+				"Radar-Feed geleert."));
 			if (*rebuildFeed) {
 				(*rebuildFeed)();
 			}
@@ -904,18 +970,25 @@ void ShowRadarFeedBox(not_null<Window::SessionController*> controller) {
 				rl->add(
 					object_ptr<::Ui::FlatLabel>(
 						rl,
-						u"No radar keyword or regex rules configured."_q,
+						Spark::Tr(
+							"No radar keyword or regex rules configured.",
+							"Правила ключевых слов или regex ещё не настроены.",
+							"Keine Radar-Schlüsselwort- oder Regex-Regeln konfiguriert."),
 						st::boxLabel),
 					st::boxRowPadding);
 			} else {
 				for (const auto &rule : rules) {
 					const auto title = u"%1 %2"_q.arg(
-						rule.isRegex ? u"[Regex]"_q : u"[Keyword]"_q,
+						rule.isRegex
+							? Spark::Tr("[Regex]", "[Regex]", "[Regex]")
+							: Spark::Tr("[Keyword]", "[Ключ. слово]", "[Schlüsselwort]"),
 						rule.pattern);
 					const auto row = ::Settings::AddButtonWithLabel(
 						rl,
 						rpl::single(title),
-						rpl::single(rule.enabled ? u"Active"_q : u"Paused"_q),
+						rule.enabled
+							? Spark::TrValue("Active", "Активно", "Aktiv")
+							: Spark::TrValue("Paused", "На паузе", "Pausiert"),
 						st::settingsButtonNoIcon);
 					const auto [toggle, view] = ::Settings::AddSeparatedToggle(
 						row,
@@ -943,7 +1016,15 @@ void ShowRadarFeedBox(not_null<Window::SessionController*> controller) {
 							st::popupMenuWithIcons);
 						menu->deleteOnHide(true);
 						menu->addAction(
-							rule.enabled ? u"Pause Rule"_q : u"Enable Rule"_q,
+							rule.enabled
+								? Spark::Tr(
+									"Pause Rule",
+									"Приостановить правило",
+									"Regel pausieren")
+								: Spark::Tr(
+									"Enable Rule",
+									"Включить правило",
+									"Regel aktivieren"),
 							[=] {
 								MediaRadar::setRadarRuleEnabled(
 									rule.id,
@@ -952,10 +1033,16 @@ void ShowRadarFeedBox(not_null<Window::SessionController*> controller) {
 							},
 							&st::menuIconEdit);
 						menu->addAction(
-							u"Delete Rule"_q,
+							Spark::Tr(
+								"Delete Rule",
+								"Удалить правило",
+								"Regel löschen"),
 							[=] {
 								MediaRadar::removeRadarRule(rule.id);
-								box->showToast(u"Radar rule deleted."_q);
+								box->showToast(Spark::Tr(
+									"Radar rule deleted.",
+									"Правило радара удалено.",
+									"Radar-Regel gelöscht."));
 								(*rebuildRules)();
 							},
 							&st::menuIconDelete);
@@ -983,20 +1070,26 @@ void ShowRadarFeedBox(not_null<Window::SessionController*> controller) {
 					object_ptr<::Ui::FlatLabel>(
 						fl,
 						query.isEmpty()
-							? u"No radar hits captured for this account yet."_q
-							: u"No radar hits match your search."_q,
+							? Spark::Tr(
+								"No radar hits captured for this account yet.",
+								"Для этого аккаунта пока нет срабатываний радара.",
+								"Für dieses Konto wurden noch keine Radar-Treffer erfasst.")
+							: Spark::Tr(
+								"No radar hits match your search.",
+								"Нет срабатываний, соответствующих поиску.",
+								"Keine Radar-Treffer entsprechen deiner Suche."),
 						st::boxLabel),
 					st::boxRowPadding);
 			} else {
 				for (const auto &hit : hits) {
 					const auto ruleLabel = hit.matchedRule.isEmpty()
-						? u"Match"_q
+						? Spark::Tr("Match", "Совпадение", "Treffer")
 						: hit.matchedRule;
 					const auto peerLabel = hit.peerName.isEmpty()
-						? u"Chat %1"_q.arg(hit.peerId)
+						? Spark::Tr("Chat %1", "Чат %1", "Chat %1").arg(hit.peerId)
 						: hit.peerName;
 					const auto senderLabel = hit.senderName.isEmpty()
-						? u"Unknown"_q
+						? Spark::Tr("Unknown", "Неизвестный", "Unbekannt")
 						: hit.senderName;
 					const auto header = u"[%1] · %2 · %3 · %4"_q.arg(
 						ruleLabel,
@@ -1007,7 +1100,7 @@ void ShowRadarFeedBox(not_null<Window::SessionController*> controller) {
 					const auto row = ::Settings::AddButtonWithLabel(
 						fl,
 						rpl::single(header),
-						rpl::single(u"Jump"_q),
+						Spark::TrValue("Jump", "Перейти", "Springen"),
 						st::settingsButtonNoIcon);
 					row->setClickedCallback([=] {
 						const auto ctrl = weakController.get();
@@ -1017,8 +1110,10 @@ void ShowRadarFeedBox(not_null<Window::SessionController*> controller) {
 						const auto peer = ctrl->session().data().peerLoaded(
 							ToTdPeerId(hit.peerId));
 						if (!peer) {
-							box->showToast(
-								u"Chat is not loaded in this session yet."_q);
+							box->showToast(Spark::Tr(
+								"Chat is not loaded in this session yet.",
+								"Чат ещё не загружен в этой сессии.",
+								"Der Chat ist in dieser Sitzung noch nicht geladen."));
 							return;
 						}
 						ctrl->showPeerHistory(
@@ -1063,12 +1158,22 @@ void ShowRadarFeedBox(not_null<Window::SessionController*> controller) {
 			});
 		}, box->lifetime());
 
+		Spark::UiLangChanged(
+		) | rpl::on_next([=] {
+			crl::on_main(box, [=] {
+				(*rebuildRules)();
+				(*rebuildFeed)();
+			});
+		}, box->lifetime());
+
 		(*rebuildRules)();
 		(*rebuildFeed)();
 
-		box->addButton(rpl::single(u"Close"_q), [=] {
-			box->closeBox();
-		});
+		box->addButton(
+			Spark::TrValue("Close", "Закрыть", "Schließen"),
+			[=] {
+				box->closeBox();
+			});
 	});
 
 	controller->show(std::move(box), ::Ui::LayerOption::KeepOther);
@@ -1079,18 +1184,26 @@ void ShowDripSendBox(
 		PeerId peerId,
 		const QString &initialText) {
 	if (SparkSettings::streamerMode()) {
-		controller->showToast(
-			u"Drip send is disabled while Streamer Mode is active."_q);
+		controller->showToast(Spark::Tr(
+			"Drip send is disabled while Streamer Mode is active.",
+			"Интервальная отправка отключена в режиме стримера.",
+			"Zeitversetztes Senden ist im Streamer-Modus deaktiviert."));
 		return;
 	}
 	const auto peer = controller->session().data().peerLoaded(
 		ToTdPeerId(peerId));
 	if (!peer) {
-		controller->showToast(u"Chat is not loaded in this session."_q);
+		controller->showToast(Spark::Tr(
+			"Chat is not loaded in this session.",
+			"Чат не загружен в этой сессии.",
+			"Der Chat ist in dieser Sitzung nicht geladen."));
 		return;
 	}
 	if (!::Data::CanSendAnything(peer)) {
-		controller->showToast(u"You cannot send messages to this chat."_q);
+		controller->showToast(Spark::Tr(
+			"You cannot send messages to this chat.",
+			"Вы не можете отправлять сообщения в этот чат.",
+			"Du kannst keine Nachrichten an diesen Chat senden."));
 		return;
 	}
 
@@ -1099,7 +1212,13 @@ void ShowDripSendBox(
 	const auto weakController = base::make_weak(controller.get());
 
 	auto box = Box([=](not_null<::Ui::GenericBox*> box) {
-		box->setTitle(rpl::single(u"Drip Send Queue · %1"_q.arg(peerName)));
+		box->setTitle(Spark::TrValue(
+			"Drip Send Queue · %1",
+			"Очередь интервальной отправки · %1",
+			"Zeitversetzte Sendewarteschlange · %1"
+		) | rpl::map([peerName](const QString &title) {
+			return title.arg(peerName);
+		}));
 		box->setWidth(st::boxWideWidth);
 
 		const auto textField = box->addRow(
@@ -1107,7 +1226,10 @@ void ShowDripSendBox(
 				box,
 				st::defaultInputField,
 				::Ui::InputField::Mode::MultiLine,
-				rpl::single(u"Enter multi-line messages or paragraphs..."_q),
+				Spark::TrValue(
+					"Enter multi-line messages or paragraphs...",
+					"Введите сообщения построчно или абзацами...",
+					"Mehrzeilige Nachrichten oder Absätze eingeben..."),
 				initialText),
 			st::boxRowPadding);
 		textField->setMinHeight(130);
@@ -1118,7 +1240,12 @@ void ShowDripSendBox(
 
 		const auto layout = box->verticalLayout();
 		::Ui::AddSkip(layout);
-		::Ui::AddSubsectionTitle(layout, rpl::single(u"Split Mode"_q));
+		::Ui::AddSubsectionTitle(
+			layout,
+			Spark::TrValue(
+				"Split Mode",
+				"Режим разделения",
+				"Aufteilungsmodus"));
 
 		const auto splitGroup = std::make_shared<
 			::Ui::RadioenumGroup<DripSplitMode>>(DripSplitMode::Lines);
@@ -1127,7 +1254,10 @@ void ShowDripSendBox(
 				box,
 				splitGroup,
 				DripSplitMode::Lines,
-				u"Split by Non-Empty Lines"_q,
+				Spark::Tr(
+					"Split by Non-Empty Lines",
+					"Разделить по непустым строкам",
+					"Nach nicht-leeren Zeilen aufteilen"),
 				st::defaultCheckbox),
 			st::boxRowPadding);
 		box->addRow(
@@ -1135,12 +1265,20 @@ void ShowDripSendBox(
 				box,
 				splitGroup,
 				DripSplitMode::Paragraphs,
-				u"Split by Blank-Line Paragraphs"_q,
+				Spark::Tr(
+					"Split by Blank-Line Paragraphs",
+					"Разделить по абзацам (пустая строка)",
+					"Nach Absätzen (Leerzeile) aufteilen"),
 				st::defaultCheckbox),
 			st::boxRowPadding);
 
 		::Ui::AddSkip(layout);
-		::Ui::AddSubsectionTitle(layout, rpl::single(u"Spacing Interval"_q));
+		::Ui::AddSubsectionTitle(
+			layout,
+			Spark::TrValue(
+				"Spacing Interval",
+				"Интервал отправки",
+				"Sendeintervall"));
 
 		const auto intervalGroup = std::make_shared<
 			::Ui::RadioenumGroup<int>>(3);
@@ -1150,7 +1288,10 @@ void ShowDripSendBox(
 					box,
 					intervalGroup,
 					sec,
-					u"Every %1s"_q.arg(sec),
+					Spark::Tr(
+						"Every %1s",
+						"Каждые %1 с",
+						"Alle %1 Sek.").arg(sec),
 					st::defaultCheckbox),
 				st::boxRowPadding);
 		}
@@ -1159,7 +1300,10 @@ void ShowDripSendBox(
 		const auto previewLabel = box->addRow(
 			object_ptr<::Ui::FlatLabel>(
 				box,
-				u"Enter text above to preview drip queue."_q,
+				Spark::Tr(
+					"Enter text above to preview drip queue.",
+					"Введите текст выше для предпросмотра очереди.",
+					"Gib oben Text ein, um die Warteschlange anzuzeigen."),
 				st::boxLabel),
 			st::boxRowPadding);
 
@@ -1175,16 +1319,29 @@ void ShowDripSendBox(
 				kMinDripIntervalSec,
 				kMaxDripIntervalSec);
 			if (count <= 0) {
-				previewLabel->setText(
-					u"Enter text above to preview drip queue."_q);
+				previewLabel->setText(Spark::Tr(
+					"Enter text above to preview drip queue.",
+					"Введите текст выше для предпросмотра очереди.",
+					"Gib oben Text ein, um die Warteschlange anzuzeigen."));
 			} else {
 				const auto totalSec = (count > 1) ? (count - 1) * interval : 0;
-				auto msg = u"Will send %1 message%2 over ~%3s"_q.arg(
-					QString::number(count),
-					count == 1 ? QString() : u"s"_q,
-					QString::number(totalSec));
+				auto msg = (count == 1)
+					? Spark::Tr(
+						"Will send 1 message over ~%1s",
+						"Будет отправлено 1 сообщение за ~%1 с",
+						"Es wird 1 Nachricht in ~%1 Sek. gesendet").arg(
+						QString::number(totalSec))
+					: Spark::Tr(
+						"Will send %1 messages over ~%2s",
+						"Будет отправлено сообщений: %1 (за ~%2 с)",
+						"Es werden %1 Nachrichten in ~%2 Sek. gesendet").arg(
+						QString::number(count),
+						QString::number(totalSec));
 				if (truncated) {
-					msg += u" (capped at %1 parts)"_q.arg(kMaxDripChunks);
+					msg += Spark::Tr(
+						" (capped at %1 parts)",
+						" (ограничено %1 частями)",
+						" (auf %1 Teile begrenzt)").arg(kMaxDripChunks);
 				}
 				previewLabel->setText(msg);
 			}
@@ -1197,79 +1354,116 @@ void ShowDripSendBox(
 		intervalGroup->changes() | rpl::on_next([=](int) {
 			updatePreview();
 		}, box->lifetime());
+		Spark::UiLangChanged() | rpl::on_next(updatePreview, box->lifetime());
 		updatePreview();
 
 		::Ui::AddSkip(layout);
 		::Ui::AddDividerText(
 			layout,
-			rpl::single(
-				u"Opt-in staggered local queue (max 50 parts). Respects "
-				u"session detachment and can be cancelled in one click."_q));
+			Spark::TrValue(
+				"Opt-in staggered local queue (max 50 parts). Respects "
+				"session detachment and can be cancelled in one click.",
+				"Локальная очередь постепенной отправки (макс. 50 частей). "
+				"Учитывает отключение сессии и отменяется в один клик.",
+				"Optionale zeitversetzte lokale Warteschlange (max. 50 Teile). "
+				"Berücksichtigt Sitzungstrennung und lässt sich mit einem Klick abbrechen."));
 
 		if (HasActiveDripQueue(accountId)) {
-			box->addLeftButton(rpl::single(u"Cancel Active Drip Queue"_q), [=] {
-				CancelActiveDripQueue(accountId);
-				box->showToast(u"Active drip queue cancelled."_q);
-				box->closeBox();
-			});
+			box->addLeftButton(
+				Spark::TrValue(
+					"Cancel Active Drip Queue",
+					"Отменить активную очередь",
+					"Aktive Warteschlange abbrechen"),
+				[=] {
+					CancelActiveDripQueue(accountId);
+					box->showToast(Spark::Tr(
+						"Active drip queue cancelled.",
+						"Активная очередь отправки отменена.",
+						"Aktive Sendewarteschlange abgebrochen."));
+					box->closeBox();
+				});
 		}
 
-		box->addButton(rpl::single(u"Start Drip Send"_q), [=] {
-			const auto ctrl = weakController.get();
-			if (!ctrl) {
-				box->closeBox();
-				return;
-			}
-			if (SparkSettings::streamerMode()) {
-				box->showToast(
-					u"Drip send is disabled while Streamer Mode is active."_q);
-				return;
-			}
-			auto truncated = false;
-			auto chunks = SplitDripChunks(
-				textField->getLastText(),
-				splitGroup->current(),
-				&truncated);
-			if (chunks.empty()) {
-				textField->showError();
-				box->showToast(u"Enter at least one non-empty message part."_q);
-				return;
-			}
+		box->addButton(
+			Spark::TrValue(
+				"Start Drip Send",
+				"Запустить отправку",
+				"Senden starten"),
+			[=] {
+				const auto ctrl = weakController.get();
+				if (!ctrl) {
+					box->closeBox();
+					return;
+				}
+				if (SparkSettings::streamerMode()) {
+					box->showToast(Spark::Tr(
+						"Drip send is disabled while Streamer Mode is active.",
+						"Интервальная отправка отключена в режиме стримера.",
+						"Zeitversetztes Senden ist im Streamer-Modus deaktiviert."));
+					return;
+				}
+				auto truncated = false;
+				auto chunks = SplitDripChunks(
+					textField->getLastText(),
+					splitGroup->current(),
+					&truncated);
+				if (chunks.empty()) {
+					textField->showError();
+					box->showToast(Spark::Tr(
+						"Enter at least one non-empty message part.",
+						"Введите хотя бы одну непустую часть сообщения.",
+						"Gib mindestens einen nicht-leeren Nachrichtenteil ein."));
+					return;
+				}
 
-			CancelActiveDripQueue(accountId);
+				CancelActiveDripQueue(accountId);
 
-			const auto interval = std::clamp(
-				intervalGroup->current(),
-				kMinDripIntervalSec,
-				kMaxDripIntervalSec);
-			const auto count = int(chunks.size());
+				const auto interval = std::clamp(
+					intervalGroup->current(),
+					kMinDripIntervalSec,
+					kMaxDripIntervalSec);
+				const auto count = int(chunks.size());
 
-			auto state = std::make_unique<DripQueueState>();
-			state->session = base::make_weak(&ctrl->session());
-			state->peerId = peerId;
-			state->chunks = std::move(chunks);
-			state->intervalSec = interval;
-			state->timer.setCallback([accountId] {
+				auto state = std::make_unique<DripQueueState>();
+				state->session = base::make_weak(&ctrl->session());
+				state->peerId = peerId;
+				state->chunks = std::move(chunks);
+				state->intervalSec = interval;
+				state->timer.setCallback([accountId] {
+					ProcessDripTick(accountId);
+				});
+
+				DripQueues().insert_or_assign(accountId, std::move(state));
 				ProcessDripTick(accountId);
+
+				if (count == 1) {
+					ctrl->showToast(Spark::Tr(
+						"Sent 1 message.",
+						"Отправлено 1 сообщение.",
+						"1 Nachricht gesendet."));
+				} else {
+					ctrl->showToast(Spark::Tr(
+						"Started drip send: %1 parts every %2s%3.",
+						"Запущена интервальная отправка: %1 ч. каждые %2 с%3.",
+						"Zeitversetztes Senden gestartet: %1 Teile alle %2 Sek.%3."
+					).arg(
+						QString::number(count),
+						QString::number(interval),
+						truncated
+							? Spark::Tr(
+								" (capped at 50)",
+								" (лимит 50)",
+								" (auf 50 begrenzt)")
+							: QString()));
+				}
+				box->closeBox();
 			});
 
-			DripQueues().insert_or_assign(accountId, std::move(state));
-			ProcessDripTick(accountId);
-
-			if (count == 1) {
-				ctrl->showToast(u"Sent 1 message."_q);
-			} else {
-				ctrl->showToast(u"Started drip send: %1 parts every %2s%3."_q.arg(
-					QString::number(count),
-					QString::number(interval),
-					truncated ? u" (capped at 50)"_q : QString()));
-			}
-			box->closeBox();
-		});
-
-		box->addButton(rpl::single(u"Cancel"_q), [=] {
-			box->closeBox();
-		});
+		box->addButton(
+			Spark::TrValue("Cancel", "Отмена", "Abbrechen"),
+			[=] {
+				box->closeBox();
+			});
 	});
 
 	controller->show(std::move(box), ::Ui::LayerOption::KeepOther);
@@ -1340,14 +1534,20 @@ void ShowAppearanceMaterialAndMonoBox(
 	const auto initialMono = MediaRadar::customMonoFontFamily();
 
 	auto box = Box([=](not_null<::Ui::GenericBox*> box) {
-		box->setTitle(rpl::single(u"Window Material & Monospace Font"_q));
+		box->setTitle(Spark::TrValue(
+			"Window Material & Monospace Font",
+			"Материал окна и моноширинный шрифт",
+			"Fenstermaterial & Monospace-Schrift"));
 		box->setWidth(st::boxWideWidth);
 
 		const auto layout = box->verticalLayout();
 		::Ui::AddSkip(layout);
 		::Ui::AddSubsectionTitle(
 			layout,
-			rpl::single(u"Windows 11 Backdrop Material"_q));
+			Spark::TrValue(
+				"Windows 11 Backdrop Material",
+				"Материал фона Windows 11",
+				"Windows 11-Hintergrundmaterial"));
 
 		const auto materialGroup = std::make_shared<
 			::Ui::RadioenumGroup<WindowBackdropMaterial>>(initialMaterial);
@@ -1356,7 +1556,10 @@ void ShowAppearanceMaterialAndMonoBox(
 				box,
 				materialGroup,
 				WindowBackdropMaterial::Default,
-				u"Default Solid"_q,
+				Spark::Tr(
+					"Default Solid",
+					"Стандартный сплошной",
+					"Standard (undurchsichtig)"),
 				st::defaultCheckbox),
 			st::boxRowPadding);
 		box->addRow(
@@ -1364,7 +1567,10 @@ void ShowAppearanceMaterialAndMonoBox(
 				box,
 				materialGroup,
 				WindowBackdropMaterial::Mica,
-				u"Windows 11 Mica"_q,
+				Spark::Tr(
+					"Windows 11 Mica",
+					"Windows 11 Mica",
+					"Windows 11 Mica"),
 				st::defaultCheckbox),
 			st::boxRowPadding);
 		box->addRow(
@@ -1372,7 +1578,10 @@ void ShowAppearanceMaterialAndMonoBox(
 				box,
 				materialGroup,
 				WindowBackdropMaterial::Acrylic,
-				u"Windows 11 Acrylic"_q,
+				Spark::Tr(
+					"Windows 11 Acrylic",
+					"Windows 11 Acrylic",
+					"Windows 11 Acrylic"),
 				st::defaultCheckbox),
 			st::boxRowPadding);
 		box->addRow(
@@ -1380,31 +1589,49 @@ void ShowAppearanceMaterialAndMonoBox(
 				box,
 				materialGroup,
 				WindowBackdropMaterial::MicaAlt,
-				u"Windows 11 Mica Alt (Tabbed)"_q,
+				Spark::Tr(
+					"Windows 11 Mica Alt (Tabbed)",
+					"Windows 11 Mica Alt (вкладки)",
+					"Windows 11 Mica Alt (Tabbed)"),
 				st::defaultCheckbox),
 			st::boxRowPadding);
 
 		materialGroup->setChangedCallback([=](WindowBackdropMaterial next) {
 			MediaRadar::setWindowBackdropMaterial(next);
-			box->showToast(u"Backdrop material updated."_q);
+			box->showToast(Spark::Tr(
+				"Backdrop material updated.",
+				"Материал фона обновлён.",
+				"Hintergrundmaterial aktualisiert."));
 		});
 
 		::Ui::AddSkip(layout);
 		::Ui::AddDividerText(
 			layout,
-			rpl::single(
-				u"Applies immediately on Windows 11 build 22621+ when Native "
-				u"Window Frame is enabled, or on window refresh."_q));
+			Spark::TrValue(
+				"Applies immediately on Windows 11 build 22621+ when Native "
+				"Window Frame is enabled, or on window refresh.",
+				"Применяется сразу в Windows 11 сборки 22621+ при включённой "
+				"системной рамке окна или после обновления окна.",
+				"Wird unter Windows 11 Build 22621+ sofort angewendet, wenn der "
+				"native Fensterrahmen aktiviert ist, oder nach Fensteraktualisierung."));
 
 		::Ui::AddSkip(layout);
-		::Ui::AddSubsectionTitle(layout, rpl::single(u"Monospace Font"_q));
+		::Ui::AddSubsectionTitle(
+			layout,
+			Spark::TrValue(
+				"Monospace Font",
+				"Моноширинный шрифт",
+				"Monospace-Schriftart"));
 
 		const auto monoField = box->addRow(
 			object_ptr<::Ui::InputField>(
 				box,
 				st::defaultInputField,
 				::Ui::InputField::Mode::SingleLine,
-				rpl::single(u"Font family (empty = system default)..."_q),
+				Spark::TrValue(
+					"Font family (empty = system default)...",
+					"Семейство шрифтов (пусто = системный)...",
+					"Schriftfamilie (leer = Systemstandard)..."),
 				initialMono),
 			st::boxRowPadding);
 		box->setFocusCallback([=] {
@@ -1434,7 +1661,10 @@ void ShowAppearanceMaterialAndMonoBox(
 		});
 		::Settings::AddButtonWithIcon(
 			layout,
-			rpl::single(u"Reset to Default"_q),
+			Spark::TrValue(
+				"Reset to Default",
+				"Сбросить по умолчанию",
+				"Auf Standard zurücksetzen"),
 			st::settingsButton,
 			{ &st::menuIconRestore }
 		)->setClickedCallback([=] {
@@ -1444,24 +1674,38 @@ void ShowAppearanceMaterialAndMonoBox(
 		::Ui::AddSkip(layout);
 		::Ui::AddDividerText(
 			layout,
-			rpl::single(
-				u"Custom monospace font substitution applies cleanly across "
-				u"code blocks (restart recommended for cached font metrics)."_q));
+			Spark::TrValue(
+				"Custom monospace font substitution applies cleanly across "
+				"code blocks (restart recommended for cached font metrics).",
+				"Пользовательский моноширинный шрифт применяется ко всем блокам "
+				"кода (для кэша метрик шрифта рекомендуется перезапуск).",
+				"Die benutzerdefinierte Monospace-Schriftart gilt für alle "
+				"Codeblöcke (Neustart für zwischengespeicherte Schriftmetriken empfohlen)."));
 
-		box->addButton(rpl::single(u"Save"_q), [=] {
-			MediaRadar::setWindowBackdropMaterial(materialGroup->current());
-			const auto family = monoField->getLastText().trimmed();
-			MediaRadar::setCustomMonoFontFamily(family);
-			box->showToast(family.isEmpty()
-				? u"Saved default appearance & monospace font."_q
-				: u"Saved '%1' (restart recommended for cached metrics)."_q.arg(
-					family));
-			box->closeBox();
-		});
+		box->addButton(
+			Spark::TrValue("Save", "Сохранить", "Speichern"),
+			[=] {
+				MediaRadar::setWindowBackdropMaterial(materialGroup->current());
+				const auto family = monoField->getLastText().trimmed();
+				MediaRadar::setCustomMonoFontFamily(family);
+				box->showToast(family.isEmpty()
+					? Spark::Tr(
+						"Saved default appearance & monospace font.",
+						"Сохранены стандартный вид и моноширинный шрифт.",
+						"Standard-Darstellung & Monospace-Schrift gespeichert.")
+					: Spark::Tr(
+						"Saved '%1' (restart recommended for cached metrics).",
+						"Сохранено «%1» (для кэша метрик рекомендуется перезапуск).",
+						"„%1“ gespeichert (Neustart für zwischengespeicherte Metriken empfohlen).").arg(
+						family));
+				box->closeBox();
+			});
 
-		box->addButton(rpl::single(u"Cancel"_q), [=] {
-			box->closeBox();
-		});
+		box->addButton(
+			Spark::TrValue("Cancel", "Отмена", "Abbrechen"),
+			[=] {
+				box->closeBox();
+			});
 	});
 
 	controller->show(std::move(box), ::Ui::LayerOption::KeepOther);
@@ -1474,21 +1718,39 @@ void SendFileAsVoiceOrVideoNote(
 	auto &session = controller->session();
 	const auto peer = session.data().peerLoaded(ToTdPeerId(peerId));
 	if (!peer) {
-		controller->showToast(u"Chat is not loaded in this session."_q);
+		controller->showToast(Spark::Tr(
+			"Chat is not loaded in this session.",
+			"Чат не загружен в этой сессии.",
+			"Der Chat ist in dieser Sitzung nicht geladen."));
 		return;
 	}
 	if (!::Data::CanSendAnything(peer)) {
-		controller->showToast(u"You cannot send messages to this chat."_q);
+		controller->showToast(Spark::Tr(
+			"You cannot send messages to this chat.",
+			"Вы не можете отправлять сообщения в этот чат.",
+			"Du kannst keine Nachrichten an diesen Chat senden."));
 		return;
 	}
 
 	const auto weakCtrl = base::make_weak(controller.get());
 	const auto caption = roundVideo
-		? u"Select MP4 Video for Round Video Note"_q
-		: u"Select Audio File for Voice Message"_q;
+		? Spark::Tr(
+			"Select MP4 Video for Round Video Note",
+			"Выберите MP4-видео для видеосообщения",
+			"MP4-Video für runde Videonachricht auswählen")
+		: Spark::Tr(
+			"Select Audio File for Voice Message",
+			"Выберите аудиофайл для голосового сообщения",
+			"Audiodatei für Sprachnachricht auswählen");
 	const auto filter = roundVideo
-		? (u"MP4 Video (*.mp4);;"_q + ::FileDialog::AllFilesFilter())
-		: (u"Audio Files (*.ogg *.opus *.mp3 *.wav *.m4a);;"_q
+		? (Spark::Tr(
+			"MP4 Video (*.mp4);;",
+			"Видео MP4 (*.mp4);;",
+			"MP4-Video (*.mp4);;") + ::FileDialog::AllFilesFilter())
+		: (Spark::Tr(
+			"Audio Files (*.ogg *.opus *.mp3 *.wav *.m4a);;",
+			"Аудиофайлы (*.ogg *.opus *.mp3 *.wav *.m4a);;",
+			"Audiodateien (*.ogg *.opus *.mp3 *.wav *.m4a);;")
 			+ ::FileDialog::AllFilesFilter());
 
 	::FileDialog::GetOpenPath(
@@ -1503,12 +1765,17 @@ void SendFileAsVoiceOrVideoNote(
 			const auto path = result.paths.front();
 			const auto info = QFileInfo(path);
 			if (!info.exists() || info.isDir() || info.size() <= 0) {
-				ctrl->showToast(u"Selected file is empty or unreadable."_q);
+				ctrl->showToast(Spark::Tr(
+					"Selected file is empty or unreadable.",
+					"Выбранный файл пуст или нечитаем.",
+					"Die ausgewählte Datei ist leer oder nicht lesbar."));
 				return;
 			}
 			if (info.size() > kMaxVoiceOrRoundFileBytes) {
-				ctrl->showToast(
-					u"Selected file exceeds the 64 MB voice/round note limit."_q);
+				ctrl->showToast(Spark::Tr(
+					"Selected file exceeds the 64 MB voice/round note limit.",
+					"Выбранный файл превышает лимит 64 МБ для голосовых/кружков.",
+					"Die ausgewählte Datei überschreitet das 64-MB-Limit für Sprach-/Videonachrichten."));
 				return;
 			}
 
@@ -1518,7 +1785,10 @@ void SendFileAsVoiceOrVideoNote(
 				ctrl->session().premium());
 			if (prepared.error != ::Ui::PreparedList::Error::None
 				|| prepared.files.empty()) {
-				ctrl->showToast(u"Could not inspect selected media file."_q);
+				ctrl->showToast(Spark::Tr(
+					"Could not inspect selected media file.",
+					"Не удалось проанализировать выбранный медиафайл.",
+					"Die ausgewählte Mediendatei konnte nicht untersucht werden."));
 				return;
 			}
 
@@ -1528,8 +1798,10 @@ void SendFileAsVoiceOrVideoNote(
 
 			if (roundVideo) {
 				if (!path.endsWith(u".mp4"_q, Qt::CaseInsensitive)) {
-					ctrl->showToast(
-						u"Round video notes require an MP4 (.mp4) video file."_q);
+					ctrl->showToast(Spark::Tr(
+						"Round video notes require an MP4 (.mp4) video file.",
+						"Для видеокружков требуется видеофайл MP4 (.mp4).",
+						"Für runde Videonachrichten ist eine MP4-Videodatei (.mp4) erforderlich."));
 					return;
 				}
 				const auto video = file.information
@@ -1537,8 +1809,10 @@ void SendFileAsVoiceOrVideoNote(
 						&file.information->media)
 					: nullptr;
 				if (!video || video->duration <= 0) {
-					ctrl->showToast(
-						u"Could not decode video stream for round video note."_q);
+					ctrl->showToast(Spark::Tr(
+						"Could not decode video stream for round video note.",
+						"Не удалось декодировать видеопоток для видеокружка.",
+						"Der Videostream für die runde Videonachricht konnte nicht dekodiert werden."));
 					return;
 				}
 				durationMs = video->duration;
@@ -1563,20 +1837,28 @@ void SendFileAsVoiceOrVideoNote(
 					}
 				}
 				if (durationMs <= 0) {
-					ctrl->showToast(
-						u"Could not decode audio duration from selected file."_q);
+					ctrl->showToast(Spark::Tr(
+						"Could not decode audio duration from selected file.",
+						"Не удалось определить длительность аудио в выбранном файле.",
+						"Die Audiodauer der ausgewählten Datei konnte nicht ermittelt werden."));
 					return;
 				}
 			}
 
 			QFile diskFile(path);
 			if (!diskFile.open(QIODevice::ReadOnly)) {
-				ctrl->showToast(u"Failed to open selected file."_q);
+				ctrl->showToast(Spark::Tr(
+					"Failed to open selected file.",
+					"Не удалось открыть выбранный файл.",
+					"Die ausgewählte Datei konnte nicht geöffnet werden."));
 				return;
 			}
 			const auto bytes = diskFile.readAll();
 			if (bytes.isEmpty()) {
-				ctrl->showToast(u"Failed to read media file bytes."_q);
+				ctrl->showToast(Spark::Tr(
+					"Failed to read media file bytes.",
+					"Не удалось прочитать данные медиафайла.",
+					"Die Mediendatei konnte nicht gelesen werden."));
 				return;
 			}
 
@@ -1596,15 +1878,27 @@ void SendFileAsVoiceOrVideoNote(
 
 			if (roundVideo) {
 				ctrl->showToast((isSquareMp4 && durationMs <= 60'000)
-					? u"Sending MP4 as round video note..."_q
-					: u"Sending round video note (note: Telegram renders best with square 1:1 MP4 <= 60s)."_q);
+					? Spark::Tr(
+						"Sending MP4 as round video note...",
+						"Отправка MP4 как видеокружка...",
+						"MP4 wird als runde Videonachricht gesendet...")
+					: Spark::Tr(
+						"Sending round video note (note: Telegram renders best with square 1:1 MP4 <= 60s).",
+						"Отправка видеокружка (примечание: Telegram лучше всего отображает квадратные MP4 1:1 <= 60 с).",
+						"Runde Videonachricht wird gesendet (Hinweis: Telegram stellt quadratische 1:1-MP4 <= 60 Sek. am besten dar)."));
 			} else {
 				const auto isOggOpus = path.endsWith(u".ogg"_q, Qt::CaseInsensitive)
 					|| path.endsWith(u".opus"_q, Qt::CaseInsensitive)
 					|| path.endsWith(u".oga"_q, Qt::CaseInsensitive);
 				ctrl->showToast(isOggOpus
-					? u"Sending audio as voice message..."_q
-					: u"Sending as voice message (note: Telegram requires .ogg/.opus for inline waveform voice bubbles)."_q);
+					? Spark::Tr(
+						"Sending audio as voice message...",
+						"Отправка аудио как голосового сообщения...",
+						"Audio wird als Sprachnachricht gesendet...")
+					: Spark::Tr(
+						"Sending as voice message (note: Telegram requires .ogg/.opus for inline waveform voice bubbles).",
+						"Отправка как голосового сообщения (примечание: для волновой формы Telegram требует .ogg/.opus).",
+						"Wird als Sprachnachricht gesendet (Hinweis: Telegram benötigt .ogg/.opus für Wellenform-Sprachblasen)."));
 			}
 		}));
 }
@@ -1662,8 +1956,10 @@ void TileSparkWindows(
 			avail.height()));
 		widget->raise();
 		primary->activate();
-		controller->showToast(
-			u"Tip: Open a second chat via Chat ⋮ -> Spark: Open in 2-Pane Split, or Ctrl+Click any chat!"_q);
+		controller->showToast(Spark::Tr(
+			"Tip: Open a second chat via Chat ⋮ -> Spark: Open in 2-Pane Split, or Ctrl+Click any chat!",
+			"Совет: откройте второй чат через Чат ⋮ -> Spark: 2-панельный режим или Ctrl+клик по любому чату!",
+			"Tipp: Öffne einen zweiten Chat über Chat ⋮ -> Spark: 2-Spalten-Ansicht oder Strg+Klick auf einen Chat!"));
 		return;
 	}
 

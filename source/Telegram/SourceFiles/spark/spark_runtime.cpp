@@ -5,6 +5,7 @@
 #include "spark/spark_async.h"
 #include "spark/spark_host.h"
 #include "spark/spark_host_adapter.h"
+#include "spark/spark_i18n.h"
 #include "spark/spark_settings.h"
 #include "spark/storage/spark_database.h"
 #include "spark/ai/spark_ai_engine.h"
@@ -216,7 +217,10 @@ void powerTimerTick() {
 					}
 					for (const auto &entry : due) {
 						::Ui::Toast::Show(
-							u"\u23F0 Reminder \u00B7 "_q
+							Spark::Tr(
+								"\u23F0 Reminder \u00B7 ",
+								"\u23F0 Напоминание \u00B7 ",
+								"\u23F0 Erinnerung \u00B7 ")
 								+ entry.peerName
 								+ u": "_q
 								+ entry.previewText);

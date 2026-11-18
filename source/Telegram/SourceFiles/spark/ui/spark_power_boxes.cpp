@@ -4,6 +4,7 @@
 #if defined(SPARK_DESKTOP_BUILD)
 
 #include "spark/features/spark_power_tools.h"
+#include "spark/spark_i18n.h"
 #include "spark/spark_settings.h"
 #include "spark/storage/spark_database.h"
 
@@ -138,7 +139,10 @@ struct ExportMessage {
 
 [[nodiscard]] QString FormatLocalTimestamp(TimeId seconds) {
 	if (seconds <= 0) {
-		return u"Unknown time"_q;
+		return Spark::Tr(
+			"Unknown time",
+			"Неизвестное время",
+			"Unbekannte Zeit");
 	}
 	const auto dt = QDateTime::fromSecsSinceEpoch(seconds).toLocalTime();
 	return QLocale().toString(dt, QLocale::ShortFormat);
@@ -249,7 +253,10 @@ struct ExportMessage {
 		cl.photo = ExtractLoadedPhoto(entry.photo);
 		cl.text = entry.text;
 		if (cl.text.isEmpty() && cl.photo.isNull()) {
-			cl.text = u"[Message]"_q;
+			cl.text = Spark::Tr(
+				"[Message]",
+				"[Сообщение]",
+				"[Nachricht]");
 		}
 		if (showTimestamp) {
 			cl.timestamp = FormatLocalTimestamp(entry.date);
@@ -514,12 +521,44 @@ struct ExportMessage {
 		.replace(u"</"_q, u"<\\/"_q);
 
 	const auto titleEscaped = peerName.toHtmlEscaped();
+	const auto htmlLang = Spark::Tr("en", "ru", "de").toHtmlEscaped();
+	const auto archiveTitlePrefix = Spark::Tr(
+		"Spark Archive",
+		"Архив Spark",
+		"Spark-Archiv").toHtmlEscaped();
+	const auto peerIdLabel = Spark::Tr(
+		"Peer ID:",
+		"ID чата:",
+		"Chat-ID:").toHtmlEscaped();
+	const auto searchPlaceholder = Spark::Tr(
+		"Filter messages or senders...",
+		"Фильтр по сообщениям или отправителям...",
+		"Nachrichten oder Absender filtern...").toHtmlEscaped();
+
+	QJsonObject uiStrings;
+	uiStrings.insert(
+		u"unknown"_q,
+		Spark::Tr("Unknown", "Неизвестно", "Unbekannt"));
+	uiStrings.insert(
+		u"deleted"_q,
+		Spark::Tr("[Deleted]", "[Удалено]", "[Gelöscht]"));
+	uiStrings.insert(
+		u"messages"_q,
+		Spark::Tr("messages", "сообщений", "Nachrichten"));
+	const auto uiStringsJson = QString::fromUtf8(
+		QJsonDocument(uiStrings).toJson(QJsonDocument::Compact))
+		.replace(u"</"_q, u"<\\/"_q);
+
 	return uR"html(<!DOCTYPE html>
-<html lang="en">
+<html lang=")html"_q
+		+ htmlLang
+		+ uR"html(">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Spark Archive — )html"_q
+<title>)html"_q
+		+ archiveTitlePrefix
+		+ u" — "_q
 		+ titleEscaped
 		+ uR"html(</title>
 <style>
@@ -546,16 +585,23 @@ main { max-width:900px; margin:18px auto 48px; padding:0 16px; display:flex; fle
     <h1>)html"_q
 		+ titleEscaped
 		+ uR"html(</h1>
-    <div class="meta">Peer ID: )html"_q
+    <div class="meta">)html"_q
+		+ peerIdLabel
+		+ u" "_q
 		+ QString::number(peerId)
 		+ uR"html( · <span id="count"></span></div>
   </div>
-  <input id="q" type="search" placeholder="Filter messages or senders..." autocomplete="off">
+  <input id="q" type="search" placeholder=")html"_q
+		+ searchPlaceholder
+		+ uR"html(" autocomplete="off">
 </header>
 <main id="list"></main>
 <script>
 const DATA = )html"_q
 		+ jsonPayload
+		+ uR"html(;
+const STR = )html"_q
+		+ uiStringsJson
 		+ uR"html(;
 const listEl = document.getElementById('list');
 const countEl = document.getElementById('count');
@@ -574,12 +620,12 @@ function render(filter) {
     const left = document.createElement('span');
     const sender = document.createElement('span');
     sender.className = 'sender';
-    sender.textContent = m.sender || 'Unknown';
+    sender.textContent = m.sender || STR.unknown;
     left.appendChild(sender);
     if (m.deleted) {
       const b = document.createElement('span');
       b.className = 'badge';
-      b.textContent = '[Deleted]';
+      b.textContent = STR.deleted;
       left.appendChild(b);
     }
     const time = document.createElement('span');
@@ -595,7 +641,7 @@ function render(filter) {
     frag.appendChild(card);
   }
   listEl.replaceChildren(frag);
-  countEl.textContent = shown + ' / ' + DATA.length + ' messages';
+  countEl.textContent = shown + ' / ' + DATA.length + ' ' + STR.messages;
 }
 qEl.addEventListener('input', () => render(qEl.value));
 render('');
@@ -636,15 +682,26 @@ render('');
 	auto text = item->originalText().text;
 	if (const auto media = item->media()) {
 		if (media->photo()) {
-			return text.isEmpty() ? u"[Photo]"_q : u"[Photo] %1"_q.arg(text);
+			return text.isEmpty()
+				? Spark::Tr("[Photo]", "[Фото]", "[Foto]")
+				: Spark::Tr(
+					"[Photo] %1",
+					"[Фото] %1",
+					"[Foto] %1").arg(text);
 		}
 		if (const auto doc = media->document()) {
 			const auto name = doc->filename().isEmpty()
-				? u"Document"_q
+				? Spark::Tr("Document", "Документ", "Dokument")
 				: doc->filename();
 			return text.isEmpty()
-				? u"[File: %1]"_q.arg(name)
-				: u"[File: %1] %2"_q.arg(name, text);
+				? Spark::Tr(
+					"[File: %1]",
+					"[Файл: %1]",
+					"[Datei: %1]").arg(name)
+				: Spark::Tr(
+					"[File: %1] %2",
+					"[Файл: %1] %2",
+					"[Datei: %1] %2").arg(name, text);
 		}
 	}
 	return text;
@@ -700,12 +757,20 @@ void ShowMessageShotForItems(
 			});
 		}
 
-		box->setTitle(rpl::single(u"Message Shot"_q));
+		box->setTitle(Spark::TrValue(
+			"Message Shot",
+			"Снимок сообщения",
+			"Nachrichten-Screenshot"));
 		box->setWidth(st::boxWideWidth);
 
 		const auto layout = box->verticalLayout();
 		::Ui::AddSkip(layout);
-		::Ui::AddSubsectionTitle(layout, rpl::single(u"Card Preview"_q));
+		::Ui::AddSubsectionTitle(
+			layout,
+			Spark::TrValue(
+				"Card Preview",
+				"Предпросмотр карточки",
+				"Kartenvorschau"));
 
 		const auto previewWidget = box->addRow(
 			object_ptr<::Ui::RpWidget>(box),
@@ -756,7 +821,12 @@ void ShowMessageShotForItems(
 		});
 
 		::Ui::AddSkip(layout);
-		::Ui::AddSubsectionTitle(layout, rpl::single(u"Card Style"_q));
+		::Ui::AddSubsectionTitle(
+			layout,
+			Spark::TrValue(
+				"Card Style",
+				"Стиль карточки",
+				"Kartenstil"));
 
 		const auto styleGroup = std::make_shared<::Ui::RadioenumGroup<ShotStyle>>(
 			state->style);
@@ -770,9 +840,24 @@ void ShowMessageShotForItems(
 					st::defaultCheckbox),
 				st::boxRowPadding);
 		};
-		addStyleRadio(ShotStyle::MidnightAurora, u"Midnight Aurora"_q);
-		addStyleRadio(ShotStyle::TelegramTheme, u"Telegram Theme"_q);
-		addStyleRadio(ShotStyle::MinimalSlate, u"Minimal Slate"_q);
+		addStyleRadio(
+			ShotStyle::MidnightAurora,
+			Spark::Tr(
+				"Midnight Aurora",
+				"Полуночное сияние",
+				"Mitternachts-Aurora"));
+		addStyleRadio(
+			ShotStyle::TelegramTheme,
+			Spark::Tr(
+				"Telegram Theme",
+				"Тема Telegram",
+				"Telegram-Design"));
+		addStyleRadio(
+			ShotStyle::MinimalSlate,
+			Spark::Tr(
+				"Minimal Slate",
+				"Минимализм (светлый)",
+				"Schlichtes Schiefergrau"));
 
 		styleGroup->setChangedCallback([=](ShotStyle next) {
 			state->style = next;
@@ -780,12 +865,20 @@ void ShowMessageShotForItems(
 		});
 
 		::Ui::AddSkip(layout);
-		::Ui::AddSubsectionTitle(layout, rpl::single(u"Card Options"_q));
+		::Ui::AddSubsectionTitle(
+			layout,
+			Spark::TrValue(
+				"Card Options",
+				"Параметры карточки",
+				"Kartenoptionen"));
 
 		const auto senderToggle = box->addRow(
 			object_ptr<::Ui::Checkbox>(
 				box,
-				u"Show Sender & Avatar"_q,
+				Spark::Tr(
+					"Show Sender & Avatar",
+					"Показывать отправителя и аватар",
+					"Absender & Avatar anzeigen"),
 				state->showSenderAndAvatar,
 				st::defaultCheckbox),
 			st::boxRowPadding);
@@ -798,7 +891,10 @@ void ShowMessageShotForItems(
 		const auto timeToggle = box->addRow(
 			object_ptr<::Ui::Checkbox>(
 				box,
-				u"Show Timestamp"_q,
+				Spark::Tr(
+					"Show Timestamp",
+					"Показывать время",
+					"Zeitstempel anzeigen"),
 				state->showTimestamp,
 				st::defaultCheckbox),
 			st::boxRowPadding);
@@ -810,38 +906,66 @@ void ShowMessageShotForItems(
 
 		rebuildRender();
 
-		box->addLeftButton(rpl::single(u"Copy Image"_q), [=] {
-			rebuildRender();
-			if (state->rendered.isNull()) {
-				return;
-			}
-			QGuiApplication::clipboard()->setImage(state->rendered);
-			box->showToast(u"Message shot copied to clipboard."_q);
-		});
+		box->addLeftButton(
+			Spark::TrValue(
+				"Copy Image",
+				"Копировать изображение",
+				"Bild kopieren"),
+			[=] {
+				rebuildRender();
+				if (state->rendered.isNull()) {
+					return;
+				}
+				QGuiApplication::clipboard()->setImage(state->rendered);
+				box->showToast(Spark::Tr(
+					"Message shot copied to clipboard.",
+					"Снимок сообщения скопирован в буфер обмена.",
+					"Nachrichten-Screenshot in Zwischenablage kopiert."));
+			});
 
-		box->addButton(rpl::single(u"Save PNG..."_q), [=] {
-			rebuildRender();
-			::FileDialog::GetWritePath(
-				QPointer<QWidget>(box.get()),
-				u"Save Message Shot"_q,
-				u"PNG Image (*.png);;"_q + ::FileDialog::AllFilesFilter(),
-				filedialogDefaultName(u"spark_message_shot"_q, u".png"_q),
-				crl::guard(box, [=](QString &&path) {
-					if (path.isEmpty()) {
-						return;
-					}
-					if (state->rendered.save(path, "PNG")) {
-						box->showToast(u"Saved message shot to %1."_q.arg(
-							QFileInfo(path).fileName()));
-					} else {
-						box->showToast(u"Failed to save PNG image."_q);
-					}
-				}));
-		});
+		box->addButton(
+			Spark::TrValue(
+				"Save PNG...",
+				"Сохранить PNG...",
+				"PNG speichern..."),
+			[=] {
+				rebuildRender();
+				::FileDialog::GetWritePath(
+					QPointer<QWidget>(box.get()),
+					Spark::Tr(
+						"Save Message Shot",
+						"Сохранить снимок сообщения",
+						"Nachrichten-Screenshot speichern"),
+					Spark::Tr(
+						"PNG Image (*.png);;",
+						"Изображение PNG (*.png);;",
+						"PNG-Bild (*.png);;")
+						+ ::FileDialog::AllFilesFilter(),
+					filedialogDefaultName(u"spark_message_shot"_q, u".png"_q),
+					crl::guard(box, [=](QString &&path) {
+						if (path.isEmpty()) {
+							return;
+						}
+						if (state->rendered.save(path, "PNG")) {
+							box->showToast(Spark::Tr(
+								"Saved message shot to %1.",
+								"Снимок сообщения сохранён в %1.",
+								"Nachrichten-Screenshot unter %1 gespeichert.")
+								.arg(QFileInfo(path).fileName()));
+						} else {
+							box->showToast(Spark::Tr(
+								"Failed to save PNG image.",
+								"Не удалось сохранить изображение PNG.",
+								"PNG-Bild konnte nicht gespeichert werden."));
+						}
+					}));
+			});
 
-		box->addButton(rpl::single(u"Close"_q), [=] {
-			box->closeBox();
-		});
+		box->addButton(
+			Spark::TrValue("Close", "Закрыть", "Schließen"),
+			[=] {
+				box->closeBox();
+			});
 	});
 
 	controller->show(std::move(box), ::Ui::LayerOption::KeepOther);
@@ -854,7 +978,10 @@ void ShowLocalBookmarksBox(
 	const auto weakController = base::make_weak(controller.get());
 
 	auto box = Box([=](not_null<::Ui::GenericBox*> box) {
-		box->setTitle(rpl::single(u"Local Bookmarks"_q));
+		box->setTitle(Spark::TrValue(
+			"Local Bookmarks",
+			"Локальные закладки",
+			"Lokale Lesezeichen"));
 		box->setWidth(st::boxWideWidth);
 
 		const auto searchField = box->addRow(
@@ -862,7 +989,10 @@ void ShowLocalBookmarksBox(
 				box,
 				st::defaultInputField,
 				::Ui::InputField::Mode::SingleLine,
-				rpl::single(u"Search bookmarks..."_q)),
+				Spark::TrValue(
+					"Search bookmarks...",
+					"Поиск по закладкам...",
+					"Lesezeichen durchsuchen...")),
 			st::boxRowPadding);
 		box->setFocusCallback([=] {
 			searchField->setFocusFast();
@@ -881,8 +1011,10 @@ void ShowLocalBookmarksBox(
 			const auto peer = ctrl->session().data().peerLoaded(
 				ToTdPeerId(entry.peerId));
 			if (!peer) {
-				box->showToast(
-					u"Chat is not loaded in this session yet."_q);
+				box->showToast(Spark::Tr(
+					"Chat is not loaded in this session yet.",
+					"Чат ещё не загружен в этой сессии.",
+					"Chat ist in dieser Sitzung noch nicht geladen."));
 				return;
 			}
 			ctrl->showPeerHistory(
@@ -902,8 +1034,14 @@ void ShowLocalBookmarksBox(
 					object_ptr<::Ui::FlatLabel>(
 						listLayout,
 						query.isEmpty()
-							? u"No local bookmarks saved for this account."_q
-							: u"No bookmarks match your search."_q,
+							? Spark::Tr(
+								"No local bookmarks saved for this account.",
+								"Для этого аккаунта нет сохранённых локальных закладок.",
+								"Für dieses Konto sind keine lokalen Lesezeichen gespeichert.")
+							: Spark::Tr(
+								"No bookmarks match your search.",
+								"Нет закладок, подходящих под запрос.",
+								"Keine Lesezeichen entsprechen deiner Suche."),
 						st::boxLabel),
 					st::boxRowPadding);
 			} else {
@@ -914,7 +1052,10 @@ void ShowLocalBookmarksBox(
 						? entry.senderName
 						: u"%1 · %2"_q.arg(entry.senderName, entry.peerName);
 					if (title.isEmpty()) {
-						title = u"Chat %1"_q.arg(entry.peerId);
+						title = Spark::Tr(
+							"Chat %1",
+							"Чат %1",
+							"Chat %1").arg(entry.peerId);
 					}
 					const auto dateLabel = FormatLocalTimestamp(entry.msgDate);
 					const auto row = ::Settings::AddButtonWithLabel(
@@ -937,26 +1078,41 @@ void ShowLocalBookmarksBox(
 							st::popupMenuWithIcons);
 						menu->deleteOnHide(true);
 						menu->addAction(
-							u"Jump to Message"_q,
+							Spark::Tr(
+								"Jump to Message",
+								"Перейти к сообщению",
+								"Zur Nachricht springen"),
 							[=] { jumpToBookmark(entry); },
 							&st::menuIconShowInChat);
 						menu->addAction(
-							u"Copy Text"_q,
+							Spark::Tr(
+								"Copy Text",
+								"Копировать текст",
+								"Text kopieren"),
 							[=] {
 								QGuiApplication::clipboard()->setText(
 									entry.textPreview);
-								box->showToast(u"Bookmark text copied."_q);
+								box->showToast(Spark::Tr(
+									"Bookmark text copied.",
+									"Текст закладки скопирован.",
+									"Lesezeichentext kopiert."));
 							},
 							&st::menuIconCopy);
 						menu->addAction(
-							u"Remove Bookmark"_q,
+							Spark::Tr(
+								"Remove Bookmark",
+								"Удалить закладку",
+								"Lesezeichen entfernen"),
 							[=] {
 								PowerTools::removeBookmark(
 									accountId,
 									entry.peerId,
 									entry.msgId);
 								(*rebuildList)();
-								box->showToast(u"Bookmark removed."_q);
+								box->showToast(Spark::Tr(
+									"Bookmark removed.",
+									"Закладка удалена.",
+									"Lesezeichen entfernt."));
 							},
 							&st::menuIconDelete);
 						menu->popup(::Ui::PopupMenu::ConstrainToParentScreen(
@@ -992,9 +1148,11 @@ void ShowLocalBookmarksBox(
 		}, box->lifetime());
 
 		(*rebuildList)();
-		box->addButton(rpl::single(u"Close"_q), [=] {
-			box->closeBox();
-		});
+		box->addButton(
+			Spark::TrValue("Close", "Закрыть", "Schließen"),
+			[=] {
+				box->closeBox();
+			});
 	});
 
 	controller->show(std::move(box), ::Ui::LayerOption::KeepOther);
@@ -1010,7 +1168,10 @@ void ShowPeerStickyNoteBox(
 	const auto initialNote = PowerTools::peerNote(accountId, peerId);
 
 	auto box = Box([=](not_null<::Ui::GenericBox*> box) {
-		box->setTitle(rpl::single(u"Sticky Note · %1"_q.arg(peerName)));
+		box->setTitle(rpl::single(Spark::Tr(
+			"Sticky Note · %1",
+			"Заметка · %1",
+			"Haftnotiz · %1").arg(peerName)));
 		box->setWidth(st::boxWideWidth);
 
 		const auto noteField = box->addRow(
@@ -1018,7 +1179,10 @@ void ShowPeerStickyNoteBox(
 				box,
 				st::defaultInputField,
 				::Ui::InputField::Mode::MultiLine,
-				rpl::single(u"Write a private local note for this chat..."_q),
+				Spark::TrValue(
+					"Write a private local note for this chat...",
+					"Напишите личную локальную заметку для этого чата...",
+					"Private lokale Notiz für diesen Chat schreiben..."),
 				initialNote),
 			st::boxRowPadding);
 		noteField->setMinHeight(120);
@@ -1030,29 +1194,50 @@ void ShowPeerStickyNoteBox(
 		::Ui::AddSkip(box->verticalLayout());
 		::Ui::AddDividerText(
 			box->verticalLayout(),
-			rpl::single(
-				u"Local-only privacy note: stored strictly in Spark's local "
-				u"database on this device and never sent to Telegram."_q));
+			Spark::TrValue(
+				"Local-only privacy note: stored strictly in Spark's local "
+				"database on this device and never sent to Telegram.",
+				"Только локальная приватная заметка: хранится исключительно "
+				"в локальной базе Spark на этом устройстве и никогда не "
+				"отправляется в Telegram.",
+				"Nur lokale Datenschutznotiz: Wird ausschließlich in Sparks "
+				"lokaler Datenbank auf diesem Gerät gespeichert und niemals an "
+				"Telegram gesendet."));
 
-		box->addLeftButton(rpl::single(u"Clear"_q), [=] {
-			noteField->clear();
-			PowerTools::setPeerNote(accountId, peerId, QString());
-			box->showToast(u"Sticky note cleared."_q);
-			box->closeBox();
-		});
+		box->addLeftButton(
+			Spark::TrValue("Clear", "Очистить", "Leeren"),
+			[=] {
+				noteField->clear();
+				PowerTools::setPeerNote(accountId, peerId, QString());
+				box->showToast(Spark::Tr(
+					"Sticky note cleared.",
+					"Заметка очищена.",
+					"Haftnotiz geleert."));
+				box->closeBox();
+			});
 
-		box->addButton(rpl::single(u"Save"_q), [=] {
-			const auto note = noteField->getLastText().trimmed();
-			PowerTools::setPeerNote(accountId, peerId, note);
-			box->showToast(note.isEmpty()
-				? u"Sticky note cleared."_q
-				: u"Sticky note saved locally."_q);
-			box->closeBox();
-		});
+		box->addButton(
+			Spark::TrValue("Save", "Сохранить", "Speichern"),
+			[=] {
+				const auto note = noteField->getLastText().trimmed();
+				PowerTools::setPeerNote(accountId, peerId, note);
+				box->showToast(note.isEmpty()
+					? Spark::Tr(
+						"Sticky note cleared.",
+						"Заметка очищена.",
+						"Haftnotiz geleert.")
+					: Spark::Tr(
+						"Sticky note saved locally.",
+						"Заметка сохранена локально.",
+						"Haftnotiz lokal gespeichert."));
+				box->closeBox();
+			});
 
-		box->addButton(rpl::single(u"Cancel"_q), [=] {
-			box->closeBox();
-		});
+		box->addButton(
+			Spark::TrValue("Cancel", "Отмена", "Abbrechen"),
+			[=] {
+				box->closeBox();
+			});
 	});
 
 	controller->show(std::move(box), ::Ui::LayerOption::KeepOther);
@@ -1069,16 +1254,24 @@ void ShowRemindMeBox(
 	const auto peerName = peer->name();
 	auto previewText = item->originalText().text.trimmed().left(160);
 	if (previewText.isEmpty()) {
-		previewText = u"[Media message]"_q;
+		previewText = Spark::Tr(
+			"[Media message]",
+			"[Медиасообщение]",
+			"[Mediennachricht]");
 	}
 
 	auto box = Box([=](not_null<::Ui::GenericBox*> box) {
-		box->setTitle(rpl::single(u"Remind Me"_q));
+		box->setTitle(Spark::TrValue("Remind Me", "Напомнить", "Erinnern"));
 		box->setWidth(st::boxWideWidth);
 
 		const auto layout = box->verticalLayout();
 		::Ui::AddSkip(layout);
-		::Ui::AddSubsectionTitle(layout, rpl::single(u"Quick Presets"_q));
+		::Ui::AddSubsectionTitle(
+			layout,
+			Spark::TrValue(
+				"Quick Presets",
+				"Быстрый выбор",
+				"Schnellauswahl"));
 
 		const auto pendingLayout = std::make_shared<::Ui::VerticalLayout*>(
 			nullptr);
@@ -1094,7 +1287,10 @@ void ShowRemindMeBox(
 			entry.remindAt = remindAtUnix;
 			entry.fired = false;
 			(void)PowerTools::addReminder(entry);
-			box->showToast(u"Reminder set: %1."_q.arg(label));
+			box->showToast(Spark::Tr(
+				"Reminder set: %1.",
+				"Напоминание установлено: %1.",
+				"Erinnerung festgelegt: %1.").arg(label));
 			if (*refreshPending) {
 				(*refreshPending)();
 			}
@@ -1102,63 +1298,100 @@ void ShowRemindMeBox(
 
 		::Settings::AddButtonWithIcon(
 			layout,
-			rpl::single(u"In 15 minutes"_q),
+			Spark::TrValue(
+				"In 15 minutes",
+				"Через 15 минут",
+				"In 15 Minuten"),
 			st::settingsButton,
 			{ &st::menuIconReschedule }
 		)->setClickedCallback([=] {
 			scheduleAt(
 				QDateTime::currentSecsSinceEpoch() + 15 * 60,
-				u"in 15 minutes"_q);
+				Spark::Tr(
+					"in 15 minutes",
+					"через 15 минут",
+					"in 15 Minuten"));
 		});
 
 		::Settings::AddButtonWithIcon(
 			layout,
-			rpl::single(u"In 1 hour"_q),
+			Spark::TrValue(
+				"In 1 hour",
+				"Через 1 час",
+				"In 1 Stunde"),
 			st::settingsButton,
 			{ &st::menuIconReschedule }
 		)->setClickedCallback([=] {
 			scheduleAt(
 				QDateTime::currentSecsSinceEpoch() + 60 * 60,
-				u"in 1 hour"_q);
+				Spark::Tr(
+					"in 1 hour",
+					"через 1 час",
+					"in 1 Stunde"));
 		});
 
 		::Settings::AddButtonWithIcon(
 			layout,
-			rpl::single(u"In 3 hours"_q),
+			Spark::TrValue(
+				"In 3 hours",
+				"Через 3 часа",
+				"In 3 Stunden"),
 			st::settingsButton,
 			{ &st::menuIconReschedule }
 		)->setClickedCallback([=] {
 			scheduleAt(
 				QDateTime::currentSecsSinceEpoch() + 3 * 3600,
-				u"in 3 hours"_q);
+				Spark::Tr(
+					"in 3 hours",
+					"через 3 часа",
+					"in 3 Stunden"));
 		});
 
 		::Settings::AddButtonWithIcon(
 			layout,
-			rpl::single(u"Tomorrow at 09:00"_q),
+			Spark::TrValue(
+				"Tomorrow at 09:00",
+				"Завтра в 09:00",
+				"Morgen um 09:00"),
 			st::settingsButton,
 			{ &st::menuIconReschedule }
 		)->setClickedCallback([=] {
 			const auto tomorrow = QDateTime(
 				QDate::currentDate().addDays(1),
 				QTime(9, 0));
-			scheduleAt(tomorrow.toSecsSinceEpoch(), u"tomorrow at 09:00"_q);
+			scheduleAt(
+				tomorrow.toSecsSinceEpoch(),
+				Spark::Tr(
+					"tomorrow at 09:00",
+					"завтра в 09:00",
+					"morgen um 09:00"));
 		});
 
 		::Ui::AddSkip(layout);
-		::Ui::AddSubsectionTitle(layout, rpl::single(u"Custom Delay"_q));
+		::Ui::AddSubsectionTitle(
+			layout,
+			Spark::TrValue(
+				"Custom Delay",
+				"Свой интервал",
+				"Benutzerdefinierte Verzögerung"));
 
 		const auto minutesField = box->addRow(
 			object_ptr<::Ui::InputField>(
 				box,
 				st::defaultInputField,
 				::Ui::InputField::Mode::SingleLine,
-				rpl::single(u"Minutes from now (e.g. 45)..."_q)),
+				Spark::TrValue(
+					"Minutes from now (e.g. 45)...",
+					"Через сколько минут (напр. 45)...",
+					"Minuten ab jetzt (z. B. 45)...")),
 			st::boxRowPadding);
 
 		::Settings::AddButtonWithIcon(
 			layout,
-			rpl::single(u"Set Custom Reminder"_q),
+			Spark::TrValue(
+				"Set Custom Reminder",
+				"Установить своё напоминание",
+				"Eigene Erinnerung festlegen"),
 			st::settingsButtonLight,
 			{ &st::menuIconAdd }
 		)->setClickedCallback([=] {
@@ -1166,19 +1399,28 @@ void ShowRemindMeBox(
 			const auto mins = minutesField->getLastText().trimmed().toLongLong(&ok);
 			if (!ok || mins <= 0 || mins > 525600) {
 				minutesField->showError();
-				box->showToast(u"Enter a valid positive number of minutes."_q);
+				box->showToast(Spark::Tr(
+					"Enter a valid positive number of minutes.",
+					"Введите положительное число минут.",
+					"Gib eine gültige positive Minutenzahl ein."));
 				return;
 			}
 			minutesField->clear();
 			scheduleAt(
 				QDateTime::currentSecsSinceEpoch() + mins * 60,
-				u"in %1 min"_q.arg(mins));
+				Spark::Tr(
+					"in %1 min",
+					"через %1 мин",
+					"in %1 Min.").arg(mins));
 		});
 
 		::Ui::AddSkip(layout);
 		::Ui::AddSubsectionTitle(
 			layout,
-			rpl::single(u"Pending Reminders (Click to Cancel)"_q));
+			Spark::TrValue(
+				"Pending Reminders (Click to Cancel)",
+				"Ожидающие напоминания (нажмите для отмены)",
+				"Ausstehende Erinnerungen (zum Abbrechen klicken)"));
 
 		*pendingLayout = box->addRow(
 			object_ptr<::Ui::VerticalLayout>(box),
@@ -1195,13 +1437,16 @@ void ShowRemindMeBox(
 				list->add(
 					object_ptr<::Ui::FlatLabel>(
 						list,
-						u"No pending reminders."_q,
+						Spark::Tr(
+							"No pending reminders.",
+							"Нет ожидающих напоминаний.",
+							"Keine ausstehenden Erinnerungen."),
 						st::boxLabel),
 					st::boxRowPadding);
 			} else {
 				for (const auto &r : entries) {
 					const auto label = r.peerName.isEmpty()
-						? u"Chat %1"_q.arg(r.peerId)
+						? Spark::Tr("Chat %1", "Чат %1", "Chat %1").arg(r.peerId)
 						: r.peerName;
 					const auto row = ::Settings::AddButtonWithLabel(
 						list,
@@ -1210,7 +1455,10 @@ void ShowRemindMeBox(
 						st::settingsButtonNoIcon);
 					row->setClickedCallback([=] {
 						PowerTools::removeReminder(r.id);
-						box->showToast(u"Reminder cancelled."_q);
+						box->showToast(Spark::Tr(
+							"Reminder cancelled.",
+							"Напоминание отменено.",
+							"Erinnerung abgebrochen."));
 						(*refreshPending)();
 					});
 					if (!r.previewText.isEmpty()) {
@@ -1229,9 +1477,11 @@ void ShowRemindMeBox(
 		};
 
 		(*refreshPending)();
-		box->addButton(rpl::single(u"Close"_q), [=] {
-			box->closeBox();
-		});
+		box->addButton(
+			Spark::TrValue("Close", "Закрыть", "Schließen"),
+			[=] {
+				box->closeBox();
+			});
 	});
 
 	controller->show(std::move(box), ::Ui::LayerOption::KeepOther);
@@ -1243,16 +1493,27 @@ void ShowSpamAndShadowbanBox(
 	const auto accountId = AccountIdForController(controller);
 
 	auto box = Box([=](not_null<::Ui::GenericBox*> box) {
-		box->setTitle(rpl::single(u"Spam Filters & Shadowban"_q));
+		box->setTitle(Spark::TrValue(
+			"Spam Filters & Shadowban",
+			"Спам-фильтры и теневой бан",
+			"Spamfilter & Shadowban"));
 		box->setWidth(st::boxWideWidth);
 
 		const auto layout = box->verticalLayout();
 		::Ui::AddSkip(layout);
-		::Ui::AddSubsectionTitle(layout, rpl::single(u"Local Protection"_q));
+		::Ui::AddSubsectionTitle(
+			layout,
+			Spark::TrValue(
+				"Local Protection",
+				"Локальная защита",
+				"Lokaler Schutz"));
 
 		const auto spamToggle = ::Settings::AddButtonWithIcon(
 			layout,
-			rpl::single(u"Enable Keyword & Regex Spam Filter"_q),
+			Spark::TrValue(
+				"Enable Keyword & Regex Spam Filter",
+				"Включить спам-фильтр по словам и Regex",
+				"Schlüsselwort- & Regex-Spamfilter aktivieren"),
 			st::settingsButtonNoIcon);
 		spamToggle->toggleOn(rpl::single(PowerTools::spamFilterEnabled()));
 		spamToggle->toggledChanges(
@@ -1262,7 +1523,10 @@ void ShowSpamAndShadowbanBox(
 
 		const auto shadowToggle = ::Settings::AddButtonWithIcon(
 			layout,
-			rpl::single(u"Enable Local Peer Shadowban"_q),
+			Spark::TrValue(
+				"Enable Local Peer Shadowban",
+				"Включить локальный теневой бан собеседников",
+				"Lokalen Peer-Shadowban aktivieren"),
 			st::settingsButtonNoIcon);
 		shadowToggle->toggleOn(rpl::single(PowerTools::shadowbanEnabled()));
 		shadowToggle->toggledChanges(
@@ -1271,20 +1535,31 @@ void ShowSpamAndShadowbanBox(
 		}, shadowToggle->lifetime());
 
 		::Ui::AddSkip(layout);
-		::Ui::AddSubsectionTitle(layout, rpl::single(u"Add Spam Rule"_q));
+		::Ui::AddSubsectionTitle(
+			layout,
+			Spark::TrValue(
+				"Add Spam Rule",
+				"Добавить правило спама",
+				"Spamregel hinzufügen"));
 
 		const auto patternField = box->addRow(
 			object_ptr<::Ui::InputField>(
 				box,
 				st::defaultInputField,
 				::Ui::InputField::Mode::SingleLine,
-				rpl::single(u"Keyword or QRegularExpression pattern..."_q)),
+				Spark::TrValue(
+					"Keyword or QRegularExpression pattern...",
+					"Ключевое слово или шаблон QRegularExpression...",
+					"Schlüsselwort oder QRegularExpression-Muster...")),
 			st::boxRowPadding);
 
 		const auto regexCheckbox = box->addRow(
 			object_ptr<::Ui::Checkbox>(
 				box,
-				u"Regular Expression (Regex)"_q,
+				Spark::Tr(
+					"Regular Expression (Regex)",
+					"Регулярное выражение (Regex)",
+					"Regulärer Ausdruck (Regex)"),
 				false,
 				st::defaultCheckbox),
 			st::boxRowPadding);
@@ -1295,14 +1570,20 @@ void ShowSpamAndShadowbanBox(
 
 		::Settings::AddButtonWithIcon(
 			layout,
-			rpl::single(u"Add Filter Rule"_q),
+			Spark::TrValue(
+				"Add Filter Rule",
+				"Добавить правило фильтра",
+				"Filterregel hinzufügen"),
 			st::settingsButtonLight,
 			{ &st::menuIconAdd }
 		)->setClickedCallback([=] {
 			const auto pattern = patternField->getLastText().trimmed();
 			if (pattern.isEmpty()) {
 				patternField->showError();
-				box->showToast(u"Enter a keyword or regex pattern."_q);
+				box->showToast(Spark::Tr(
+					"Enter a keyword or regex pattern.",
+					"Введите ключевое слово или шаблон Regex.",
+					"Gib ein Schlüsselwort oder Regex-Muster ein."));
 				return;
 			}
 			QString err;
@@ -1312,19 +1593,30 @@ void ShowSpamAndShadowbanBox(
 					&err)) {
 				patternField->showError();
 				box->showToast(err.isEmpty()
-					? u"Invalid spam filter rule."_q
+					? Spark::Tr(
+						"Invalid spam filter rule.",
+						"Некорректное правило спам-фильтра.",
+						"Ungültige Spamfilter-Regel.")
 					: err);
 				return;
 			}
 			patternField->clear();
-			box->showToast(u"Spam filter rule added."_q);
+			box->showToast(Spark::Tr(
+				"Spam filter rule added.",
+				"Правило спам-фильтра добавлено.",
+				"Spamfilter-Regel hinzugefügt."));
 			if (*rebuildAll) {
 				(*rebuildAll)();
 			}
 		});
 
 		::Ui::AddSkip(layout);
-		::Ui::AddSubsectionTitle(layout, rpl::single(u"Active Spam Rules"_q));
+		::Ui::AddSubsectionTitle(
+			layout,
+			Spark::TrValue(
+				"Active Spam Rules",
+				"Активные правила спама",
+				"Aktive Spamregeln"));
 		*rulesLayout = box->addRow(
 			object_ptr<::Ui::VerticalLayout>(box),
 			QMargins());
@@ -1332,7 +1624,10 @@ void ShowSpamAndShadowbanBox(
 		::Ui::AddSkip(layout);
 		::Ui::AddSubsectionTitle(
 			layout,
-			rpl::single(u"Shadowbanned Peers (Click to Unban)"_q));
+			Spark::TrValue(
+				"Shadowbanned Peers (Click to Unban)",
+				"Скрытые собеседники (нажмите для снятия)",
+				"Shadowban-Peers (zum Aufheben klicken)"));
 		*shadowLayout = box->addRow(
 			object_ptr<::Ui::VerticalLayout>(box),
 			QMargins());
@@ -1345,18 +1640,28 @@ void ShowSpamAndShadowbanBox(
 					rl->add(
 						object_ptr<::Ui::FlatLabel>(
 							rl,
-							u"No spam filter rules configured."_q,
+							Spark::Tr(
+								"No spam filter rules configured.",
+								"Правила спам-фильтра не настроены.",
+								"Keine Spamfilter-Regeln konfiguriert."),
 							st::boxLabel),
 						st::boxRowPadding);
 				} else {
 					for (const auto &rule : rules) {
 						const auto title = u"%1 %2"_q.arg(
-							rule.isRegex ? u"[Regex]"_q : u"[Keyword]"_q,
+							rule.isRegex
+								? Spark::Tr("[Regex]", "[Regex]", "[Regex]")
+								: Spark::Tr(
+									"[Keyword]",
+									"[Слово]",
+									"[Schlüsselwort]"),
 							rule.pattern);
 						const auto row = ::Settings::AddButtonWithLabel(
 							rl,
 							rpl::single(title),
-							rpl::single(rule.enabled ? u"Active"_q : u"Paused"_q),
+							rpl::single(rule.enabled
+								? Spark::Tr("Active", "Активно", "Aktiv")
+								: Spark::Tr("Paused", "Пауза", "Pausiert")),
 							st::settingsButtonNoIcon);
 						const auto [toggle, view] = ::Settings::AddSeparatedToggle(
 							row,
@@ -1369,7 +1674,10 @@ void ShowSpamAndShadowbanBox(
 						}, toggle->lifetime());
 						row->setClickedCallback([=] {
 							PowerTools::removeSpamFilter(rule.id);
-							box->showToast(u"Removed spam rule."_q);
+							box->showToast(Spark::Tr(
+								"Removed spam rule.",
+								"Правило спам-фильтра удалено.",
+								"Spamregel entfernt."));
 							(*rebuildAll)();
 						});
 						row->events(
@@ -1385,7 +1693,15 @@ void ShowSpamAndShadowbanBox(
 								st::popupMenuWithIcons);
 							menu->deleteOnHide(true);
 							menu->addAction(
-								rule.enabled ? u"Pause Rule"_q : u"Enable Rule"_q,
+								rule.enabled
+									? Spark::Tr(
+										"Pause Rule",
+										"Приостановить правило",
+										"Regel pausieren")
+									: Spark::Tr(
+										"Enable Rule",
+										"Включить правило",
+										"Regel aktivieren"),
 								[=] {
 									PowerTools::setSpamFilterRuleEnabled(
 										rule.id,
@@ -1394,7 +1710,10 @@ void ShowSpamAndShadowbanBox(
 								},
 								&st::menuIconEdit);
 							menu->addAction(
-								u"Delete Rule"_q,
+								Spark::Tr(
+									"Delete Rule",
+									"Удалить правило",
+									"Regel löschen"),
 								[=] {
 									PowerTools::removeSpamFilter(rule.id);
 									(*rebuildAll)();
@@ -1418,26 +1737,38 @@ void ShowSpamAndShadowbanBox(
 					sl->add(
 						object_ptr<::Ui::FlatLabel>(
 							sl,
-							u"No shadowbanned peers for this account."_q,
+							Spark::Tr(
+								"No shadowbanned peers for this account.",
+								"Для этого аккаунта нет скрытых собеседников.",
+								"Keine Shadowban-Peers für dieses Konto."),
 							st::boxLabel),
 						st::boxRowPadding);
 				} else {
 					for (const auto &entry : banned) {
 						const auto name = entry.label.isEmpty()
-							? u"Peer %1"_q.arg(entry.peerId)
+							? Spark::Tr(
+								"Peer %1",
+								"Собеседник %1",
+								"Peer %1").arg(entry.peerId)
 							: entry.label;
 						const auto row = ::Settings::AddButtonWithLabel(
 							sl,
 							rpl::single(name),
-							rpl::single(u"Unban"_q),
+							rpl::single(Spark::Tr(
+								"Unban",
+								"Снять",
+								"Aufheben")),
 							st::settingsButtonNoIcon);
 						row->setClickedCallback([=] {
 							PowerTools::setPeerShadowbanned(
 								accountId,
 								entry.peerId,
 								false);
-							box->showToast(u"Removed local shadowban for %1."_q.arg(
-								name));
+							box->showToast(Spark::Tr(
+								"Removed local shadowban for %1.",
+								"Локальный теневой бан для %1 снят.",
+								"Lokalen Shadowban für %1 aufgehoben.")
+								.arg(name));
 							(*rebuildAll)();
 						});
 					}
@@ -1456,9 +1787,11 @@ void ShowSpamAndShadowbanBox(
 		}, box->lifetime());
 
 		(*rebuildAll)();
-		box->addButton(rpl::single(u"Close"_q), [=] {
-			box->closeBox();
-		});
+		box->addButton(
+			Spark::TrValue("Close", "Закрыть", "Schließen"),
+			[=] {
+				box->closeBox();
+			});
 	});
 
 	controller->show(std::move(box), ::Ui::LayerOption::KeepOther);
@@ -1474,7 +1807,10 @@ void ShowMathEvaluatorBox(
 
 	auto box = Box([=](not_null<::Ui::GenericBox*> box) {
 		const auto state = box->lifetime().make_state<MathState>();
-		box->setTitle(rpl::single(u"Math & Expression Evaluator"_q));
+		box->setTitle(Spark::TrValue(
+			"Math & Expression Evaluator",
+			"Калькулятор выражений",
+			"Mathe- & Ausdrucksrechner"));
 		box->setWidth(st::boxWideWidth);
 
 		const auto exprField = box->addRow(
@@ -1482,18 +1818,26 @@ void ShowMathEvaluatorBox(
 				box,
 				st::defaultInputField,
 				::Ui::InputField::Mode::SingleLine,
-				rpl::single(u"Expression (e.g. (12 + 8) * 3, sqrt(144), 2^10)..."_q),
+				Spark::TrValue(
+					"Expression (e.g. (12 + 8) * 3, sqrt(144), 2^10)...",
+					"Выражение (напр. (12 + 8) * 3, sqrt(144), 2^10)...",
+					"Ausdruck (z. B. (12 + 8) * 3, sqrt(144), 2^10)..."),
 				initialExpr),
 			st::boxRowPadding);
 		box->setFocusCallback([=] {
 			exprField->setFocusFast();
 		});
 
+		const auto promptText = Spark::Tr(
+			"Type a math expression above.",
+			"Введите математическое выражение выше.",
+			"Gib oben einen mathematischen Ausdruck ein.");
+
 		::Ui::AddSkip(box->verticalLayout());
 		const auto resultLabel = box->addRow(
 			object_ptr<::Ui::FlatLabel>(
 				box,
-				u"Type a math expression above."_q,
+				promptText,
 				st::boxLabel),
 			st::boxRowPadding);
 		resultLabel->setSelectable(true);
@@ -1502,7 +1846,7 @@ void ShowMathEvaluatorBox(
 			const auto raw = exprField->getLastText().trimmed();
 			if (raw.isEmpty()) {
 				state->lastResult = {};
-				resultLabel->setText(u"Type a math expression above."_q);
+				resultLabel->setText(promptText);
 				return;
 			}
 			state->lastResult = PowerTools::evaluateMathExpression(raw);
@@ -1510,7 +1854,10 @@ void ShowMathEvaluatorBox(
 				resultLabel->setText(u"= %1"_q.arg(state->lastResult.formatted));
 			} else {
 				resultLabel->setText(state->lastResult.error.isEmpty()
-					? u"Invalid expression."_q
+					? Spark::Tr(
+						"Invalid expression.",
+						"Некорректное выражение.",
+						"Ungültiger Ausdruck.")
 					: state->lastResult.error);
 			}
 		};
@@ -1521,29 +1868,50 @@ void ShowMathEvaluatorBox(
 
 		evaluateNow();
 
-		box->addLeftButton(rpl::single(u"Copy Result"_q), [=] {
-			if (!state->lastResult.ok || state->lastResult.formatted.isEmpty()) {
-				box->showToast(u"No valid result to copy."_q);
-				return;
-			}
-			QGuiApplication::clipboard()->setText(state->lastResult.formatted);
-			box->showToast(u"Result copied to clipboard."_q);
-		});
-
-		if (insertCallback) {
-			box->addButton(rpl::single(u"Insert Result"_q), [=] {
+		box->addLeftButton(
+			Spark::TrValue(
+				"Copy Result",
+				"Копировать результат",
+				"Ergebnis kopieren"),
+			[=] {
 				if (!state->lastResult.ok || state->lastResult.formatted.isEmpty()) {
-					box->showToast(u"Enter a valid expression first."_q);
+					box->showToast(Spark::Tr(
+						"No valid result to copy.",
+						"Нет корректного результата для копирования.",
+						"Kein gültiges Ergebnis zum Kopieren."));
 					return;
 				}
-				insertCallback(state->lastResult.formatted);
-				box->closeBox();
+				QGuiApplication::clipboard()->setText(state->lastResult.formatted);
+				box->showToast(Spark::Tr(
+					"Result copied to clipboard.",
+					"Результат скопирован в буфер обмена.",
+					"Ergebnis in Zwischenablage kopiert."));
 			});
+
+		if (insertCallback) {
+			box->addButton(
+				Spark::TrValue(
+					"Insert Result",
+					"Вставить результат",
+					"Ergebnis einfügen"),
+				[=] {
+					if (!state->lastResult.ok || state->lastResult.formatted.isEmpty()) {
+						box->showToast(Spark::Tr(
+							"Enter a valid expression first.",
+							"Сначала введите корректное выражение.",
+							"Gib zuerst einen gültigen Ausdruck ein."));
+						return;
+					}
+					insertCallback(state->lastResult.formatted);
+					box->closeBox();
+				});
 		}
 
-		box->addButton(rpl::single(u"Close"_q), [=] {
-			box->closeBox();
-		});
+		box->addButton(
+			Spark::TrValue("Close", "Закрыть", "Schließen"),
+			[=] {
+				box->closeBox();
+			});
 	});
 
 	controller->show(std::move(box), ::Ui::LayerOption::KeepOther);
@@ -1554,7 +1922,10 @@ void ShowDeviceModelBox(
 	const auto initialModel = Core::App().settings().customDeviceModel();
 
 	auto box = Box([=](not_null<::Ui::GenericBox*> box) {
-		box->setTitle(rpl::single(u"Custom Device Model"_q));
+		box->setTitle(Spark::TrValue(
+			"Custom Device Model",
+			"Своя модель устройства",
+			"Benutzerdefiniertes Gerätemodell"));
 		box->setWidth(st::boxWideWidth);
 
 		const auto modelField = box->addRow(
@@ -1562,7 +1933,10 @@ void ShowDeviceModelBox(
 				box,
 				st::defaultInputField,
 				::Ui::InputField::Mode::SingleLine,
-				rpl::single(u"Device model (empty = system default)..."_q),
+				Spark::TrValue(
+					"Device model (empty = system default)...",
+					"Модель устройства (пусто = по умолчанию)...",
+					"Gerätemodell (leer = Systemstandard)..."),
 				initialModel),
 			st::boxRowPadding);
 		box->setFocusCallback([=] {
@@ -1571,7 +1945,9 @@ void ShowDeviceModelBox(
 
 		const auto layout = box->verticalLayout();
 		::Ui::AddSkip(layout);
-		::Ui::AddSubsectionTitle(layout, rpl::single(u"Presets"_q));
+		::Ui::AddSubsectionTitle(
+			layout,
+			Spark::TrValue("Presets", "Шаблоны", "Vorlagen"));
 
 		::Settings::AddButtonWithIcon(
 			layout,
@@ -1591,7 +1967,10 @@ void ShowDeviceModelBox(
 
 		::Settings::AddButtonWithIcon(
 			layout,
-			rpl::single(u"Reset to System Default"_q),
+			Spark::TrValue(
+				"Reset to System Default",
+				"Сбросить на системную по умолчанию",
+				"Auf Systemstandard zurücksetzen"),
 			st::settingsButton,
 			{ &st::menuIconRestore }
 		)->setClickedCallback([=] {
@@ -1601,22 +1980,36 @@ void ShowDeviceModelBox(
 		::Ui::AddSkip(layout);
 		::Ui::AddDividerText(
 			layout,
-			rpl::single(
-				u"Saved immediately to client settings. Active sessions keep "
-				u"their reported device model until reconnect or a new login."_q));
+			Spark::TrValue(
+				"Saved immediately to client settings. Active sessions keep "
+				"their reported device model until reconnect or a new login.",
+				"Сохраняется сразу в настройках клиента. Активные сессии "
+				"сохраняют текущую модель устройства до переподключения или "
+				"нового входа.",
+				"Wird sofort in den Client-Einstellungen gespeichert. Aktive "
+				"Sitzungen behalten ihr gemeldetes Gerätemodell bis zur "
+				"Neuverbindung oder einer neuen Anmeldung."));
 
-		box->addButton(rpl::single(u"Save"_q), [=] {
-			Core::App().settings().setCustomDeviceModel(
-				modelField->getLastText().trimmed());
-			Core::App().saveSettingsDelayed();
-			box->showToast(
-				u"Device model saved (applies on reconnect or new login)."_q);
-			box->closeBox();
-		});
+		box->addButton(
+			Spark::TrValue("Save", "Сохранить", "Speichern"),
+			[=] {
+				Core::App().settings().setCustomDeviceModel(
+					modelField->getLastText().trimmed());
+				Core::App().saveSettingsDelayed();
+				box->showToast(Spark::Tr(
+					"Device model saved (applies on reconnect or new login).",
+					"Модель устройства сохранена (применится при "
+					"переподключении или новом входе).",
+					"Gerätemodell gespeichert (gilt bei Neuverbindung oder "
+					"neuer Anmeldung)."));
+				box->closeBox();
+			});
 
-		box->addButton(rpl::single(u"Cancel"_q), [=] {
-			box->closeBox();
-		});
+		box->addButton(
+			Spark::TrValue("Cancel", "Отмена", "Abbrechen"),
+			[=] {
+				box->closeBox();
+			});
 	});
 
 	controller->show(std::move(box), ::Ui::LayerOption::KeepOther);
@@ -1628,18 +2021,33 @@ void ShowBackupRestoreBox(
 	const auto accountId = AccountIdForController(controller);
 
 	auto box = Box([=](not_null<::Ui::GenericBox*> box) {
-		box->setTitle(rpl::single(u"Spark Backup & Restore"_q));
+		box->setTitle(Spark::TrValue(
+			"Spark Backup & Restore",
+			"Резервное копирование Spark",
+			"Spark Sicherung & Wiederherstellung"));
 		box->setWidth(st::boxWideWidth);
 
 		const auto layout = box->verticalLayout();
 		::Ui::AddSkip(layout);
-		::Ui::AddSubsectionTitle(layout, rpl::single(u"Local Data Backup"_q));
+		::Ui::AddSubsectionTitle(
+			layout,
+			Spark::TrValue(
+				"Local Data Backup",
+				"Локальное резервное копирование",
+				"Lokale Datensicherung"));
 
 		const auto statusLabel = box->addRow(
 			object_ptr<::Ui::FlatLabel>(
 				box,
-				u"Export or restore Spark settings, local bookmarks, sticky "
-				u"notes, spam rules, shadowbans, and pending reminders."_q,
+				Spark::Tr(
+					"Export or restore Spark settings, local bookmarks, sticky "
+					"notes, spam rules, shadowbans, and pending reminders.",
+					"Экспорт или восстановление настроек Spark, локальных "
+					"закладок, заметок, правил спама, теневых банов и "
+					"ожидающих напоминаний.",
+					"Exportiere oder stelle Spark-Einstellungen, lokale "
+					"Lesezeichen, Haftnotizen, Spamregeln, Shadowbans und "
+					"ausstehende Erinnerungen wieder her."),
 				st::boxLabel),
 			st::boxRowPadding);
 
@@ -1647,14 +2055,23 @@ void ShowBackupRestoreBox(
 
 		::Settings::AddButtonWithIcon(
 			layout,
-			rpl::single(u"Export Backup (.sparkbackup.json)..."_q),
+			Spark::TrValue(
+				"Export Backup (.sparkbackup.json)...",
+				"Экспортировать копию (.sparkbackup.json)...",
+				"Sicherung exportieren (.sparkbackup.json)..."),
 			st::settingsButtonLight,
 			{ &st::menuIconSaveImage }
 		)->setClickedCallback([=] {
 			::FileDialog::GetWritePath(
 				QPointer<QWidget>(box.get()),
-				u"Export Spark Backup"_q,
-				u"Spark Backup (*.sparkbackup.json);;JSON (*.json);;"_q
+				Spark::Tr(
+					"Export Spark Backup",
+					"Экспорт резервной копии Spark",
+					"Spark-Sicherung exportieren"),
+				Spark::Tr(
+					"Spark Backup (*.sparkbackup.json);;JSON (*.json);;",
+					"Резервная копия Spark (*.sparkbackup.json);;JSON (*.json);;",
+					"Spark-Sicherung (*.sparkbackup.json);;JSON (*.json);;")
 					+ ::FileDialog::AllFilesFilter(),
 				filedialogDefaultName(
 					u"spark_backup"_q,
@@ -1667,26 +2084,46 @@ void ShowBackupRestoreBox(
 					QString err;
 					if (WriteBytesAtomically(path, jsonBytes, &err)) {
 						const auto name = QFileInfo(path).fileName();
-						statusLabel->setText(u"Exported backup to %1."_q.arg(name));
-						box->showToast(u"Backup exported to %1."_q.arg(name));
+						statusLabel->setText(Spark::Tr(
+							"Exported backup to %1.",
+							"Резервная копия экспортирована в %1.",
+							"Sicherung nach %1 exportiert.").arg(name));
+						box->showToast(Spark::Tr(
+							"Backup exported to %1.",
+							"Резервная копия экспортирована в %1.",
+							"Sicherung nach %1 exportiert.").arg(name));
 					} else {
-						statusLabel->setText(
-							u"Export failed: %1"_q.arg(err));
-						box->showToast(u"Failed to write backup file."_q);
+						statusLabel->setText(Spark::Tr(
+							"Export failed: %1",
+							"Ошибка экспорта: %1",
+							"Export fehlgeschlagen: %1").arg(err));
+						box->showToast(Spark::Tr(
+							"Failed to write backup file.",
+							"Не удалось записать файл резервной копии.",
+							"Sicherungsdatei konnte nicht geschrieben werden."));
 					}
 				}));
 		});
 
 		::Settings::AddButtonWithIcon(
 			layout,
-			rpl::single(u"Import Backup (.sparkbackup.json)..."_q),
+			Spark::TrValue(
+				"Import Backup (.sparkbackup.json)...",
+				"Импортировать копию (.sparkbackup.json)...",
+				"Sicherung importieren (.sparkbackup.json)..."),
 			st::settingsButton,
 			{ &st::menuIconRestore }
 		)->setClickedCallback([=] {
 			::FileDialog::GetOpenPath(
 				QPointer<QWidget>(box.get()),
-				u"Import Spark Backup"_q,
-				u"Spark Backup (*.sparkbackup.json);;JSON (*.json);;"_q
+				Spark::Tr(
+					"Import Spark Backup",
+					"Импорт резервной копии Spark",
+					"Spark-Sicherung importieren"),
+				Spark::Tr(
+					"Spark Backup (*.sparkbackup.json);;JSON (*.json);;",
+					"Резервная копия Spark (*.sparkbackup.json);;JSON (*.json);;",
+					"Spark-Sicherung (*.sparkbackup.json);;JSON (*.json);;")
 					+ ::FileDialog::AllFilesFilter(),
 				crl::guard(box, [=](::FileDialog::OpenResult &&result) {
 					QByteArray bytes = result.remoteContent;
@@ -1699,19 +2136,28 @@ void ShowBackupRestoreBox(
 						}
 					}
 					if (bytes.isEmpty()) {
-						box->showToast(u"Selected backup file is empty."_q);
+						box->showToast(Spark::Tr(
+							"Selected backup file is empty.",
+							"Выбранный файл резервной копии пуст.",
+							"Ausgewählte Sicherungsdatei ist leer."));
 						return;
 					}
 					QString summary;
 					if (PowerTools::importBackupJson(bytes, accountId, &summary)) {
 						const auto msg = summary.isEmpty()
-							? u"Backup imported successfully."_q
+							? Spark::Tr(
+								"Backup imported successfully.",
+								"Резервная копия успешно импортирована.",
+								"Sicherung erfolgreich importiert.")
 							: summary;
 						statusLabel->setText(msg);
 						box->showToast(msg);
 					} else {
 						const auto err = summary.isEmpty()
-							? u"Invalid or corrupted backup file."_q
+							? Spark::Tr(
+								"Invalid or corrupted backup file.",
+								"Неверный или повреждённый файл резервной копии.",
+								"Ungültige oder beschädigte Sicherungsdatei.")
 							: summary;
 						statusLabel->setText(err);
 						box->showToast(err);
@@ -1722,13 +2168,21 @@ void ShowBackupRestoreBox(
 		::Ui::AddSkip(layout);
 		::Ui::AddDividerText(
 			layout,
-			rpl::single(
-				u"Backups contain only Spark local preferences and metadata "
-				u"— never Telegram auth keys, passcodes, or API credentials."_q));
+			Spark::TrValue(
+				"Backups contain only Spark local preferences and metadata "
+				"— never Telegram auth keys, passcodes, or API credentials.",
+				"Резервные копии содержат только локальные настройки и "
+				"метаданные Spark — никогда ключи авторизации Telegram, "
+				"код-пароли или API-данные.",
+				"Sicherungen enthalten nur lokale Spark-Einstellungen und "
+				"Metadaten — niemals Telegram-Auth-Schlüssel, Passcodes oder "
+				"API-Zugangsdaten."));
 
-		box->addButton(rpl::single(u"Close"_q), [=] {
-			box->closeBox();
-		});
+		box->addButton(
+			Spark::TrValue("Close", "Закрыть", "Schließen"),
+			[=] {
+				box->closeBox();
+			});
 	});
 
 	controller->show(std::move(box), ::Ui::LayerOption::KeepOther);
@@ -1789,14 +2243,20 @@ void ShowExportChatArchiveBox(
 					ToTdPeerId(rec.snapshot.senderId))) {
 				senderName = senderPeer->name();
 			} else {
-				senderName = u"User %1"_q.arg(rec.snapshot.senderId);
+				senderName = Spark::Tr(
+					"User %1",
+					"Пользователь %1",
+					"Nutzer %1").arg(rec.snapshot.senderId);
 			}
 		} else {
 			senderName = peerName;
 		}
 		auto text = rec.snapshot.textPlain;
 		if (text.isEmpty() && !rec.snapshot.mediaPath.isEmpty()) {
-			text = u"[Deleted Media: %1]"_q.arg(
+			text = Spark::Tr(
+				"[Deleted Media: %1]",
+				"[Удалённый файл: %1]",
+				"[Gelöschte Medien: %1]").arg(
 				QFileInfo(rec.snapshot.mediaPath).fileName());
 		}
 		messages.push_back(ExportMessage{
@@ -1826,18 +2286,31 @@ void ShowExportChatArchiveBox(
 		const auto format = box->lifetime().make_state<ExportFormat>(
 			ExportFormat::Html);
 
-		box->setTitle(rpl::single(u"Export Chat Archive · %1"_q.arg(peerName)));
+		box->setTitle(rpl::single(Spark::Tr(
+			"Export Chat Archive · %1",
+			"Экспорт архива чата · %1",
+			"Chat-Archiv exportieren · %1").arg(peerName)));
 		box->setWidth(st::boxWideWidth);
 
 		const auto layout = box->verticalLayout();
 		::Ui::AddSkip(layout);
-		::Ui::AddSubsectionTitle(layout, rpl::single(u"Archive Scope"_q));
+		::Ui::AddSubsectionTitle(
+			layout,
+			Spark::TrValue(
+				"Archive Scope",
+				"Состав архива",
+				"Archivumfang"));
 
 		box->addRow(
 			object_ptr<::Ui::FlatLabel>(
 				box,
-				u"Ready to export %1 loaded message(s) plus %2 archived "
-				u"deleted message(s) (%3 total)."_q.arg(
+				Spark::Tr(
+					"Ready to export %1 loaded message(s) plus %2 archived "
+					"deleted message(s) (%3 total).",
+					"Готово к экспорту: %1 загруженных и %2 архивированных "
+					"удалённых сообщений (всего %3).",
+					"Bereit zum Exportieren von %1 geladenen und %2 "
+					"archivierten gelöschten Nachrichten (insgesamt %3).").arg(
 					QString::number(loadedCount),
 					QString::number(deletedAddedCount),
 					QString::number(sharedMessages->size())),
@@ -1845,7 +2318,12 @@ void ShowExportChatArchiveBox(
 			st::boxRowPadding);
 
 		::Ui::AddSkip(layout);
-		::Ui::AddSubsectionTitle(layout, rpl::single(u"Output Format"_q));
+		::Ui::AddSubsectionTitle(
+			layout,
+			Spark::TrValue(
+				"Output Format",
+				"Формат вывода",
+				"Ausgabeformat"));
 
 		const auto group = std::make_shared<::Ui::RadioenumGroup<ExportFormat>>(
 			*format);
@@ -1854,7 +2332,10 @@ void ShowExportChatArchiveBox(
 				box,
 				group,
 				ExportFormat::Html,
-				u"Searchable Dark-Mode HTML (.html)"_q,
+				Spark::Tr(
+					"Searchable Dark-Mode HTML (.html)",
+					"Тёмный HTML с поиском (.html)",
+					"Durchsuchbares Dark-Mode-HTML (.html)"),
 				st::defaultCheckbox),
 			st::boxRowPadding);
 		box->addRow(
@@ -1862,52 +2343,76 @@ void ShowExportChatArchiveBox(
 				box,
 				group,
 				ExportFormat::Json,
-				u"Structured JSON (.json)"_q,
+				Spark::Tr(
+					"Structured JSON (.json)",
+					"Структурированный JSON (.json)",
+					"Strukturiertes JSON (.json)"),
 				st::defaultCheckbox),
 			st::boxRowPadding);
 		group->setChangedCallback([=](ExportFormat next) {
 			*format = next;
 		});
 
-		box->addButton(rpl::single(u"Export..."_q), [=] {
-			const auto isHtml = (*format == ExportFormat::Html);
-			const auto ext = isHtml ? u".html"_q : u".json"_q;
-			const auto filter = isHtml
-				? u"HTML Archive (*.html);;"_q + ::FileDialog::AllFilesFilter()
-				: u"JSON Archive (*.json);;"_q + ::FileDialog::AllFilesFilter();
-			::FileDialog::GetWritePath(
-				QPointer<QWidget>(box.get()),
-				u"Export Chat Archive"_q,
-				filter,
-				filedialogDefaultName(u"spark_chat_archive"_q, ext),
-				crl::guard(box, [=](QString &&path) {
-					if (path.isEmpty()) {
-						return;
-					}
-					const auto bytes = isHtml
-						? BuildDarkModeArchiveHtml(
-							peerName,
-							peerId,
-							*sharedMessages).toUtf8()
-						: BuildArchiveJsonBytes(
-							peerName,
-							peerId,
-							*sharedMessages);
-					QString err;
-					if (WriteBytesAtomically(path, bytes, &err)) {
-						box->showToast(u"Exported %1 messages to %2."_q.arg(
-							QString::number(sharedMessages->size()),
-							QFileInfo(path).fileName()));
-						box->closeBox();
-					} else {
-						box->showToast(u"Export failed: %1"_q.arg(err));
-					}
-				}));
-		});
+		box->addButton(
+			Spark::TrValue("Export...", "Экспорт...", "Exportieren..."),
+			[=] {
+				const auto isHtml = (*format == ExportFormat::Html);
+				const auto ext = isHtml ? u".html"_q : u".json"_q;
+				const auto filter = isHtml
+					? Spark::Tr(
+						"HTML Archive (*.html);;",
+						"HTML-архив (*.html);;",
+						"HTML-Archiv (*.html);;")
+						+ ::FileDialog::AllFilesFilter()
+					: Spark::Tr(
+						"JSON Archive (*.json);;",
+						"JSON-архив (*.json);;",
+						"JSON-Archiv (*.json);;")
+						+ ::FileDialog::AllFilesFilter();
+				::FileDialog::GetWritePath(
+					QPointer<QWidget>(box.get()),
+					Spark::Tr(
+						"Export Chat Archive",
+						"Экспорт архива чата",
+						"Chat-Archiv exportieren"),
+					filter,
+					filedialogDefaultName(u"spark_chat_archive"_q, ext),
+					crl::guard(box, [=](QString &&path) {
+						if (path.isEmpty()) {
+							return;
+						}
+						const auto bytes = isHtml
+							? BuildDarkModeArchiveHtml(
+								peerName,
+								peerId,
+								*sharedMessages).toUtf8()
+							: BuildArchiveJsonBytes(
+								peerName,
+								peerId,
+								*sharedMessages);
+						QString err;
+						if (WriteBytesAtomically(path, bytes, &err)) {
+							box->showToast(Spark::Tr(
+								"Exported %1 messages to %2.",
+								"Экспортировано %1 сообщений в %2.",
+								"%1 Nachrichten nach %2 exportiert.").arg(
+								QString::number(sharedMessages->size()),
+								QFileInfo(path).fileName()));
+							box->closeBox();
+						} else {
+							box->showToast(Spark::Tr(
+								"Export failed: %1",
+								"Ошибка экспорта: %1",
+								"Export fehlgeschlagen: %1").arg(err));
+						}
+					}));
+			});
 
-		box->addButton(rpl::single(u"Close"_q), [=] {
-			box->closeBox();
-		});
+		box->addButton(
+			Spark::TrValue("Close", "Закрыть", "Schließen"),
+			[=] {
+				box->closeBox();
+			});
 	});
 
 	controller->show(std::move(box), ::Ui::LayerOption::KeepOther);
@@ -1941,16 +2446,24 @@ void SaveOrResendProtectedItemLocally(
 				: nullptr;
 			if (!photoMedia || !photoMedia->loaded() || !large || large->isNull()) {
 				photo->load(item->fullId());
-				controller->showToast(
-					u"Downloading photo to local cache — try again in a moment."_q);
+				controller->showToast(Spark::Tr(
+					"Downloading photo to local cache — try again in a moment.",
+					"Загрузка фото в локальный кэш — повторите через секунду.",
+					"Foto wird in den lokalen Cache geladen — versuche es gleich noch einmal."));
 				return;
 			}
 			if (!resendToCurrentChat) {
 				const auto largeImg = large->original();
 				::FileDialog::GetWritePath(
 					Core::App().getFileDialogParent(),
-					u"Save Protected Photo"_q,
-					u"PNG Image (*.png);;JPEG Image (*.jpg);;"_q
+					Spark::Tr(
+						"Save Protected Photo",
+						"Сохранить защищённое фото",
+						"Geschütztes Foto speichern"),
+					Spark::Tr(
+						"PNG Image (*.png);;JPEG Image (*.jpg);;",
+						"Изображение PNG (*.png);;Изображение JPEG (*.jpg);;",
+						"PNG-Bild (*.png);;JPEG-Bild (*.jpg);;")
 						+ ::FileDialog::AllFilesFilter(),
 					filedialogDefaultName(u"spark_protected_photo"_q, u".png"_q),
 					crl::guard(&session, [=](QString &&path) {
@@ -1961,9 +2474,15 @@ void SaveOrResendProtectedItemLocally(
 							|| largeImg.save(path);
 						if (const auto ctrl = weakCtrl.get()) {
 							ctrl->showToast(saved
-								? u"Saved photo to %1."_q.arg(
+								? Spark::Tr(
+									"Saved photo to %1.",
+									"Фото сохранено в %1.",
+									"Foto unter %1 gespeichert.").arg(
 									QFileInfo(path).fileName())
-								: u"Failed to save photo."_q);
+								: Spark::Tr(
+									"Failed to save photo.",
+									"Не удалось сохранить фото.",
+									"Foto konnte nicht gespeichert werden."));
 						}
 					}));
 				return;
@@ -1973,7 +2492,10 @@ void SaveOrResendProtectedItemLocally(
 				photoMedia->imageBytes(Data::PhotoSize::Large),
 				st::sendMediaPreviewSize);
 			if (list.files.empty()) {
-				controller->showToast(u"Could not prepare local photo copy."_q);
+				controller->showToast(Spark::Tr(
+					"Could not prepare local photo copy.",
+					"Не удалось подготовить локальную копию фото.",
+					"Lokale Fotokopie konnte nicht vorbereitet werden."));
 				return;
 			}
 			const auto captionText = item->originalText().text;
@@ -1987,8 +2509,14 @@ void SaveOrResendProtectedItemLocally(
 				nullptr,
 				makeAction());
 			controller->showToast(sendToCurrent
-				? u"Re-uploaded photo locally to chat."_q
-				: u"Saved local photo copy to Saved Messages."_q);
+				? Spark::Tr(
+					"Re-uploaded photo locally to chat.",
+					"Фото повторно отправлено в чат локально.",
+					"Foto lokal erneut in den Chat hochgeladen.")
+				: Spark::Tr(
+					"Saved local photo copy to Saved Messages.",
+					"Локальная копия фото сохранена в Избранное.",
+					"Lokale Fotokopie in Gespeicherten Nachrichten gesichert."));
 			return;
 		}
 
@@ -2003,8 +2531,10 @@ void SaveOrResendProtectedItemLocally(
 			if (!resendToCurrentChat) {
 				if (!hasFile && !hasBytes) {
 					doc->save(item->fullId(), QString());
-					controller->showToast(
-						u"Downloading media to local cache — try again in a moment."_q);
+					controller->showToast(Spark::Tr(
+						"Downloading media to local cache — try again in a moment.",
+						"Загрузка файла в локальный кэш — повторите через секунду.",
+						"Medien werden in den lokalen Cache geladen — versuche es gleich noch einmal."));
 					return;
 				}
 				const auto suggested = doc->filename().isEmpty()
@@ -2012,7 +2542,10 @@ void SaveOrResendProtectedItemLocally(
 					: doc->filename();
 				::FileDialog::GetWritePath(
 					Core::App().getFileDialogParent(),
-					u"Save Protected Media"_q,
+					Spark::Tr(
+						"Save Protected Media",
+						"Сохранить защищённый файл",
+						"Geschützte Medien speichern"),
 					::FileDialog::AllFilesFilter(),
 					filedialogDefaultName(suggested, QString()),
 					crl::guard(&session, [=](QString &&path) {
@@ -2028,9 +2561,15 @@ void SaveOrResendProtectedItemLocally(
 						}
 						if (const auto ctrl = weakCtrl.get()) {
 							ctrl->showToast(ok
-								? u"Saved media to %1."_q.arg(
+								? Spark::Tr(
+									"Saved media to %1.",
+									"Файл сохранён в %1.",
+									"Medien unter %1 gespeichert.").arg(
 									QFileInfo(path).fileName())
-								: u"Failed to save media."_q);
+								: Spark::Tr(
+									"Failed to save media.",
+									"Не удалось сохранить файл.",
+									"Medien konnten nicht gespeichert werden."));
 						}
 					}));
 				return;
@@ -2038,8 +2577,10 @@ void SaveOrResendProtectedItemLocally(
 
 			if (!hasFile && !hasBytes) {
 				doc->save(item->fullId(), QString());
-				controller->showToast(
-					u"Downloading media to local cache — try again in a moment."_q);
+				controller->showToast(Spark::Tr(
+					"Downloading media to local cache — try again in a moment.",
+					"Загрузка файла в локальный кэш — повторите через секунду.",
+					"Medien werden in den lokalen Cache geladen — versuche es gleich noch einmal."));
 				return;
 			}
 
@@ -2063,7 +2604,10 @@ void SaveOrResendProtectedItemLocally(
 
 			if (list.error != ::Ui::PreparedList::Error::None
 				|| list.files.empty()) {
-				controller->showToast(u"Could not prepare local media copy."_q);
+				controller->showToast(Spark::Tr(
+					"Could not prepare local media copy.",
+					"Не удалось подготовить локальную копию файла.",
+					"Lokale Medienkopie konnte nicht vorbereitet werden."));
 				return;
 			}
 			const auto captionText = item->originalText().text;
@@ -2081,21 +2625,32 @@ void SaveOrResendProtectedItemLocally(
 				nullptr,
 				makeAction());
 			controller->showToast(sendToCurrent
-				? u"Re-uploaded media locally to chat."_q
-				: u"Saved local media copy to Saved Messages."_q);
+				? Spark::Tr(
+					"Re-uploaded media locally to chat.",
+					"Файл повторно отправлен в чат локально.",
+					"Medien lokal erneut in den Chat hochgeladen.")
+				: Spark::Tr(
+					"Saved local media copy to Saved Messages.",
+					"Локальная копия файла сохранена в Избранное.",
+					"Lokale Medienkopie in Gespeicherten Nachrichten gesichert."));
 			return;
 		}
 	}
 
 	const auto text = item->originalText().text;
 	if (text.isEmpty()) {
-		controller->showToast(
-			u"This message has no text or supported cached media."_q);
+		controller->showToast(Spark::Tr(
+			"This message has no text or supported cached media.",
+			"В этом сообщении нет текста или поддерживаемых кэшированных медиа.",
+			"Diese Nachricht enthält keinen Text und keine unterstützten zwischengespeicherten Medien."));
 		return;
 	}
 	if (!resendToCurrentChat) {
 		QGuiApplication::clipboard()->setText(text);
-		controller->showToast(u"Protected message text copied locally."_q);
+		controller->showToast(Spark::Tr(
+			"Protected message text copied locally.",
+			"Текст защищённого сообщения скопирован локально.",
+			"Geschützter Nachrichtentext lokal kopiert."));
 		return;
 	}
 
@@ -2103,8 +2658,14 @@ void SaveOrResendProtectedItemLocally(
 	msg.textWithTags = TextWithTags{ text };
 	session.api().sendMessage(std::move(msg));
 	controller->showToast(sendToCurrent
-		? u"Re-sent text locally to chat."_q
-		: u"Saved text copy to Saved Messages."_q);
+		? Spark::Tr(
+			"Re-sent text locally to chat.",
+			"Текст повторно отправлен в чат локально.",
+			"Text lokal erneut in den Chat gesendet.")
+		: Spark::Tr(
+			"Saved text copy to Saved Messages.",
+			"Копия текста сохранена в Избранное.",
+			"Textkopie in Gespeicherten Nachrichten gesichert."));
 }
 
 } // namespace Spark::Ui

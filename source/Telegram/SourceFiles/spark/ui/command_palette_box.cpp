@@ -5,6 +5,7 @@
 #include "spark/features/spark_power_tools.h"
 #include "spark/plugins/spark_plugin_engine.h"
 #include "spark/spark_host.h"
+#include "spark/spark_i18n.h"
 #include "spark/spark_runtime.h"
 #include "spark/spark_settings.h"
 #include "spark/ui/plugin_settings_box.h"
@@ -94,24 +95,46 @@ constexpr auto kDebounceMs = 180;
 	return configured.isEmpty() ? QStringLiteral("English") : configured;
 }
 
+[[nodiscard]] QString DisplayAiLanguageName(const QString &raw) {
+	const auto lower = raw.trimmed().toLower();
+	if (lower == u"russian"_q) {
+		return Spark::Tr("Russian", "Русский", "Russisch");
+	} else if (lower == u"english"_q) {
+		return Spark::Tr("English", "Английский", "Englisch");
+	} else if (lower == u"german"_q) {
+		return Spark::Tr("German", "Немецкий", "Deutsch");
+	} else if (lower == u"spanish"_q) {
+		return Spark::Tr("Spanish", "Испанский", "Spanisch");
+	} else if (lower == u"french"_q) {
+		return Spark::Tr("French", "Французский", "Französisch");
+	} else if (lower == u"chinese"_q) {
+		return Spark::Tr("Chinese", "Китайский", "Chinesisch");
+	} else if (lower == u"ukrainian"_q) {
+		return Spark::Tr("Ukrainian", "Украинский", "Ukrainisch");
+	}
+	return raw;
+}
+
 struct GhostEntry {
 	GhostSubMode mode;
-	const char *label;
+	const char *en;
+	const char *ru;
+	const char *de;
 };
 
 constexpr GhostEntry kGhosts[] = {
-	{ GhostSubMode::ReadReceipts, "Read receipts" },
-	{ GhostSubMode::Stories, "Stories" },
-	{ GhostSubMode::OnlineStatus, "Online status" },
-	{ GhostSubMode::TypingActions, "Typing actions" },
+	{ GhostSubMode::ReadReceipts, "Read receipts", "Статус прочтения", "Lesebestätigungen" },
+	{ GhostSubMode::Stories, "Stories", "Истории", "Stories" },
+	{ GhostSubMode::OnlineStatus, "Online status", "Статус онлайн", "Online-Status" },
+	{ GhostSubMode::TypingActions, "Typing actions", "Статус набора", "Tipp-Status" },
 };
 
 [[nodiscard]] QString GhostLabel(const GhostEntry &entry) {
 	return QStringLiteral("%1: %2").arg(
-		QString::fromUtf8(entry.label),
+		Spark::Tr(entry.en, entry.ru, entry.de),
 		SparkSettings::ghostEnabled(entry.mode)
-			? QStringLiteral("ON")
-			: QStringLiteral("OFF"));
+			? Spark::Tr("ON", "ВКЛ", "EIN")
+			: Spark::Tr("OFF", "ВЫКЛ", "AUS"));
 }
 
 #if defined(SPARK_DESKTOP_BUILD)
@@ -216,7 +239,9 @@ enum class PaletteQuickActionKind {
 
 struct PaletteQuickAction {
 	PaletteQuickActionKind kind;
-	const char *title;
+	const char *en;
+	const char *ru;
+	const char *de;
 	std::initializer_list<const char*> keywords;
 };
 
@@ -224,52 +249,112 @@ constexpr PaletteQuickAction kPaletteQuickActions[] = {
 	{
 		PaletteQuickActionKind::Bookmarks,
 		"Local Bookmarks (★)",
-		{ "bookmark", "bookmarks", "star", "saved" },
+		"Локальные закладки (★)",
+		"Lokale Lesezeichen (★)",
+		{
+			"bookmark", "bookmarks", "star", "saved",
+			"заклад", "закладка", "закладки", "избран",
+			"lesezeichen", "favorit", "gespeichert",
+		},
 	},
 	{
 		PaletteQuickActionKind::SpamAndShadowban,
 		"Manage Shadowbans & Spam Rules",
-		{ "filter", "filters", "shadowban", "spam", "rule", "rules" },
+		"Теневые баны и фильтры спама",
+		"Shadowbans & Spam-Regeln verwalten",
+		{
+			"filter", "filters", "shadowban", "spam", "rule", "rules",
+			"фильтр", "фильтры", "спам", "теневой", "бан", "правил",
+			"regel", "regeln",
+		},
 	},
 	{
 		PaletteQuickActionKind::MathEvaluator,
 		"Math & Expression Evaluator",
-		{ "math", "calc", "calculator", "eval", "expression" },
+		"Калькулятор и вычисление выражений",
+		"Mathe- & Ausdrucksrechner",
+		{
+			"math", "calc", "calculator", "eval", "expression",
+			"кальк", "калькулятор", "матем", "вычисл", "выраж",
+			"mathe", "rechner", "taschenrechner", "ausdruck", "berechnen",
+		},
 	},
 	{
 		PaletteQuickActionKind::DeviceModel,
 		"Session Device Name",
-		{ "device", "model", "session" },
+		"Имя устройства сессии",
+		"Gerätename der Sitzung",
+		{
+			"device", "model", "session",
+			"устройств", "модель", "сесси",
+			"gerät", "geraet", "modell", "sitzung",
+		},
 	},
 	{
 		PaletteQuickActionKind::BackupRestore,
 		"Backup & Restore (.sparkbackup.json)",
-		{ "backup", "restore", "export", "import", "json" },
+		"Резервное копирование и восстановление (.sparkbackup.json)",
+		"Sicherung & Wiederherstellung (.sparkbackup.json)",
+		{
+			"backup", "restore", "export", "import", "json",
+			"бэкап", "резерв", "копи", "восстанов", "экспорт", "импорт",
+			"sicherung", "wiederherstellung",
+		},
 	},
 	{
 		PaletteQuickActionKind::RadarFeed,
 		"Mention & Keyword Radar",
-		{ "radar", "mention", "mentions", "keyword" },
+		"Радар упоминаний и ключевых слов",
+		"Erwähnungs- & Stichwort-Radar",
+		{
+			"radar", "mention", "mentions", "keyword",
+			"радар", "упомин", "ключев", "слов",
+			"erwähnung", "stichwort",
+		},
 	},
 	{
 		PaletteQuickActionKind::AudioMiniPlayer,
 		"Toggle Floating Audio Mini-Player",
-		{ "mini", "player", "audio", "music", "voice" },
+		"Переключить плавающий аудио мини-плеер",
+		"Schwebenden Audio-Mini-Player umschalten",
+		{
+			"mini", "player", "audio", "music", "voice",
+			"плеер", "мини", "аудио", "музык", "голос",
+			"musik", "sprache",
+		},
 	},
 	{
 		PaletteQuickActionKind::AppearanceMaterial,
 		"Window Material & Monospace Font",
-		{ "mica", "acrylic", "material", "backdrop", "font", "mono", "monospace" },
+		"Материал окна и моноширинный шрифт",
+		"Fenstermaterial & Festbreitenschrift",
+		{
+			"mica", "acrylic", "material", "backdrop", "font", "mono", "monospace",
+			"шрифт", "моно", "материал", "окн", "фон", "акрил",
+			"schrift", "schriftart", "fenster", "hintergrund",
+		},
 	},
 	{
 		PaletteQuickActionKind::TileTwoPanes,
 		"Tile Chat Windows (2-Pane Split)",
-		{ "tile", "split", "pane", "2-pane" },
+		"Разделить окна чатов (2 панели)",
+		"Chat-Fenster anordnen (2-fach geteilt)",
+		{
+			"tile", "split", "pane", "2-pane",
+			"окн", "окна", "панел", "раздел", "плитк",
+			"fenster", "teilen", "kachel", "2-fach",
+		},
 	},
 	{
 		PaletteQuickActionKind::TileThreePanes,
 		"Tile Chat Windows (3-Pane Split)",
-		{ "tile", "split", "pane", "3-pane" },
+		"Разделить окна чатов (3 панели)",
+		"Chat-Fenster anordnen (3-fach geteilt)",
+		{
+			"tile", "split", "pane", "3-pane",
+			"окн", "окна", "панел", "раздел", "плитк",
+			"fenster", "teilen", "kachel", "3-fach",
+		},
 	},
 };
 
@@ -282,6 +367,10 @@ constexpr PaletteQuickAction kPaletteQuickActions[] = {
 	const auto lower = trimmedQuery.toLower();
 	if (lower.size() < 2) {
 		return false;
+	}
+	const auto localizedTitle = Spark::Tr(entry.en, entry.ru, entry.de).toLower();
+	if (localizedTitle.contains(lower)) {
+		return true;
 	}
 	for (const auto *raw : entry.keywords) {
 		const auto kw = QString::fromUtf8(raw);
@@ -352,17 +441,25 @@ void ShowSparkStreamingBox(
 		output->setSelectable(true);
 		output->setDoubleClickSelectsParagraph(true);
 
-		box->addLeftButton(rpl::single(u"Copy"_q), [=] {
-			const auto textToCopy = (!state->finalResult.isEmpty()
-				? state->finalResult
-				: state->accumulated).trimmed();
-			if (textToCopy.isEmpty()) {
-				box->showToast(u"Nothing to copy yet."_q);
-				return;
-			}
-			QGuiApplication::clipboard()->setText(textToCopy);
-			box->showToast(u"Copied to clipboard."_q);
-		});
+		box->addLeftButton(
+			Spark::TrValue("Copy", "Копировать", "Kopieren"),
+			[=] {
+				const auto textToCopy = (!state->finalResult.isEmpty()
+					? state->finalResult
+					: state->accumulated).trimmed();
+				if (textToCopy.isEmpty()) {
+					box->showToast(Spark::Tr(
+						"Nothing to copy yet.",
+						"Пока нечего копировать.",
+						"Noch nichts zum Kopieren vorhanden."));
+					return;
+				}
+				QGuiApplication::clipboard()->setText(textToCopy);
+				box->showToast(Spark::Tr(
+					"Copied to clipboard.",
+					"Скопировано в буфер обмена.",
+					"In die Zwischenablage kopiert."));
+			});
 
 		if (applyAction && !applyButtonLabel.isEmpty()) {
 			box->addButton(rpl::single(applyButtonLabel), [=] {
@@ -370,7 +467,10 @@ void ShowSparkStreamingBox(
 					? state->finalResult
 					: state->accumulated).trimmed();
 				if (generated.isEmpty()) {
-					box->showToast(u"Wait for Spark AI to finish generating."_q);
+					box->showToast(Spark::Tr(
+						"Wait for Spark AI to finish generating.",
+						"Дождитесь завершения генерации Spark AI.",
+						"Warte, bis Spark AI die Generierung abgeschlossen hat."));
 					return;
 				}
 				applyAction(generated);
@@ -378,9 +478,11 @@ void ShowSparkStreamingBox(
 			});
 		}
 
-		box->addButton(rpl::single(u"Close"_q), [=] {
-			box->closeBox();
-		});
+		box->addButton(
+			Spark::TrValue("Close", "Закрыть", "Schließen"),
+			[=] {
+				box->closeBox();
+			});
 
 		state->request = startRequest(
 			[=](QString text, QString error) {
@@ -396,7 +498,10 @@ void ShowSparkStreamingBox(
 						? state->finalResult
 						: state->accumulated.trimmed();
 					output->setText(shown.isEmpty()
-						? u"No output returned."_q
+						? Spark::Tr(
+							"No output returned.",
+							"Ответ пуст.",
+							"Keine Ausgabe erhalten.")
 						: shown);
 				});
 			},
@@ -439,13 +544,18 @@ void ShowStaticTextBox(
 		output->setSelectable(true);
 		output->setDoubleClickSelectsParagraph(true);
 
-		box->addLeftButton(rpl::single(u"Copy"_q), [=] {
-			if (text.trimmed().isEmpty()) {
-				return;
-			}
-			QGuiApplication::clipboard()->setText(text);
-			box->showToast(u"Copied to clipboard."_q);
-		});
+		box->addLeftButton(
+			Spark::TrValue("Copy", "Копировать", "Kopieren"),
+			[=] {
+				if (text.trimmed().isEmpty()) {
+					return;
+				}
+				QGuiApplication::clipboard()->setText(text);
+				box->showToast(Spark::Tr(
+					"Copied to clipboard.",
+					"Скопировано в буфер обмена.",
+					"In die Zwischenablage kopiert."));
+			});
 
 		if (applyAction && !applyButtonLabel.isEmpty()) {
 			box->addButton(rpl::single(applyButtonLabel), [=] {
@@ -454,9 +564,11 @@ void ShowStaticTextBox(
 			});
 		}
 
-		box->addButton(rpl::single(u"Close"_q), [=] {
-			box->closeBox();
-		});
+		box->addButton(
+			Spark::TrValue("Close", "Закрыть", "Schließen"),
+			[=] {
+				box->closeBox();
+			});
 	});
 	ShowBoxOnWidget(parent, std::move(box));
 }
@@ -484,7 +596,10 @@ void ShowAskSparkAiBox(
 		};
 		const auto state = box->lifetime().make_state<AskState>();
 
-		box->setTitle(rpl::single(u"Ask Spark AI"_q));
+		box->setTitle(Spark::TrValue(
+			"Ask Spark AI",
+			"Спросить Spark AI",
+			"Spark AI fragen"));
 		box->setWidth(st::boxWideWidth);
 
 		const auto promptInput = box->addRow(
@@ -492,14 +607,20 @@ void ShowAskSparkAiBox(
 				box,
 				st::defaultInputField,
 				::Ui::InputField::Mode::MultiLine,
-				rpl::single(u"Ask anything or describe what to write..."_q),
+				Spark::TrValue(
+					"Ask anything or describe what to write...",
+					"Спросите что угодно или опишите, что написать...",
+					"Frage etwas oder beschreibe, was geschrieben werden soll..."),
 				QString()));
 		box->addSkip(st::boxLittleSkip);
 
 		const auto output = box->addRow(
 			object_ptr<::Ui::FlatLabel>(
 				box,
-				u"Enter a prompt above and click Generate."_q,
+				Spark::Tr(
+					"Enter a prompt above and click Generate.",
+					"Введите запрос выше и нажмите «Создать».",
+					"Gib oben einen Prompt ein und klicke auf „Generieren“."),
 				st::boxLabel));
 		output->setSelectable(true);
 		output->setDoubleClickSelectsParagraph(true);
@@ -507,7 +628,10 @@ void ShowAskSparkAiBox(
 		const auto runPrompt = [=] {
 			const auto userPrompt = promptInput->getLastText().trimmed();
 			if (userPrompt.isEmpty()) {
-				box->showToast(u"Enter a prompt first."_q);
+				box->showToast(Spark::Tr(
+					"Enter a prompt first.",
+					"Сначала введите запрос.",
+					"Gib zuerst einen Prompt ein."));
 				promptInput->setFocusFast();
 				return;
 			}
@@ -516,7 +640,10 @@ void ShowAskSparkAiBox(
 			state->finalResult.clear();
 			state->running = true;
 			box->showLoading(true);
-			output->setText(u"Generating locally..."_q);
+			output->setText(Spark::Tr(
+				"Generating locally...",
+				"Локальная генерация...",
+				"Lokale Generierung läuft..."));
 
 			const auto draftContext = readDraft ? readDraft().trimmed() : QString();
 			auto fullUserPrompt = userPrompt;
@@ -542,7 +669,10 @@ void ShowAskSparkAiBox(
 							? state->finalResult
 							: state->accumulated.trimmed();
 						output->setText(shown.isEmpty()
-							? u"No output returned."_q
+							? Spark::Tr(
+								"No output returned.",
+								"Ответ пуст.",
+								"Keine Ausgabe erhalten.")
 							: shown);
 					});
 				},
@@ -569,43 +699,66 @@ void ShowAskSparkAiBox(
 			promptInput->setFocusFast();
 		});
 
-		box->addLeftButton(rpl::single(u"Copy"_q), [=] {
-			const auto textToCopy = (!state->finalResult.isEmpty()
-				? state->finalResult
-				: state->accumulated).trimmed();
-			if (textToCopy.isEmpty()) {
-				box->showToast(u"Nothing to copy yet."_q);
-				return;
-			}
-			QGuiApplication::clipboard()->setText(textToCopy);
-			box->showToast(u"Copied to clipboard."_q);
-		});
-
-		box->addButton(rpl::single(u"Generate"_q), runPrompt);
-
-		if (applyDraft) {
-			box->addButton(rpl::single(u"Insert into Draft"_q), [=] {
-				const auto generated = (!state->finalResult.isEmpty()
+		box->addLeftButton(
+			Spark::TrValue("Copy", "Копировать", "Kopieren"),
+			[=] {
+				const auto textToCopy = (!state->finalResult.isEmpty()
 					? state->finalResult
 					: state->accumulated).trimmed();
-				if (generated.isEmpty()) {
-					box->showToast(u"Generate a response first."_q);
+				if (textToCopy.isEmpty()) {
+					box->showToast(Spark::Tr(
+						"Nothing to copy yet.",
+						"Пока нечего копировать.",
+						"Noch nichts zum Kopieren vorhanden."));
 					return;
 				}
-				const auto existing = readDraft ? readDraft() : QString();
-				applyDraft(existing.trimmed().isEmpty()
-					? generated
-					: (existing + u"\n"_q + generated));
-				if (const auto strong = controllerWeak.get()) {
-					strong->showToast(u"Inserted into draft."_q);
-				}
-				box->closeBox();
+				QGuiApplication::clipboard()->setText(textToCopy);
+				box->showToast(Spark::Tr(
+					"Copied to clipboard.",
+					"Скопировано в буфер обмена.",
+					"In die Zwischenablage kopiert."));
 			});
+
+		box->addButton(
+			Spark::TrValue("Generate", "Создать", "Generieren"),
+			runPrompt);
+
+		if (applyDraft) {
+			box->addButton(
+				Spark::TrValue(
+					"Insert into Draft",
+					"Вставить в черновик",
+					"In Entwurf einfügen"),
+				[=] {
+					const auto generated = (!state->finalResult.isEmpty()
+						? state->finalResult
+						: state->accumulated).trimmed();
+					if (generated.isEmpty()) {
+						box->showToast(Spark::Tr(
+							"Generate a response first.",
+							"Сначала сгенерируйте ответ.",
+							"Generiere zuerst eine Antwort."));
+						return;
+					}
+					const auto existing = readDraft ? readDraft() : QString();
+					applyDraft(existing.trimmed().isEmpty()
+						? generated
+						: (existing + u"\n"_q + generated));
+					if (const auto strong = controllerWeak.get()) {
+						strong->showToast(Spark::Tr(
+							"Inserted into draft.",
+							"Вставлено в черновик.",
+							"In den Entwurf eingefügt."));
+					}
+					box->closeBox();
+				});
 		}
 
-		box->addButton(rpl::single(u"Close"_q), [=] {
-			box->closeBox();
-		});
+		box->addButton(
+			Spark::TrValue("Close", "Закрыть", "Schließen"),
+			[=] {
+				box->closeBox();
+			});
 	}), ::Ui::LayerOption::KeepOther);
 }
 
@@ -631,13 +784,15 @@ void ShowAskSparkAiBox(
 
 [[nodiscard]] QString FormatDcWithRegion(int32 dcId) {
 	switch (dcId) {
-	case 1: return u"DC1 (Miami)"_q;
-	case 2: return u"DC2 (Amsterdam)"_q;
-	case 3: return u"DC3 (Miami)"_q;
-	case 4: return u"DC4 (Amsterdam)"_q;
-	case 5: return u"DC5 (Singapore)"_q;
+	case 1: return Spark::Tr("DC1 (Miami)", "DC1 (Майами)", "DC1 (Miami)");
+	case 2: return Spark::Tr("DC2 (Amsterdam)", "DC2 (Амстердам)", "DC2 (Amsterdam)");
+	case 3: return Spark::Tr("DC3 (Miami)", "DC3 (Майами)", "DC3 (Miami)");
+	case 4: return Spark::Tr("DC4 (Amsterdam)", "DC4 (Амстердам)", "DC4 (Amsterdam)");
+	case 5: return Spark::Tr("DC5 (Singapore)", "DC5 (Сингапур)", "DC5 (Singapur)");
 	default:
-		return (dcId > 0) ? u"DC%1"_q.arg(dcId) : u"Unknown"_q;
+		return (dcId > 0)
+			? u"DC%1"_q.arg(dcId)
+			: Spark::Tr("Unknown", "Неизвестно", "Unbekannt");
 	}
 }
 
@@ -723,12 +878,16 @@ void TextResult(QWidget *parent, const QString &title, const QString &text) {
 	output->setOpenLinks(false);
 	output->setPlainText(text);
 	layout->addWidget(output);
-	const auto copy = new QPushButton(QStringLiteral("Copy result"), box);
+	const auto copy = new QPushButton(
+		Spark::Tr("Copy result", "Копировать результат", "Ergebnis kopieren"),
+		box);
 	layout->addWidget(copy);
 	QObject::connect(copy, &QPushButton::clicked, box, [text] {
 		QApplication::clipboard()->setText(text);
 	});
-	const auto close = new QPushButton(QStringLiteral("Close"), box);
+	const auto close = new QPushButton(
+		Spark::Tr("Close", "Закрыть", "Schließen"),
+		box);
 	layout->addWidget(close);
 	QObject::connect(close, &QPushButton::clicked, box, &QDialog::close);
 	box->show();
@@ -758,16 +917,22 @@ void DraftResult(
 		&& owner.composerText() == original) {
 		owner.setComposerText(result);
 		if (owner.composerText() == result) {
-			owner.showToast(QStringLiteral("Draft updated by Spark AI."));
+			owner.showToast(Spark::Tr(
+				"Draft updated by Spark AI.",
+				"Черновик обновлён Spark AI.",
+				"Entwurf von Spark AI aktualisiert."));
 			return;
 		}
 	}
 #if defined(SPARK_DESKTOP_BUILD)
 	ShowStaticTextBox(
 		window ? window.data() : owner.mainWindow(),
-		u"Spark AI Draft Result"_q,
+		Spark::Tr(
+			"Spark AI Draft Result",
+			"Результат Spark AI",
+			"Spark-AI-Entwurfsergebnis"),
 		result,
-		u"Replace Draft"_q,
+		Spark::Tr("Replace Draft", "Заменить черновик", "Entwurf ersetzen"),
 		[accountId](QString updated) {
 			if (hasHost(accountId)) {
 				host(accountId).setComposerText(updated);
@@ -776,7 +941,10 @@ void DraftResult(
 #else
 	TextResult(
 		window ? window.data() : owner.mainWindow(),
-		QStringLiteral("Spark local AI — draft preserved"),
+		Spark::Tr(
+			"Spark local AI — draft preserved",
+			"Spark AI — черновик сохранён",
+			"Spark Lokale KI — Entwurf erhalten"),
 		result);
 #endif
 }
@@ -844,11 +1012,18 @@ void StreamerModeController::translateDraft() {
 #if defined(SPARK_DESKTOP_BUILD)
 	if (const auto controller = ResolveSessionController(_mainWindow)) {
 		const auto targetLang = EffectiveTargetLanguage();
+		const auto displayLang = DisplayAiLanguageName(targetLang);
 		ShowSparkStreamingBox(
 			controller,
 			_mainWindow,
-			u"Translate Draft to %1"_q.arg(targetLang),
-			u"Translating draft locally..."_q,
+			Spark::Tr(
+				"Translate Draft to %1",
+				"Перевод черновика (%1)",
+				"Entwurf übersetzen (%1)").arg(displayLang),
+			Spark::Tr(
+				"Translating draft locally...",
+				"Локальный перевод черновика...",
+				"Entwurf wird lokal übersetzt..."),
 			[=](Ai::TextDone done, Ai::TokenDone token) {
 				return Ai::Engine::instance().requestTranslation(
 					accountId,
@@ -857,11 +1032,14 @@ void StreamerModeController::translateDraft() {
 					std::move(done),
 					std::move(token));
 			},
-			u"Replace Draft"_q,
+			Spark::Tr("Replace Draft", "Заменить черновик", "Entwurf ersetzen"),
 			[accountId](QString updated) {
 				if (hasHost(accountId)) {
 					host(accountId).setComposerText(updated);
-					host(accountId).showToast(u"Draft replaced."_q);
+					host(accountId).showToast(Spark::Tr(
+						"Draft replaced.",
+						"Черновик заменён.",
+						"Entwurf ersetzt."));
 				}
 			});
 		return;
@@ -884,7 +1062,10 @@ void StreamerModeController::translateDraft() {
 				std::move(result),
 				std::move(error));
 		});
-	owner.showToast(QStringLiteral("Local translation started."));
+	owner.showToast(Spark::Tr(
+		"Local translation started.",
+		"Локальный перевод запущен.",
+		"Lokale Übersetzung gestartet."));
 }
 
 void StreamerModeController::rewriteDraft() {
@@ -912,8 +1093,11 @@ void StreamerModeController::rewriteDraft() {
 		ShowSparkStreamingBox(
 			controller,
 			_mainWindow,
-			u"Rewrite Draft"_q,
-			u"Rewriting draft locally..."_q,
+			Spark::Tr("Rewrite Draft", "Переписать черновик", "Entwurf umschreiben"),
+			Spark::Tr(
+				"Rewriting draft locally...",
+				"Локальное переписывание черновика...",
+				"Entwurf wird lokal umgeschrieben..."),
 			[=](Ai::TextDone done, Ai::TokenDone token) {
 				return Ai::Engine::instance().requestRewrite(
 					accountId,
@@ -922,11 +1106,14 @@ void StreamerModeController::rewriteDraft() {
 					std::move(done),
 					std::move(token));
 			},
-			u"Replace Draft"_q,
+			Spark::Tr("Replace Draft", "Заменить черновик", "Entwurf ersetzen"),
 			[accountId](QString updated) {
 				if (hasHost(accountId)) {
 					host(accountId).setComposerText(updated);
-					host(accountId).showToast(u"Draft replaced."_q);
+					host(accountId).showToast(Spark::Tr(
+						"Draft replaced.",
+						"Черновик заменён.",
+						"Entwurf ersetzt."));
 				}
 			});
 		return;
@@ -949,7 +1136,10 @@ void StreamerModeController::rewriteDraft() {
 				std::move(result),
 				std::move(error));
 		});
-	owner.showToast(QStringLiteral("Local rewrite started."));
+	owner.showToast(Spark::Tr(
+		"Local rewrite started.",
+		"Локальное переписывание запущено.",
+		"Lokale Umformulierung gestartet."));
 }
 
 void registerSparkHotkeys(QWidget *mainWindow) {
@@ -989,7 +1179,10 @@ public:
 	::Ui::SlideWrap<::Ui::VerticalLayout> *mathWrap = nullptr;
 	Fn<void(const QString &)> updateMath;
 	rpl::variable<QString> hint{
-		u"Quick actions & local search"_q
+		Spark::Tr(
+			"Quick actions & local search",
+			"Быстрые действия и локальный поиск",
+			"Schnellaktionen & lokale Suche")
 	};
 	rpl::lifetime lifetime;
 
@@ -1039,9 +1232,15 @@ void CommandPaletteBox::digest() {
 	const auto peerId = owner.activePeerId();
 	if (!peerId) {
 #if defined(SPARK_DESKTOP_BUILD)
-		showToast(u"Open a chat first to summarize messages."_q);
+		showToast(Spark::Tr(
+			"Open a chat first to summarize messages.",
+			"Сначала откройте чат для пересказа сообщений.",
+			"Öffne zuerst einen Chat, um Nachrichten zusammenzufassen."));
 #else
-		owner.showToast(QStringLiteral("Open a chat first to summarize messages."));
+		owner.showToast(Spark::Tr(
+			"Open a chat first to summarize messages.",
+			"Сначала откройте чат для пересказа сообщений.",
+			"Öffne zuerst einen Chat, um Nachrichten zusammenzufassen."));
 #endif
 		return;
 	}
@@ -1051,9 +1250,15 @@ void CommandPaletteBox::digest() {
 		kDigestLimit);
 	if (unread.isEmpty()) {
 #if defined(SPARK_DESKTOP_BUILD)
-		showToast(u"No messages loaded in this chat yet to summarize."_q);
+		showToast(Spark::Tr(
+			"No messages loaded in this chat yet to summarize.",
+			"В этом чате пока нет загруженных сообщений для пересказа.",
+			"In diesem Chat sind noch keine Nachrichten zum Zusammenfassen geladen."));
 #else
-		owner.showToast(QStringLiteral("No messages loaded in this chat yet to summarize."));
+		owner.showToast(Spark::Tr(
+			"No messages loaded in this chat yet to summarize.",
+			"В этом чате пока нет загруженных сообщений для пересказа.",
+			"In diesem Chat sind noch keine Nachrichten zum Zusammenfassen geladen."));
 #endif
 		return;
 	}
@@ -1069,7 +1274,10 @@ void CommandPaletteBox::digest() {
 		hit.peerId = message.peerId;
 		hit.msgId = message.msgId;
 		hit.topicRootId = message.topicRootId;
-		hit.textPlain = QStringLiteral("Msg %1: %2")
+		hit.textPlain = Spark::Tr(
+			"Msg %1: %2",
+			"Сообщ. %1: %2",
+			"Nachr. %1: %2")
 			.arg(message.msgId)
 			.arg(message.textPlain.simplified().left(100));
 		citations.push_back(std::move(hit));
@@ -1080,8 +1288,11 @@ void CommandPaletteBox::digest() {
 	ShowSparkStreamingBox(
 		ResolveSessionController(this),
 		owner.mainWindow(),
-		u"Chat Summary"_q,
-		u"Summarizing chat messages locally..."_q,
+		Spark::Tr("Chat Summary", "Сводка чата", "Chat-Zusammenfassung"),
+		Spark::Tr(
+			"Summarizing chat messages locally...",
+			"Локальный пересказ сообщений чата...",
+			"Chatnachrichten werden lokal zusammengefasst..."),
 		[=](Ai::TextDone done, Ai::TokenDone token) {
 			return Ai::Engine::instance().requestDigest(
 				account,
@@ -1105,7 +1316,10 @@ void CommandPaletteBox::digest() {
 			}
 			TextResult(
 				host(account).mainWindow(),
-				QStringLiteral("Spark local digest"),
+				Spark::Tr(
+					"Spark local digest",
+					"Локальная сводка Spark",
+					"Lokale Spark-Zusammenfassung"),
 				text);
 		});
 #endif
@@ -1131,7 +1345,10 @@ void CommandPaletteBox::Show(QWidget *parent, AccountId accountId) {
 }
 
 void CommandPaletteBox::prepare() {
-	setTitle(rpl::single(u"Spark Command Palette"_q));
+	setTitle(Spark::TrValue(
+		"Spark Command Palette",
+		"Палитра команд Spark",
+		"Spark-Befehlspalette"));
 	setDimensions(st::boxWideWidth * 2, st::boxMaxListHeight);
 	_d = std::make_unique<DesktopPrivate>();
 	auto content = object_ptr<::Ui::VerticalLayout>(this);
@@ -1140,7 +1357,10 @@ void CommandPaletteBox::prepare() {
 		object_ptr<::Ui::InputField>(
 			this,
 			st::defaultInputField,
-			rpl::single(u"Search messages, type = for math, or filter actions..."_q),
+			Spark::TrValue(
+				"Search messages, type = for math, or filter actions...",
+				"Поиск сообщений, = для расчётов или фильтр команд...",
+				"Nachrichten suchen, = für Mathe oder Aktionen filtern..."),
 			QString()),
 		st::boxRowPadding);
 	::Ui::PostponeCall(this, [=] {
@@ -1152,14 +1372,17 @@ void CommandPaletteBox::prepare() {
 		Settings::AddButtonWithLabel(
 			mathInner.data(),
 			_d->mathText.value(),
-			rpl::single(u"copy"_q),
+			Spark::TrValue("copy", "копировать", "kopieren"),
 			st::defaultSettingsButton
 		)->setClickedCallback([this] {
 			if (!_d || _d->mathValue.isEmpty()) {
 				return;
 			}
 			QGuiApplication::clipboard()->setText(_d->mathValue);
-			showToast(u"Copied \"%1\" to clipboard."_q.arg(_d->mathValue));
+			showToast(Spark::Tr(
+				"Copied \"%1\" to clipboard.",
+				"Скопировано «%1» в буфер обмена.",
+				"„%1“ in die Zwischenablage kopiert.").arg(_d->mathValue));
 		});
 		auto mathWrap = object_ptr<::Ui::SlideWrap<::Ui::VerticalLayout>>(
 			layout,
@@ -1175,8 +1398,10 @@ void CommandPaletteBox::prepare() {
 			const auto mathRes = EvaluatePaletteMath(rawQuery);
 			if (mathRes.ok) {
 				_d->mathValue = mathRes.formatted;
-				_d->mathText = u"= %1 (Click to Copy)"_q.arg(
-					mathRes.formatted);
+				_d->mathText = Spark::Tr(
+					"= %1 (Click to Copy)",
+					"= %1 (Нажмите, чтобы скопировать)",
+					"= %1 (Klicken zum Kopieren)").arg(mathRes.formatted);
 				_d->mathWrap->toggle(true, anim::type::instant);
 			} else {
 				_d->mathValue.clear();
@@ -1187,8 +1412,11 @@ void CommandPaletteBox::prepare() {
 
 	Settings::AddButtonWithLabel(
 		layout,
-		rpl::single(u"Summarize Chat / Unread"_q),
-		rpl::single(u"local AI"_q),
+		Spark::TrValue(
+			"Summarize Chat / Unread",
+			"Пересказать чат / непрочитанное",
+			"Chat / Ungelesene zusammenfassen"),
+		Spark::TrValue("local AI", "локальный ИИ", "lokale KI"),
 		st::defaultSettingsButton
 	)->setClickedCallback([this] {
 		digest();
@@ -1196,8 +1424,14 @@ void CommandPaletteBox::prepare() {
 
 	Settings::AddButtonWithLabel(
 		layout,
-		rpl::single(u"Spark Settings"_q),
-		rpl::single(u"privacy, local AI, customization"_q),
+		Spark::TrValue(
+			"Spark Settings",
+			"Настройки Spark",
+			"Spark-Einstellungen"),
+		Spark::TrValue(
+			"privacy, local AI, customization",
+			"приватность, локальный ИИ, оформление",
+			"Datenschutz, lokale KI, Anpassung"),
 		st::defaultSettingsButton
 	)->setClickedCallback([this] {
 		const auto parentWindow = hasHost(_accountId)
@@ -1214,8 +1448,11 @@ void CommandPaletteBox::prepare() {
 
 	Settings::AddButtonWithLabel(
 		layout,
-		rpl::single(u"Plugin Settings"_q),
-		rpl::single(u"Python plugins"_q),
+		Spark::TrValue(
+			"Plugin Settings",
+			"Настройки плагинов",
+			"Plugin-Einstellungen"),
+		Spark::TrValue("Python plugins", "плагины Python", "Python-Plugins"),
 		st::defaultSettingsButton
 	)->setClickedCallback([this] {
 		ShowPluginManager(
@@ -1229,14 +1466,17 @@ void CommandPaletteBox::prepare() {
 		const auto button = Settings::AddButtonWithLabel(
 			layout,
 			labelState->value(),
-			rpl::single(u"toggle"_q),
+			Spark::TrValue("toggle", "перекл.", "umschalten"),
 			st::defaultSettingsButton);
 		button->setClickedCallback([this, entry, labelState] {
 			auto mask = SparkSettings::ghostSubModes();
 			ghostSet(mask, entry.mode, !ghostHas(mask, entry.mode));
 			SparkSettings::setGhostSubModes(mask);
 			*labelState = GhostLabel(entry);
-			_d->hint = u"Ghost preference updated."_q;
+			_d->hint = Spark::Tr(
+				"Ghost preference updated.",
+				"Настройка призрака обновлена.",
+				"Geistermodus-Einstellung aktualisiert.");
 		});
 	}
 
@@ -1264,9 +1504,11 @@ void CommandPaletteBox::prepare() {
 		_d->rows.push_back(std::move(row));
 	}
 
-	addButton(rpl::single(u"Close"_q), [this] {
-		closeBox();
-	});
+	addButton(
+		Spark::TrValue("Close", "Закрыть", "Schließen"),
+		[this] {
+			closeBox();
+		});
 
 	_debounce = new QTimer(this);
 	_debounce->setSingleShot(true);
@@ -1303,14 +1545,15 @@ void CommandPaletteBox::applyHits(
 			continue;
 		}
 		const auto kind = quick.kind;
-		const auto title = QString::fromUtf8(quick.title);
+		const auto title = Spark::Tr(quick.en, quick.ru, quick.de);
 		const auto exprSeed = (_query.startsWith(QLatin1Char('='))
 			? _query.mid(1).trimmed()
 			: EvaluatePaletteMath(_query).ok
 			? _query
 			: QString());
 		entries.push_back({
-			.text = u"[Action] %1"_q.arg(title),
+			.text = Spark::Tr("[Action] %1", "[Действие] %1", "[Aktion] %1")
+				.arg(title),
 			.action = [this, kind, exprSeed] {
 				if (kind == PaletteQuickActionKind::AudioMiniPlayer) {
 					closeBox();
@@ -1321,7 +1564,10 @@ void CommandPaletteBox::applyHits(
 					this,
 					_accountId);
 				if (!controller) {
-					showToast(u"Sign in to an account first."_q);
+					showToast(Spark::Tr(
+						"Sign in to an account first.",
+						"Сначала войдите в аккаунт.",
+						"Melde dich zuerst bei einem Konto an."));
 					return;
 				}
 				closeBox();
@@ -1373,7 +1619,9 @@ void CommandPaletteBox::applyHits(
 		++hitCount;
 		entries.push_back({
 			.text = u"[%1] %2"_q.arg(
-				hit.source == SearchSource::Semantic ? u"AI"_q : u"text"_q,
+				hit.source == SearchSource::Semantic
+					? Spark::Tr("AI", "ИИ", "KI")
+					: Spark::Tr("text", "текст", "Text"),
 				hit.textPlain.simplified().left(120)),
 			.action = [this, hit] {
 				if (hasHost(hit.accountId)) {
@@ -1385,23 +1633,38 @@ void CommandPaletteBox::applyHits(
 	}
 
 	if (_query.isEmpty()) {
-		_d->hint = u"Quick actions (type to search messages or = for math)"_q;
+		_d->hint = Spark::Tr(
+			"Quick actions (type to search messages or = for math)",
+			"Быстрые действия (введите запрос или = для расчётов)",
+			"Schnellaktionen (tippen für Nachrichtensuche oder = für Mathe)");
 	} else if (_query.startsWith(QLatin1Char('='))) {
 		const auto expr = _query.mid(1).trimmed();
 		if (expr.isEmpty()) {
-			_d->hint = u"Type a math expression after ="_q;
+			_d->hint = Spark::Tr(
+				"Type a math expression after =",
+				"Введите математическое выражение после =",
+				"Gib einen mathematischen Ausdruck nach = ein");
 		} else {
 			const auto mathRes = PowerTools::evaluateMathExpression(expr);
 			_d->hint = mathRes.ok
-				? u"Math evaluation"_q
+				? Spark::Tr(
+					"Math evaluation",
+					"Вычисление выражения",
+					"Mathematische Auswertung")
 				: (mathRes.error.isEmpty()
-					? u"Invalid math expression"_q
+					? Spark::Tr(
+						"Invalid math expression",
+						"Некорректное выражение",
+						"Ungültiger mathematischer Ausdruck")
 					: mathRes.error);
 		}
 	} else if (!error.isEmpty() && quickCount == 0) {
 		_d->hint = error;
 	} else {
-		_d->hint = u"%1 local result(s)."_q.arg(quickCount + hitCount);
+		_d->hint = Spark::Tr(
+			"%1 local result(s).",
+			"Локальных результатов: %1.",
+			"%1 lokale(s) Ergebnis(se).").arg(quickCount + hitCount);
 	}
 
 	for (auto i = 0; i < static_cast<int>(_d->rows.size()); ++i) {
@@ -1420,18 +1683,26 @@ void CommandPaletteBox::applyHits(
 CommandPaletteBox::CommandPaletteBox(QWidget *parent, AccountId accountId)
 : QDialog(parent)
 , _accountId(accountId ? accountId : host().activeAccountId()) {
-	setWindowTitle(QStringLiteral("Spark Command Palette"));
+	setWindowTitle(Spark::Tr(
+		"Spark Command Palette",
+		"Палитра команд Spark",
+		"Spark-Befehlspalette"));
 	const auto layout = new QVBoxLayout(this);
 	_input = new QLineEdit(this);
-	_input->setPlaceholderText(
-		QStringLiteral("Search captured messages of this account"));
+	_input->setPlaceholderText(Spark::Tr(
+		"Search captured messages of this account",
+		"Поиск сохранённых сообщений этого аккаунта",
+		"Gespeicherte Nachrichten dieses Kontos durchsuchen"));
 	_results = new QListWidget(this);
 	_hint = new QLabel(this);
 	layout->addWidget(_input);
 	layout->addWidget(_results);
 	layout->addWidget(_hint);
 	const auto summary = new QPushButton(
-		QStringLiteral("Summarize Chat / Unread"),
+		Spark::Tr(
+			"Summarize Chat / Unread",
+			"Пересказать чат / непрочитанное",
+			"Chat / Ungelesene zusammenfassen"),
 		this);
 	layout->addWidget(summary);
 	connect(summary, &QPushButton::clicked, this, [this] { digest(); });
@@ -1483,7 +1754,10 @@ void CommandPaletteBox::applyHits(
 		}
 	}
 	_hint->setText(error.isEmpty()
-		? QStringLiteral("%1 local results").arg(hits.size())
+		? Spark::Tr(
+			"%1 local results",
+			"Локальных результатов: %1",
+			"%1 lokale Ergebnisse").arg(hits.size())
 		: error);
 }
 #endif
@@ -1499,8 +1773,14 @@ void ShowLocalTranscription(
 	ShowSparkStreamingBox(
 		ResolveSessionController(parent),
 		parent,
-		u"Voice Transcription"_q,
-		u"Transcribing locally with Whisper..."_q,
+		Spark::Tr(
+			"Voice Transcription",
+			"Расшифровка голоса",
+			"Sprachtranskription"),
+		Spark::Tr(
+			"Transcribing locally with Whisper...",
+			"Локальная расшифровка через Whisper...",
+			"Lokale Transkription mit Whisper..."),
 		[=](Ai::TextDone done, Ai::TokenDone) {
 			return Ai::Engine::instance().requestTranscription(
 				accountId,
@@ -1514,13 +1794,21 @@ void ShowLocalTranscription(
 	const auto box = new QDialog(parent);
 	box->setAttribute(Qt::WA_DeleteOnClose);
 	box->setProperty("sparkSensitiveOverlay", true);
-	box->setWindowTitle(QStringLiteral("Spark local Whisper transcription"));
+	box->setWindowTitle(Spark::Tr(
+		"Spark local Whisper transcription",
+		"Локальная расшифровка Spark (Whisper)",
+		"Lokale Spark-Whisper-Transkription"));
 	const auto layout = new QVBoxLayout(box);
 	const auto output = new QTextBrowser(box);
-	output->setPlainText(QStringLiteral("Transcribing locally…"));
+	output->setPlainText(Spark::Tr(
+		"Transcribing locally…",
+		"Локальная расшифровка…",
+		"Lokale Transkription läuft…"));
 	output->setOpenExternalLinks(false);
 	layout->addWidget(output);
-	const auto cancel = new QPushButton(QStringLiteral("Cancel / Close"), box);
+	const auto cancel = new QPushButton(
+		Spark::Tr("Cancel / Close", "Отмена / Закрыть", "Abbrechen / Schließen"),
+		box);
 	layout->addWidget(cancel);
 	QObject::connect(cancel, &QPushButton::clicked, box, &QDialog::close);
 	const auto guard = QPointer<QDialog>(box);
@@ -1568,13 +1856,19 @@ void ShowSparkComposerAiMenu(
 			applyDraft(std::move(updated));
 		}
 		if (const auto strong = controllerWeak.get()) {
-			strong->showToast(u"Draft updated."_q);
+			strong->showToast(Spark::Tr(
+				"Draft updated.",
+				"Черновик обновлён.",
+				"Entwurf aktualisiert."));
 		}
 	};
 
 	if (hasDraft) {
 		menu->addAction(
-			u"Fix Grammar && Clarity"_q,
+			Spark::Tr(
+				"Fix Grammar && Clarity",
+				"Исправить грамматику и стиль",
+				"Grammatik && Klarheit verbessern"),
 			[=] {
 				const auto strong = controllerWeak.get();
 				if (!strong) {
@@ -1587,8 +1881,14 @@ void ShowSparkComposerAiMenu(
 				ShowSparkStreamingBox(
 					strong,
 					menuParent,
-					u"Fix Grammar & Clarity"_q,
-					u"Polishing draft locally..."_q,
+					Spark::Tr(
+						"Fix Grammar & Clarity",
+						"Исправить грамматику и стиль",
+						"Grammatik & Klarheit verbessern"),
+					Spark::Tr(
+						"Polishing draft locally...",
+						"Локальное улучшение текста...",
+						"Entwurf wird lokal überarbeitet..."),
 					[=](Ai::TextDone done, Ai::TokenDone token) {
 						return Ai::Engine::instance().requestRewrite(
 							accountId,
@@ -1597,7 +1897,7 @@ void ShowSparkComposerAiMenu(
 							std::move(done),
 							std::move(token));
 					},
-					u"Replace Draft"_q,
+					Spark::Tr("Replace Draft", "Заменить черновик", "Entwurf ersetzen"),
 					applyWithToast);
 			},
 			&st::menuIconEdit);
@@ -1606,17 +1906,19 @@ void ShowSparkComposerAiMenu(
 			menu,
 			st::popupMenuWithIcons);
 		struct ToneOption {
-			const char *label;
+			const char *en;
+			const char *ru;
+			const char *de;
 			const char *promptTone;
 		};
 		constexpr ToneOption kTones[] = {
-			{ "Friendly", "warm and friendly" },
-			{ "Professional", "clear and professional" },
-			{ "Concise", "short and concise" },
-			{ "Formal", "polite and formal" },
+			{ "Friendly", "Дружелюбный", "Freundlich", "warm and friendly" },
+			{ "Professional", "Профессиональный", "Professionell", "clear and professional" },
+			{ "Concise", "Краткий", "Prägnant", "short and concise" },
+			{ "Formal", "Официальный", "Formell", "polite and formal" },
 		};
 		for (const auto &tone : kTones) {
-			const auto toneLabel = QString::fromUtf8(tone.label);
+			const auto toneLabel = Spark::Tr(tone.en, tone.ru, tone.de);
 			const auto toneInstruction = QString::fromUtf8(tone.promptTone);
 			toneMenu->addAction(toneLabel, [=] {
 				const auto strong = controllerWeak.get();
@@ -1630,8 +1932,15 @@ void ShowSparkComposerAiMenu(
 				ShowSparkStreamingBox(
 					strong,
 					menuParent,
-					u"Change Tone: %1"_q.arg(toneLabel),
-					u"Rewriting draft in %1 tone..."_q.arg(toneLabel.toLower()),
+					Spark::Tr(
+						"Change Tone: %1",
+						"Смена тона: %1",
+						"Tonfall ändern: %1").arg(toneLabel),
+					Spark::Tr(
+						"Rewriting draft in %1 tone...",
+						"Переписывание черновика (тон: %1)...",
+						"Entwurf wird im Ton „%1“ umformuliert...")
+						.arg(toneLabel.toLower()),
 					[=](Ai::TextDone done, Ai::TokenDone token) {
 						return Ai::Engine::instance().requestRewrite(
 							accountId,
@@ -1640,18 +1949,22 @@ void ShowSparkComposerAiMenu(
 							std::move(done),
 							std::move(token));
 					},
-					u"Replace Draft"_q,
+					Spark::Tr("Replace Draft", "Заменить черновик", "Entwurf ersetzen"),
 					applyWithToast);
 			});
 		}
 		menu->addAction(
-			u"Change Tone"_q,
+			Spark::Tr("Change Tone", "Изменить тон", "Tonfall ändern"),
 			std::move(toneMenu),
 			&st::menuIconCustomize);
 
 		const auto defaultLang = EffectiveTargetLanguage();
+		const auto defaultLangDisplay = DisplayAiLanguageName(defaultLang);
 		menu->addAction(
-			u"Translate Draft to %1"_q.arg(defaultLang),
+			Spark::Tr(
+				"Translate Draft to %1",
+				"Перевести черновик (%1)",
+				"Entwurf übersetzen (%1)").arg(defaultLangDisplay),
 			[=] {
 				const auto strong = controllerWeak.get();
 				if (!strong) {
@@ -1664,8 +1977,14 @@ void ShowSparkComposerAiMenu(
 				ShowSparkStreamingBox(
 					strong,
 					menuParent,
-					u"Translate Draft to %1"_q.arg(defaultLang),
-					u"Translating draft to %1..."_q.arg(defaultLang),
+					Spark::Tr(
+						"Translate Draft to %1",
+						"Перевести черновик (%1)",
+						"Entwurf übersetzen (%1)").arg(defaultLangDisplay),
+					Spark::Tr(
+						"Translating draft to %1...",
+						"Перевод черновика (%1)...",
+						"Entwurf wird übersetzt (%1)...").arg(defaultLangDisplay),
 					[=](Ai::TextDone done, Ai::TokenDone token) {
 						return Ai::Engine::instance().requestTranslation(
 							accountId,
@@ -1674,7 +1993,7 @@ void ShowSparkComposerAiMenu(
 							std::move(done),
 							std::move(token));
 					},
-					u"Replace Draft"_q,
+					Spark::Tr("Replace Draft", "Заменить черновик", "Entwurf ersetzen"),
 					applyWithToast);
 			},
 			&st::menuIconTranslate);
@@ -1684,7 +2003,8 @@ void ShowSparkComposerAiMenu(
 			st::popupMenuWithIcons);
 		for (const auto *langRaw : kAiLanguages) {
 			const auto lang = QString::fromUtf8(langRaw);
-			translateMenu->addAction(lang, [=] {
+			const auto displayLang = DisplayAiLanguageName(lang);
+			translateMenu->addAction(displayLang, [=] {
 				const auto strong = controllerWeak.get();
 				if (!strong) {
 					return;
@@ -1696,8 +2016,14 @@ void ShowSparkComposerAiMenu(
 				ShowSparkStreamingBox(
 					strong,
 					menuParent,
-					u"Translate Draft to %1"_q.arg(lang),
-					u"Translating draft to %1..."_q.arg(lang),
+					Spark::Tr(
+						"Translate Draft to %1",
+						"Перевести черновик (%1)",
+						"Entwurf übersetzen (%1)").arg(displayLang),
+					Spark::Tr(
+						"Translating draft to %1...",
+						"Перевод черновика (%1)...",
+						"Entwurf wird übersetzt (%1)...").arg(displayLang),
 					[=](Ai::TextDone done, Ai::TokenDone token) {
 						return Ai::Engine::instance().requestTranslation(
 							accountId,
@@ -1706,12 +2032,15 @@ void ShowSparkComposerAiMenu(
 							std::move(done),
 							std::move(token));
 					},
-					u"Replace Draft"_q,
+					Spark::Tr("Replace Draft", "Заменить черновик", "Entwurf ersetzen"),
 					applyWithToast);
 			});
 		}
 		menu->addAction(
-			u"Translate Draft..."_q,
+			Spark::Tr(
+				"Translate Draft...",
+				"Перевести черновик...",
+				"Entwurf übersetzen..."),
 			std::move(translateMenu),
 			&st::menuIconTranslate);
 
@@ -1719,7 +2048,10 @@ void ShowSparkComposerAiMenu(
 	}
 
 	menu->addAction(
-		u"Summarize Chat / Unread"_q,
+		Spark::Tr(
+			"Summarize Chat / Unread",
+			"Пересказать чат / непрочитанное",
+			"Chat / Ungelesene zusammenfassen"),
 		[=] {
 			const auto strong = controllerWeak.get();
 			if (!strong || !hasHost(accountId)) {
@@ -1732,7 +2064,10 @@ void ShowSparkComposerAiMenu(
 				? topicRootId
 				: host(accountId).activeTopicRootId();
 			if (!effectivePeer) {
-				strong->showToast(u"Open a chat first to summarize."_q);
+				strong->showToast(Spark::Tr(
+					"Open a chat first to summarize.",
+					"Сначала откройте чат для пересказа.",
+					"Öffne zuerst einen Chat zum Zusammenfassen."));
 				return;
 			}
 			const auto snapshots = host(accountId).unreadSnapshots(
@@ -1740,14 +2075,20 @@ void ShowSparkComposerAiMenu(
 				effectiveTopic,
 				kDigestLimit);
 			if (snapshots.isEmpty()) {
-				strong->showToast(u"No messages in this chat to summarize yet."_q);
+				strong->showToast(Spark::Tr(
+					"No messages in this chat to summarize yet.",
+					"В этом чате пока нет сообщений для пересказа.",
+					"In diesem Chat gibt es noch keine Nachrichten zum Zusammenfassen."));
 				return;
 			}
 			ShowSparkStreamingBox(
 				strong,
 				menuParent,
-				u"Chat Summary"_q,
-				u"Summarizing chat messages locally..."_q,
+				Spark::Tr("Chat Summary", "Сводка чата", "Chat-Zusammenfassung"),
+				Spark::Tr(
+					"Summarizing chat messages locally...",
+					"Локальный пересказ сообщений чата...",
+					"Chatnachrichten werden lokal zusammengefasst..."),
 				[=](Ai::TextDone done, Ai::TokenDone token) {
 					return Ai::Engine::instance().requestDigest(
 						accountId,
@@ -1760,7 +2101,7 @@ void ShowSparkComposerAiMenu(
 		&st::menuIconArticle);
 
 	menu->addAction(
-		u"Ask Spark AI..."_q,
+		Spark::Tr("Ask Spark AI...", "Спросить Spark AI...", "Spark AI fragen..."),
 		[=] {
 			if (const auto strong = controllerWeak.get()) {
 				ShowAskSparkAiBox(strong, readDraft, applyDraft);
@@ -1771,7 +2112,10 @@ void ShowSparkComposerAiMenu(
 	menu->addSeparator();
 
 	menu->addAction(
-		u"Spark AI Settings..."_q,
+		Spark::Tr(
+			"Spark AI Settings...",
+			"Настройки Spark AI...",
+			"Spark-AI-Einstellungen..."),
 		[=] {
 			if (const auto strong = controllerWeak.get()) {
 				strong->showSettings(SparkSettingsId());
@@ -1797,7 +2141,10 @@ void ShowSparkItemTranscription(
 	const auto mediaWrapper = item ? item->media() : nullptr;
 	const auto document = mediaWrapper ? mediaWrapper->document() : nullptr;
 	if (!item || !document) {
-		controller->showToast(u"Voice or video message is unavailable."_q);
+		controller->showToast(Spark::Tr(
+			"Voice or video message is unavailable.",
+			"Голосовое или видеосообщение недоступно.",
+			"Sprach- oder Videonachricht nicht verfügbar."));
 		return;
 	}
 
@@ -1820,9 +2167,15 @@ void ShowSparkItemTranscription(
 		};
 		const auto state = box->lifetime().make_state<TranscriptionState>();
 
-		box->setTitle(rpl::single(isRoundVideo
-			? u"Video Message Transcription"_q
-			: u"Voice Transcription"_q));
+		box->setTitle(isRoundVideo
+			? Spark::TrValue(
+				"Video Message Transcription",
+				"Расшифровка видеосообщения",
+				"Videonachricht-Transkription")
+			: Spark::TrValue(
+				"Voice Transcription",
+				"Расшифровка голоса",
+				"Sprachtranskription"));
 		box->setWidth(st::boxWideWidth);
 		box->showLoading(true);
 
@@ -1830,24 +2183,40 @@ void ShowSparkItemTranscription(
 			object_ptr<::Ui::FlatLabel>(
 				box,
 				isRoundVideo
-					? u"Preparing video message..."_q
-					: u"Preparing voice message..."_q,
+					? Spark::Tr(
+						"Preparing video message...",
+						"Подготовка видеосообщения...",
+						"Videonachricht wird vorbereitet...")
+					: Spark::Tr(
+						"Preparing voice message...",
+						"Подготовка голосового сообщения...",
+						"Sprachnachricht wird vorbereitet..."),
 				st::boxLabel));
 		output->setSelectable(true);
 		output->setDoubleClickSelectsParagraph(true);
 
-		box->addLeftButton(rpl::single(u"Copy"_q), [=] {
-			if (state->transcript.trimmed().isEmpty()) {
-				box->showToast(u"Transcript is not ready yet."_q);
-				return;
-			}
-			QGuiApplication::clipboard()->setText(state->transcript);
-			box->showToast(u"Transcript copied to clipboard."_q);
-		});
+		box->addLeftButton(
+			Spark::TrValue("Copy", "Копировать", "Kopieren"),
+			[=] {
+				if (state->transcript.trimmed().isEmpty()) {
+					box->showToast(Spark::Tr(
+						"Transcript is not ready yet.",
+						"Расшифровка ещё не готова.",
+						"Transkript ist noch nicht fertig."));
+					return;
+				}
+				QGuiApplication::clipboard()->setText(state->transcript);
+				box->showToast(Spark::Tr(
+					"Transcript copied to clipboard.",
+					"Расшифровка скопирована в буфер обмена.",
+					"Transkript in die Zwischenablage kopiert."));
+			});
 
-		box->addButton(rpl::single(u"Close"_q), [=] {
-			box->closeBox();
-		});
+		box->addButton(
+			Spark::TrValue("Close", "Закрыть", "Schließen"),
+			[=] {
+				box->closeBox();
+			});
 
 		const auto handleDone = [=](QString text, QString error) {
 			crl::on_main(box, [=] {
@@ -1858,7 +2227,10 @@ void ShowSparkItemTranscription(
 				}
 				state->transcript = text.trimmed();
 				output->setText(state->transcript.isEmpty()
-					? u"(No speech detected.)"_q
+					? Spark::Tr(
+						"(No speech detected.)",
+						"(Речь не распознана.)",
+						"(Keine Sprache erkannt.)")
 					: state->transcript);
 			});
 		};
@@ -1869,7 +2241,10 @@ void ShowSparkItemTranscription(
 			}
 			state->started = true;
 			state->downloadLifetime.destroy();
-			output->setText(u"Transcribing locally with Whisper..."_q);
+			output->setText(Spark::Tr(
+				"Transcribing locally with Whisper...",
+				"Локальная расшифровка через Whisper...",
+				"Lokale Transkription mit Whisper..."));
 			state->request = Ai::Engine::instance().requestTranscription(
 				accountId,
 				path,
@@ -1882,7 +2257,10 @@ void ShowSparkItemTranscription(
 			}
 			state->started = true;
 			state->downloadLifetime.destroy();
-			output->setText(u"Transcribing locally with Whisper..."_q);
+			output->setText(Spark::Tr(
+				"Transcribing locally with Whisper...",
+				"Локальная расшифровка через Whisper...",
+				"Lokale Transkription mit Whisper..."));
 			state->request = Ai::Engine::instance().requestTranscriptionBytes(
 				accountId,
 				std::move(bytes),
@@ -1917,8 +2295,14 @@ void ShowSparkItemTranscription(
 		}
 
 		output->setText(isRoundVideo
-			? u"Downloading video message..."_q
-			: u"Downloading voice message..."_q);
+			? Spark::Tr(
+				"Downloading video message...",
+				"Загрузка видеосообщения...",
+				"Videonachricht wird heruntergeladen...")
+			: Spark::Tr(
+				"Downloading voice message...",
+				"Загрузка голосового сообщения...",
+				"Sprachnachricht wird heruntergeladen..."));
 
 		if (const auto session = sessionWeak.get()) {
 			session->downloaderTaskFinished(
@@ -1956,11 +2340,18 @@ void ShowSparkMessageAiAction(
 		const auto lang = !targetLanguage.trimmed().isEmpty()
 			? targetLanguage.trimmed()
 			: EffectiveTargetLanguage();
+		const auto displayLang = DisplayAiLanguageName(lang);
 		ShowSparkStreamingBox(
 			controller,
 			controller->widget().get(),
-			u"Translate to %1"_q.arg(lang),
-			u"Translating locally to %1..."_q.arg(lang),
+			Spark::Tr(
+				"Translate to %1",
+				"Перевод (%1)",
+				"Übersetzung (%1)").arg(displayLang),
+			Spark::Tr(
+				"Translating locally to %1...",
+				"Локальный перевод (%1)...",
+				"Lokale Übersetzung (%1)...").arg(displayLang),
 			[=](Ai::TextDone done, Ai::TokenDone token) {
 				return Ai::Engine::instance().requestTranslation(
 					accountId,
@@ -1973,8 +2364,14 @@ void ShowSparkMessageAiAction(
 		ShowSparkStreamingBox(
 			controller,
 			controller->widget().get(),
-			u"Message Summary"_q,
-			u"Summarizing message locally..."_q,
+			Spark::Tr(
+				"Message Summary",
+				"Краткое содержание",
+				"Nachrichtenzusammenfassung"),
+			Spark::Tr(
+				"Summarizing message locally...",
+				"Локальное составление сводки...",
+				"Nachricht wird lokal zusammengefasst..."),
 			[=](Ai::TextDone done, Ai::TokenDone token) {
 				return Ai::Engine::instance().requestPrompt(
 					accountId,
@@ -1987,8 +2384,14 @@ void ShowSparkMessageAiAction(
 		ShowSparkStreamingBox(
 			controller,
 			controller->widget().get(),
-			u"Explain Message"_q,
-			u"Analyzing message locally..."_q,
+			Spark::Tr(
+				"Explain Message",
+				"Объяснение сообщения",
+				"Nachricht erklären"),
+			Spark::Tr(
+				"Analyzing message locally...",
+				"Локальный анализ сообщения...",
+				"Nachricht wird lokal analysiert..."),
 			[=](Ai::TextDone done, Ai::TokenDone token) {
 				return Ai::Engine::instance().requestPrompt(
 					accountId,
@@ -2008,7 +2411,10 @@ void ShowSparkMessageMetadataBox(
 	}
 	const auto item = controller->session().data().message(itemId);
 	if (!item) {
-		controller->showToast(u"Message is unavailable."_q);
+		controller->showToast(Spark::Tr(
+			"Message is unavailable.",
+			"Сообщение недоступно.",
+			"Nachricht nicht verfügbar."));
 		return;
 	}
 
@@ -2038,39 +2444,64 @@ void ShowSparkMessageMetadataBox(
 	json.insert(u"message_id"_q, static_cast<qint64>(msgBare));
 	json.insert(u"is_server_id"_q, IsServerMsgId(item->id));
 	pushRow(
-		u"Message ID"_q,
+		Spark::Tr("Message ID", "ID сообщения", "Nachrichten-ID"),
 		IsServerMsgId(item->id)
 			? QString::number(msgBare)
-			: u"%1 (local)"_q.arg(msgBare),
+			: Spark::Tr("%1 (local)", "%1 (локальное)", "%1 (lokal)")
+				.arg(msgBare),
 		QString::number(msgBare));
 
 	const auto peer = item->history()->peer;
 	auto barePeerId = uint64(0);
 	auto botApiPeerId = QString();
-	auto peerKind = QString();
+	auto peerKindJson = QString();
+	auto peerKindDisplay = QString();
 	if (peerIsUser(peer->id)) {
 		barePeerId = peerToUser(peer->id).bare;
 		botApiPeerId = QString::number(barePeerId);
-		peerKind = peer->isSelf()
-			? u"Saved Messages"_q
-			: (peer->asUser() && peer->asUser()->isBot())
-			? u"Bot"_q
-			: u"User"_q;
+		if (peer->isSelf()) {
+			peerKindJson = u"Saved Messages"_q;
+			peerKindDisplay = Spark::Tr(
+				"Saved Messages",
+				"Избранное",
+				"Gespeichertes");
+		} else if (peer->asUser() && peer->asUser()->isBot()) {
+			peerKindJson = u"Bot"_q;
+			peerKindDisplay = Spark::Tr("Bot", "Бот", "Bot");
+		} else {
+			peerKindJson = u"User"_q;
+			peerKindDisplay = Spark::Tr("User", "Пользователь", "Nutzer");
+		}
 	} else if (peerIsChat(peer->id)) {
 		barePeerId = peerToChat(peer->id).bare;
 		botApiPeerId = u"-%1"_q.arg(barePeerId);
-		peerKind = u"Basic Group"_q;
+		peerKindJson = u"Basic Group"_q;
+		peerKindDisplay = Spark::Tr(
+			"Basic Group",
+			"Обычная группа",
+			"Basisgruppe");
 	} else if (peerIsChannel(peer->id)) {
 		barePeerId = peerToChannel(peer->id).bare;
 		botApiPeerId = u"-100%1"_q.arg(barePeerId);
-		peerKind = peer->isMegagroup() ? u"Supergroup"_q : u"Channel"_q;
+		if (peer->isMegagroup()) {
+			peerKindJson = u"Supergroup"_q;
+			peerKindDisplay = Spark::Tr(
+				"Supergroup",
+				"Супергруппа",
+				"Supergruppe");
+		} else {
+			peerKindJson = u"Channel"_q;
+			peerKindDisplay = Spark::Tr("Channel", "Канал", "Kanal");
+		}
 	}
 	json.insert(u"peer_id_bare"_q, QString::number(barePeerId));
 	json.insert(u"peer_id_bot_api"_q, botApiPeerId);
-	json.insert(u"peer_type"_q, peerKind);
+	json.insert(u"peer_type"_q, peerKindJson);
 	pushRow(
-		u"Peer ID"_q,
-		u"%1 · Bot API: %2 (%3)"_q.arg(barePeerId).arg(botApiPeerId, peerKind),
+		Spark::Tr("Peer ID", "ID чата / профиля", "Peer-ID"),
+		u"%1 · Bot API: %2 (%3)"_q
+			.arg(barePeerId)
+			.arg(botApiPeerId, peerKindDisplay),
 		botApiPeerId);
 
 	const auto sender = item->from();
@@ -2085,7 +2516,7 @@ void ShowSparkMessageMetadataBox(
 	json.insert(u"sender_id"_q, QString::number(bareSenderId));
 	json.insert(u"sender_name"_q, sender->name());
 	pushRow(
-		u"Sender ID"_q,
+		Spark::Tr("Sender ID", "ID отправителя", "Absender-ID"),
 		u"%1 (%2)"_q.arg(bareSenderId).arg(sender->name()),
 		QString::number(bareSenderId));
 
@@ -2116,15 +2547,17 @@ void ShowSparkMessageMetadataBox(
 		json.insert(u"dc_id"_q, dcId);
 	}
 	pushRow(
-		u"Datacenter"_q,
+		Spark::Tr("Datacenter", "Дата-центр", "Rechenzentrum"),
 		FormatDcWithRegion(dcId),
-		(dcId > 0) ? QString::number(dcId) : u"Unknown"_q);
+		(dcId > 0)
+			? QString::number(dcId)
+			: Spark::Tr("Unknown", "Неизвестно", "Unbekannt"));
 
 	const auto sentDate = item->date();
 	if (sentDate > 0) {
 		json.insert(u"date_unix"_q, static_cast<qint64>(sentDate));
 		pushRow(
-			u"Sent Date"_q,
+			Spark::Tr("Sent Date", "Дата отправки", "Sendedatum"),
 			FormatTimestampValue(sentDate),
 			QString::number(sentDate));
 	}
@@ -2132,7 +2565,7 @@ void ShowSparkMessageMetadataBox(
 		; edited && edited->date > 0) {
 		json.insert(u"edit_date_unix"_q, static_cast<qint64>(edited->date));
 		pushRow(
-			u"Edited Date"_q,
+			Spark::Tr("Edited Date", "Дата изменения", "Bearbeitungsdatum"),
 			FormatTimestampValue(edited->date),
 			QString::number(edited->date));
 	}
@@ -2141,10 +2574,13 @@ void ShowSparkMessageMetadataBox(
 		json.insert(u"spark_deleted"_q, true);
 		json.insert(u"deleted_date_unix"_q, static_cast<qint64>(deletedAt));
 		pushRow(
-			u"Deleted Date"_q,
+			Spark::Tr("Deleted Date", "Дата удаления", "Löschdatum"),
 			deletedAt > 0
 				? FormatTimestampValue(deletedAt)
-				: u"Retained by Spark Anti-Delete"_q,
+				: Spark::Tr(
+					"Retained by Spark Anti-Delete",
+					"Сохранено Spark Anti-Delete",
+					"Von Spark Anti-Delete behalten"),
 			deletedAt > 0 ? QString::number(deletedAt) : u"true"_q);
 	}
 
@@ -2152,7 +2588,7 @@ void ShowSparkMessageMetadataBox(
 	if (viewsCount >= 0) {
 		json.insert(u"views"_q, viewsCount);
 		pushRow(
-			u"Views"_q,
+			Spark::Tr("Views", "Просмотры", "Aufrufe"),
 			QString::number(viewsCount),
 			QString::number(viewsCount));
 	}
@@ -2160,7 +2596,7 @@ void ShowSparkMessageMetadataBox(
 		; viewsInfo && viewsInfo->forwardsCount > 0) {
 		json.insert(u"forwards"_q, viewsInfo->forwardsCount);
 		pushRow(
-			u"Forwards"_q,
+			Spark::Tr("Forwards", "Пересылки", "Weiterleitungen"),
 			QString::number(viewsInfo->forwardsCount),
 			QString::number(viewsInfo->forwardsCount));
 	}
@@ -2168,14 +2604,14 @@ void ShowSparkMessageMetadataBox(
 	if (const auto replyTo = item->replyToId()) {
 		json.insert(u"reply_to_msg_id"_q, static_cast<qint64>(replyTo.bare));
 		pushRow(
-			u"Reply-To ID"_q,
+			Spark::Tr("Reply-To ID", "ID ответа", "Antwort-auf-ID"),
 			QString::number(replyTo.bare),
 			QString::number(replyTo.bare));
 	}
 	if (const auto topicRoot = item->topicRootId()) {
 		json.insert(u"topic_root_id"_q, static_cast<qint64>(topicRoot.bare));
 		pushRow(
-			u"Topic Root ID"_q,
+			Spark::Tr("Topic Root ID", "ID темы", "Themen-ID"),
 			QString::number(topicRoot.bare),
 			QString::number(topicRoot.bare));
 	}
@@ -2197,8 +2633,11 @@ void ShowSparkMessageMetadataBox(
 	json.insert(u"entities"_q, entitiesJson);
 	if (original.entities.empty()) {
 		pushRow(
-			u"Entities"_q,
-			u"0 (Text length: %1)"_q.arg(original.text.size()),
+			Spark::Tr("Entities", "Разметка текста", "Entitäten"),
+			Spark::Tr(
+				"0 (Text length: %1)",
+				"0 (длина текста: %1)",
+				"0 (Textlänge: %1)").arg(original.text.size()),
 			u"0"_q);
 	} else {
 		QStringList breakdown;
@@ -2208,7 +2647,10 @@ void ShowSparkMessageMetadataBox(
 		const auto summary = u"%1 (%2)"_q
 			.arg(original.entities.size())
 			.arg(breakdown.join(u", "_q));
-		pushRow(u"Entities"_q, summary, summary);
+		pushRow(
+			Spark::Tr("Entities", "Разметка текста", "Entitäten"),
+			summary,
+			summary);
 	}
 
 	if (const auto media = item->media()) {
@@ -2220,23 +2662,26 @@ void ShowSparkMessageMetadataBox(
 			mediaJson.insert(u"mime_type"_q, document->mimeString());
 			mediaJson.insert(u"filename"_q, document->filename());
 			mediaJson.insert(u"size_bytes"_q, static_cast<qint64>(document->size));
-			pushRow(u"Document ID"_q, docIdStr, docIdStr);
+			pushRow(
+				Spark::Tr("Document ID", "ID документа", "Dokument-ID"),
+				docIdStr,
+				docIdStr);
 			if (!document->mimeString().isEmpty()) {
 				pushRow(
-					u"MIME Type"_q,
+					Spark::Tr("MIME Type", "MIME-тип", "MIME-Typ"),
 					document->mimeString(),
 					document->mimeString());
 			}
 			if (!document->filename().isEmpty()) {
 				pushRow(
-					u"File Name"_q,
+					Spark::Tr("File Name", "Имя файла", "Dateiname"),
 					document->filename(),
 					document->filename());
 			}
 			if (document->size > 0) {
 				pushRow(
-					u"File Size"_q,
-					u"%1 (%2 bytes)"_q
+					Spark::Tr("File Size", "Размер файла", "Dateigröße"),
+					Spark::Tr("%1 (%2 bytes)", "%1 (%2 байт)", "%1 (%2 Bytes)")
 						.arg(::Ui::FormatSizeText(document->size))
 						.arg(document->size),
 					QString::number(document->size));
@@ -2247,7 +2692,10 @@ void ShowSparkMessageMetadataBox(
 					.arg(document->dimensions.height());
 				mediaJson.insert(u"width"_q, document->dimensions.width());
 				mediaJson.insert(u"height"_q, document->dimensions.height());
-				pushRow(u"Dimensions"_q, dims, dims);
+				pushRow(
+					Spark::Tr("Dimensions", "Разрешение", "Abmessungen"),
+					dims,
+					dims);
 			}
 		} else if (const auto photo = media->photo()) {
 			const auto photoIdStr = QString::number(photo->id);
@@ -2257,13 +2705,19 @@ void ShowSparkMessageMetadataBox(
 			mediaJson.insert(u"id"_q, photoIdStr);
 			mediaJson.insert(u"width"_q, photo->width());
 			mediaJson.insert(u"height"_q, photo->height());
-			pushRow(u"Photo ID"_q, photoIdStr, photoIdStr);
-			pushRow(u"Dimensions"_q, dims, dims);
+			pushRow(
+				Spark::Tr("Photo ID", "ID фото", "Foto-ID"),
+				photoIdStr,
+				photoIdStr);
+			pushRow(
+				Spark::Tr("Dimensions", "Разрешение", "Abmessungen"),
+				dims,
+				dims);
 			if (bytes > 0) {
 				mediaJson.insert(u"size_bytes"_q, bytes);
 				pushRow(
-					u"Photo Size"_q,
-					u"%1 (%2 bytes)"_q
+					Spark::Tr("Photo Size", "Размер фото", "Fotogröße"),
+					Spark::Tr("%1 (%2 bytes)", "%1 (%2 байт)", "%1 (%2 Bytes)")
 						.arg(::Ui::FormatSizeText(bytes))
 						.arg(bytes),
 					QString::number(bytes));
@@ -2278,13 +2732,19 @@ void ShowSparkMessageMetadataBox(
 		QJsonDocument(json).toJson(QJsonDocument::Indented));
 
 	controller->show(Box([=](not_null<::Ui::GenericBox*> box) {
-		box->setTitle(rpl::single(u"Message Details"_q));
+		box->setTitle(Spark::TrValue(
+			"Message Details",
+			"Сведения о сообщении",
+			"Nachrichtendetails"));
 		box->setWidth(st::boxWideWidth);
 
 		const auto container = box->verticalLayout();
 		::Ui::AddSubsectionTitle(
 			container,
-			rpl::single(u"Click any row to copy"_q));
+			Spark::TrValue(
+				"Click any row to copy",
+				"Нажмите на строку, чтобы скопировать",
+				"Auf eine Zeile klicken zum Kopieren"));
 
 		for (const auto &row : rows) {
 			const auto button = container->add(object_ptr<::Ui::SettingsButton>(
@@ -2293,18 +2753,28 @@ void ShowSparkMessageMetadataBox(
 				st::defaultSettingsButton));
 			button->setClickedCallback([=, label = row.label, value = row.copyValue] {
 				QGuiApplication::clipboard()->setText(value);
-				box->showToast(u"%1 copied to clipboard."_q.arg(label));
+				box->showToast(Spark::Tr(
+					"%1 copied to clipboard.",
+					"%1 скопировано в буфер обмена.",
+					"%1 in die Zwischenablage kopiert.").arg(label));
 			});
 		}
 
-		box->addLeftButton(rpl::single(u"Copy JSON"_q), [=] {
-			QGuiApplication::clipboard()->setText(formattedJson);
-			box->showToast(u"Message JSON copied to clipboard."_q);
-		});
+		box->addLeftButton(
+			Spark::TrValue("Copy JSON", "Копировать JSON", "JSON kopieren"),
+			[=] {
+				QGuiApplication::clipboard()->setText(formattedJson);
+				box->showToast(Spark::Tr(
+					"Message JSON copied to clipboard.",
+					"JSON сообщения скопирован в буфер обмена.",
+					"Nachrichten-JSON in die Zwischenablage kopiert."));
+			});
 
-		box->addButton(rpl::single(u"Close"_q), [=] {
-			box->closeBox();
-		});
+		box->addButton(
+			Spark::TrValue("Close", "Закрыть", "Schließen"),
+			[=] {
+				box->closeBox();
+			});
 	}), ::Ui::LayerOption::KeepOther);
 }
 
@@ -2329,11 +2799,17 @@ void RepeatSparkMessage(
 		: static_cast<Data::Thread*>(history.get());
 
 	if (!Data::CanSend(thread, item->requiredSendRight())) {
-		controller->showToast(u"You cannot send this message in this chat."_q);
+		controller->showToast(Spark::Tr(
+			"You cannot send this message in this chat.",
+			"Вы не можете отправить это сообщение в этот чат.",
+			"Du kannst diese Nachricht in diesem Chat nicht senden."));
 		return;
 	}
 	if (peer->slowmodeSecondsLeft() > 0) {
-		controller->showToast(u"Slow mode is active in this chat."_q);
+		controller->showToast(Spark::Tr(
+			"Slow mode is active in this chat.",
+			"В этом чате включён медленный режим.",
+			"In diesem Chat ist der langsame Modus aktiv."));
 		return;
 	}
 
@@ -2366,7 +2842,10 @@ void RepeatSparkMessage(
 			return;
 		}
 		if (!media->webpage() && message.textWithTags.text.trimmed().isEmpty()) {
-			controller->showToast(u"This media type cannot be repeated directly."_q);
+			controller->showToast(Spark::Tr(
+				"This media type cannot be repeated directly.",
+				"Этот тип медиа нельзя повторить напрямую.",
+				"Dieser Medientyp kann nicht direkt wiederholt werden."));
 			return;
 		}
 	}
@@ -2402,7 +2881,10 @@ void AddSparkMessageContextActions(
 		&& (document->isVoiceMessage() || document->isVideoMessage())
 		&& SparkSettings::voiceTranscriptionEnabled()) {
 		menu->addAction(
-			u"Transcribe Voice"_q,
+			Spark::Tr(
+				"Transcribe Voice",
+				"Расшифровать голос",
+				"Sprache transkribieren"),
 			[=] {
 				if (const auto strong = controllerWeak.get()) {
 					ShowSparkItemTranscription(strong, itemId);
@@ -2417,9 +2899,11 @@ void AddSparkMessageContextActions(
 			menu,
 			st::popupMenuWithIcons);
 		const auto defaultLang = EffectiveTargetLanguage();
+		const auto defaultLangDisplay = DisplayAiLanguageName(defaultLang);
 
 		aiMenu->addAction(
-			u"Translate (%1)"_q.arg(defaultLang),
+			Spark::Tr("Translate (%1)", "Перевести (%1)", "Übersetzen (%1)")
+				.arg(defaultLangDisplay),
 			[=] {
 				if (const auto strong = controllerWeak.get()) {
 					ShowSparkMessageAiAction(
@@ -2436,7 +2920,8 @@ void AddSparkMessageContextActions(
 			st::popupMenuWithIcons);
 		for (const auto *langRaw : kAiLanguages) {
 			const auto lang = QString::fromUtf8(langRaw);
-			translateToMenu->addAction(lang, [=] {
+			const auto displayLang = DisplayAiLanguageName(lang);
+			translateToMenu->addAction(displayLang, [=] {
 				if (const auto strong = controllerWeak.get()) {
 					ShowSparkMessageAiAction(
 						strong,
@@ -2447,12 +2932,12 @@ void AddSparkMessageContextActions(
 			});
 		}
 		aiMenu->addAction(
-			u"Translate to..."_q,
+			Spark::Tr("Translate to...", "Перевести на...", "Übersetzen in..."),
 			std::move(translateToMenu),
 			&st::menuIconTranslate);
 
 		aiMenu->addAction(
-			u"Summarize"_q,
+			Spark::Tr("Summarize", "Пересказать", "Zusammenfassen"),
 			[=] {
 				if (const auto strong = controllerWeak.get()) {
 					ShowSparkMessageAiAction(
@@ -2464,7 +2949,7 @@ void AddSparkMessageContextActions(
 			&st::menuIconArticle);
 
 		aiMenu->addAction(
-			u"Explain"_q,
+			Spark::Tr("Explain", "Объяснить", "Erklären"),
 			[=] {
 				if (const auto strong = controllerWeak.get()) {
 					ShowSparkMessageAiAction(
@@ -2511,7 +2996,7 @@ void AddSparkMessageContextActions(
 
 	if (canRepeatContent) {
 		menu->addAction(
-			u"Repeat (+1)"_q,
+			Spark::Tr("Repeat (+1)", "Повторить (+1)", "Wiederholen (+1)"),
 			[=] {
 				if (const auto strong = controllerWeak.get()) {
 					RepeatSparkMessage(strong, itemId);
@@ -2521,7 +3006,10 @@ void AddSparkMessageContextActions(
 	}
 
 	menu->addAction(
-		u"Edit && Delete History"_q,
+		Spark::Tr(
+			"Edit && Delete History",
+			"История изменений и удалений",
+			"Bearbeitungs- && Löschverlauf"),
 		[=] {
 			if (const auto strong = controllerWeak.get()) {
 				RevisionsBox::Show(
@@ -2534,7 +3022,10 @@ void AddSparkMessageContextActions(
 		&st::menuIconRestore);
 
 	menu->addAction(
-		u"Message Details"_q,
+		Spark::Tr(
+			"Message Details",
+			"Сведения о сообщении",
+			"Nachrichtendetails"),
 		[=] {
 			if (const auto strong = controllerWeak.get()) {
 				ShowSparkMessageMetadataBox(strong, itemId);

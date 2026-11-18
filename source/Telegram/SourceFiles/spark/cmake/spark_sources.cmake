@@ -16,6 +16,7 @@ endif()
 
 set(SPARK_CORE_HEADERS
   ${SPARK_SOURCE_ROOT}/spark/spark_types.h
+  ${SPARK_SOURCE_ROOT}/spark/spark_i18n.h
   ${SPARK_SOURCE_ROOT}/spark/spark_settings.h
   ${SPARK_SOURCE_ROOT}/spark/spark_host.h
   ${SPARK_SOURCE_ROOT}/spark/spark_host_adapter.h
@@ -46,6 +47,7 @@ set(SPARK_CORE_HEADERS
 )
 
 set(SPARK_CORE_SOURCES
+  ${SPARK_SOURCE_ROOT}/spark/spark_i18n.cpp
   ${SPARK_SOURCE_ROOT}/spark/spark_settings.cpp
   ${SPARK_SOURCE_ROOT}/spark/spark_host.cpp
   ${SPARK_SOURCE_ROOT}/spark/spark_host_adapter.cpp

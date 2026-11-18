@@ -2,6 +2,7 @@
 
 #include "spark/plugins/spark_plugin_engine.h"
 #include "spark/spark_host.h"
+#include "spark/spark_i18n.h"
 #include "spark/spark_settings.h"
 
 #include <QtCore/QJsonArray>
@@ -87,15 +88,15 @@ void ShowBoxLayer(QWidget *parent, object_ptr<::Ui::BoxContent> box) {
 [[nodiscard]] QString ProfileLabel(CompatProfile profile) {
 	switch (profile) {
 	case CompatProfile::DesktopCompatible:
-		return u"Desktop compatible"_q;
+		return Spark::Tr("Desktop compatible", "Совместим с ПК", "Desktop-kompatibel");
 	case CompatProfile::PartialShim:
-		return u"Desktop shim"_q;
+		return Spark::Tr("Desktop shim", "Адаптация для ПК", "Desktop-Shim");
 	case CompatProfile::AndroidUiOnly:
-		return u"Android UI skipped"_q;
+		return Spark::Tr("Android UI skipped", "Android UI пропущен", "Android-UI übersprungen");
 	case CompatProfile::Rejected:
-		return u"Unsupported"_q;
+		return Spark::Tr("Unsupported", "Не поддерживается", "Nicht unterstützt");
 	}
-	return u"Unknown"_q;
+	return Spark::Tr("Unknown", "Неизвестно", "Unbekannt");
 }
 
 [[nodiscard]] bool IsPluginLoaded(const QString &pluginId) {
@@ -123,27 +124,48 @@ private:
 
 	AccountId _accountId = 0;
 	::Ui::VerticalLayout *_listLayout = nullptr;
-	rpl::variable<QString> _statusText = u"Starting portable Python runtime…"_q;
+	rpl::variable<QString> _statusText = Spark::Tr(
+		"Starting portable Python runtime…",
+		"Запуск портативной среды Python…",
+		"Portables Python wird gestartet…");
 	bool _runtimeReady = false;
 
 };
 
 void PluginManagerBox::prepare() {
-	setTitle(rpl::single(u"Spark Python Plugins"_q));
+	setTitle(Spark::TrValue(
+		"Spark Python Plugins",
+		"Плагины Python (Spark)",
+		"Spark-Python-Plugins"));
 	setDimensions(st::boxWideWidth, st::boxMaxListHeight);
 
-	addButton(rpl::single(u"Close"_q), [=] { closeBox(); });
-	addLeftButton(rpl::single(u"Install .py…"_q), [=] { promptInstallFile(); });
+	addButton(
+		Spark::TrValue("Close", "Закрыть", "Schließen"),
+		[=] { closeBox(); });
+	addLeftButton(
+		Spark::TrValue(
+			"Install .plugin…",
+			"Установить .plugin…",
+			".plugin installieren…"),
+		[=] { promptInstallFile(); });
 
 	auto content = object_ptr<::Ui::VerticalLayout>(this);
 	const auto layout = content.data();
 
 	::Ui::AddSkip(layout);
-	::Ui::AddSubsectionTitle(layout, rpl::single(u"Plugin Management"_q));
+	::Ui::AddSubsectionTitle(
+		layout,
+		Spark::TrValue(
+			"Plugin Management",
+			"Управление плагинами",
+			"Plugin-Verwaltung"));
 
 	::Settings::AddButtonWithIcon(
 		layout,
-		rpl::single(u"Install Plugin File (.py / .plugin)…"_q),
+		Spark::TrValue(
+			"Install .plugin File…",
+			"Установить файл .plugin…",
+			".plugin-Datei installieren…"),
 		st::settingsButtonLight,
 		{ &st::menuIconAdd }
 	)->setClickedCallback([=] {
@@ -152,7 +174,10 @@ void PluginManagerBox::prepare() {
 
 	::Settings::AddButtonWithIcon(
 		layout,
-		rpl::single(u"Open Plugins Folder"_q),
+		Spark::TrValue(
+			"Open Plugins Folder",
+			"Открыть папку плагинов",
+			"Plugin-Ordner öffnen"),
 		st::settingsButton,
 		{ &st::menuIconShowInFolder }
 	)->setClickedCallback([] {
@@ -161,7 +186,10 @@ void PluginManagerBox::prepare() {
 
 	::Settings::AddButtonWithIcon(
 		layout,
-		rpl::single(u"Refresh Plugins"_q),
+		Spark::TrValue(
+			"Reload Plugins",
+			"Перезагрузить плагины",
+			"Plugins neu laden"),
 		st::settingsButton,
 		{ &st::menuIconRestore }
 	)->setClickedCallback([=] {
@@ -171,13 +199,24 @@ void PluginManagerBox::prepare() {
 	::Ui::AddSkip(layout);
 	::Ui::AddDividerText(
 		layout,
-		rpl::single(
-			u"Plugins execute Python code locally with your user permissions "
-			u"(not a security sandbox). Install and enable only plugins you "
-			u"have reviewed and trust."_q));
+		Spark::TrValue(
+			"Plugins execute Python code locally with your user permissions "
+			"(not a security sandbox). Install and enable only plugins you "
+			"have reviewed and trust.",
+			"Плагины выполняют код Python локально с правами вашего пользователя "
+			"(без песочницы). Устанавливайте и включайте только проверенные "
+			"плагины, которым доверяете.",
+			"Plugins führen Python-Code lokal mit Ihren Benutzerrechten aus "
+			"(keine Sicherheits-Sandbox). Installieren und aktivieren Sie nur "
+			"geprüfte Plugins, denen Sie vertrauen."));
 
 	::Ui::AddSkip(layout);
-	::Ui::AddSubsectionTitle(layout, rpl::single(u"Discovered Plugins"_q));
+	::Ui::AddSubsectionTitle(
+		layout,
+		Spark::TrValue(
+			"Discovered Plugins",
+			"Найденные плагины",
+			"Gefundene Plugins"));
 
 	layout->add(
 		object_ptr<::Ui::FlatLabel>(
@@ -197,7 +236,10 @@ void PluginManagerBox::prepare() {
 void PluginManagerBox::startRuntimeAndRefresh() {
 	if (!SparkSettings::pluginsEnabled()) {
 		_runtimeReady = false;
-		_statusText = u"Python plugins are disabled in Spark Settings."_q;
+		_statusText = Spark::Tr(
+			"Python plugins are disabled in Spark Settings.",
+			"Плагины Python отключены в настройках Spark.",
+			"Python-Plugins sind in den Spark-Einstellungen deaktiviert.");
 		if (_listLayout) {
 			_listLayout->clear();
 			if (_listLayout->width() > 0) {
@@ -206,7 +248,10 @@ void PluginManagerBox::startRuntimeAndRefresh() {
 		}
 		return;
 	}
-	_statusText = u"Starting portable Python runtime…"_q;
+	_statusText = Spark::Tr(
+		"Starting portable Python runtime…",
+		"Запуск портативной среды Python…",
+		"Portables Python wird gestartet…");
 	const auto weak = base::make_weak(this);
 	Plugins::PythonEngine::instance().requestStart([weak](bool ok) {
 		if (!weak) {
@@ -216,7 +261,10 @@ void PluginManagerBox::startRuntimeAndRefresh() {
 		if (ok) {
 			weak->refreshList();
 		} else {
-			weak->_statusText = u"Portable Python/SDK runtime is unavailable."_q;
+			weak->_statusText = Spark::Tr(
+				"Portable Python/SDK runtime is unavailable.",
+				"Портативная среда Python/SDK недоступна.",
+				"Portables Python/SDK ist nicht verfügbar.");
 		}
 	});
 }
@@ -226,7 +274,10 @@ void PluginManagerBox::refreshList() {
 		startRuntimeAndRefresh();
 		return;
 	}
-	_statusText = u"Scanning plugins directory…"_q;
+	_statusText = Spark::Tr(
+		"Scanning plugins directory…",
+		"Сканирование папки плагинов…",
+		"Plugin-Ordner wird durchsucht…");
 	const auto weak = base::make_weak(this);
 	Plugins::PythonEngine::instance().requestDiscover(
 		[weak](QVector<PluginMeta> discovered) {
@@ -243,12 +294,21 @@ void PluginManagerBox::renderDiscovered(const QVector<PluginMeta> &discovered) {
 	_listLayout->clear();
 
 	if (discovered.isEmpty()) {
-		_statusText = u"0 plugins found in plugins directory."_q;
+		_statusText = Spark::Tr(
+			"0 plugins found in plugins directory.",
+			"В папке плагинов найдено 0 плагинов.",
+			"0 Plugins im Plugin-Ordner gefunden.");
 		_listLayout->add(
 			object_ptr<::Ui::FlatLabel>(
 				_listLayout,
-				u"No Python plugins installed yet. Use \"Install Plugin File\" "
-				u"above to import a trusted .py or .plugin file."_q,
+				Spark::Tr(
+					"No Python plugins installed yet. Use \"Install .plugin File\" "
+					"above to import a trusted .py or .plugin file.",
+					"Плагины Python ещё не установлены. Нажмите «Установить файл .plugin» "
+					"выше, чтобы импортировать проверенный файл .py или .plugin.",
+					"Noch keine Python-Plugins installiert. Verwenden Sie oben "
+					"„.plugin-Datei installieren“, um eine vertrauenswürdige .py- oder "
+					".plugin-Datei zu importieren."),
 				st::settingsSearchNoResults),
 			st::settingsSearchNoResultsPadding);
 		if (_listLayout->width() > 0) {
@@ -258,10 +318,16 @@ void PluginManagerBox::renderDiscovered(const QVector<PluginMeta> &discovered) {
 	}
 
 	_statusText = (_accountId != 0)
-		? u"%1 plugin(s) discovered. Click a plugin to configure it."_q.arg(
-			discovered.size())
-		: u"%1 plugin(s) discovered. Sign in to activate per-account plugins."_q.arg(
-			discovered.size());
+		? Spark::Tr(
+			"%1 plugin(s) discovered. Click a plugin to configure it.",
+			"Найдено плагинов: %1. Нажмите на плагин для настройки.",
+			"%1 Plugin(s) gefunden. Zum Konfigurieren auf ein Plugin klicken.")
+			.arg(discovered.size())
+		: Spark::Tr(
+			"%1 plugin(s) discovered. Sign in to activate per-account plugins.",
+			"Найдено плагинов: %1. Войдите в аккаунт для включения плагинов.",
+			"%1 Plugin(s) gefunden. Melde dich an, um Plugins pro Konto zu aktivieren.")
+			.arg(discovered.size());
 
 	QSet<QString> loadedIds;
 	for (const auto &loaded : Plugins::PythonEngine::instance().loadedPlugins()) {
@@ -271,9 +337,9 @@ void PluginManagerBox::renderDiscovered(const QVector<PluginMeta> &discovered) {
 	for (const auto &meta : discovered) {
 		const auto isLoaded = loadedIds.contains(meta.id);
 		const auto badge = !meta.enabled()
-			? u"Rejected"_q
+			? Spark::Tr("Rejected", "Отклонён", "Abgelehnt")
 			: isLoaded
-			? u"Active"_q
+			? Spark::Tr("Active", "Активен", "Aktiv")
 			: ProfileLabel(meta.profile);
 
 		const auto row = ::Settings::AddButtonWithLabel(
@@ -298,17 +364,28 @@ void PluginManagerBox::renderDiscovered(const QVector<PluginMeta> &discovered) {
 			toggle->clicks() | rpl::on_next([=, this] {
 				const auto currentlyChecked = checkView->checked();
 				if (!currentlyChecked) {
-					const auto confirmText = u"Enable \"%1\" (v%2)?\n\n"
-						u"This executes Python code with your user, file, and "
-						u"network permissions (not sandboxed). Enable only "
-						u"code you reviewed and trust."_q.arg(
-							meta.name,
-							meta.version);
+					const auto confirmText = Spark::Tr(
+						"Enable \"%1\" (v%2)?\n\n"
+						"This executes Python code with your user, file, and "
+						"network permissions (not sandboxed). Enable only "
+						"code you reviewed and trust.",
+						"Включить «%1» (v%2)?\n\n"
+						"Плагин выполняет код Python с вашими правами на файлы и "
+						"сеть (без песочницы). Включайте только проверенный код, "
+						"которому доверяете.",
+						"„%1“ (v%2) aktivieren?\n\n"
+						"Dadurch wird Python-Code mit Ihren Benutzer-, Datei- und "
+						"Netzwerkrechten ausgeführt (ohne Sandbox). Aktivieren Sie "
+						"nur geprüften Code, dem Sie vertrauen.")
+						.arg(meta.name, meta.version);
 					getDelegate()->show(::Ui::MakeConfirmBox({
 						.text = confirmText,
 						.confirmed = crl::guard(this, [=](Fn<void()> close) {
 							close();
-							_statusText = u"Activating %1…"_q.arg(meta.name);
+							_statusText = Spark::Tr(
+								"Activating %1…",
+								"Активация %1…",
+								"%1 wird aktiviert…").arg(meta.name);
 							const auto activateOnWorker = crl::guard(this, [=] {
 								const auto weak = base::make_weak(this);
 								const auto viewPtr = checkView;
@@ -323,14 +400,23 @@ void PluginManagerBox::renderDiscovered(const QVector<PluginMeta> &discovered) {
 											ok,
 											anim::type::normal);
 										weak->_statusText = ok
-											? u"Enabled %1."_q.arg(name)
-											: u"Failed to enable %1."_q.arg(name);
+											? Spark::Tr(
+												"Enabled %1.",
+												"Плагин %1 включён.",
+												"%1 aktiviert.").arg(name)
+											: Spark::Tr(
+												"Failed to enable %1.",
+												"Не удалось включить %1.",
+												"Aktivierung von %1 fehlgeschlagen.").arg(name);
 										weak->showToast(weak->_statusText.current());
 									});
 							});
 							if (!meta.requirements.isEmpty()) {
-								_statusText = u"Installing requirements for %1…"_q.arg(
-									meta.name);
+								_statusText = Spark::Tr(
+									"Installing requirements for %1…",
+									"Установка зависимостей для %1…",
+									"Abhängigkeiten für %1 werden installiert…")
+									.arg(meta.name);
 								const auto weak = base::make_weak(this);
 								const auto metaCopy = meta;
 								crl::async([weak, metaCopy, activateOnWorker] {
@@ -338,8 +424,11 @@ void PluginManagerBox::renderDiscovered(const QVector<PluginMeta> &discovered) {
 										.installRequirements(metaCopy);
 									crl::on_main(weak, [weak, reqOk, name = metaCopy.name, activateOnWorker] {
 										if (!reqOk) {
-											weak->_statusText = u"Failed to install pip requirements for %1."_q.arg(
-												name);
+											weak->_statusText = Spark::Tr(
+												"Failed to install pip requirements for %1.",
+												"Не удалось установить pip-зависимости для %1.",
+												"Installation der pip-Abhängigkeiten für %1 fehlgeschlagen.")
+												.arg(name);
 											weak->showToast(weak->_statusText.current());
 											return;
 										}
@@ -350,8 +439,14 @@ void PluginManagerBox::renderDiscovered(const QVector<PluginMeta> &discovered) {
 								activateOnWorker();
 							}
 						}),
-						.confirmText = u"Trust & Enable"_q,
-						.title = u"Trust Python Plugin"_q,
+						.confirmText = Spark::Tr(
+							"Trust & Enable",
+							"Доверять и включить",
+							"Vertrauen & aktivieren"),
+						.title = Spark::Tr(
+							"Trust Python Plugin",
+							"Доверие плагину Python",
+							"Python-Plugin vertrauen"),
 					}));
 				} else {
 					const auto weak = base::make_weak(this);
@@ -365,10 +460,16 @@ void PluginManagerBox::renderDiscovered(const QVector<PluginMeta> &discovered) {
 							}
 							if (ok) {
 								viewPtr->setChecked(false, anim::type::normal);
-								weak->_statusText = u"Disabled %1."_q.arg(name);
+								weak->_statusText = Spark::Tr(
+									"Disabled %1.",
+									"Плагин %1 отключён.",
+									"%1 deaktiviert.").arg(name);
 							} else {
-								weak->_statusText = u"Could not disable %1 for this account."_q.arg(
-									name);
+								weak->_statusText = Spark::Tr(
+									"Could not disable %1 for this account.",
+									"Не удалось отключить %1 для этого аккаунта.",
+									"%1 konnte für dieses Konto nicht deaktiviert werden.")
+									.arg(name);
 							}
 							weak->showToast(weak->_statusText.current());
 						});
@@ -378,14 +479,20 @@ void PluginManagerBox::renderDiscovered(const QVector<PluginMeta> &discovered) {
 
 		auto details = u"v%1"_q.arg(meta.version);
 		if (!meta.author.isEmpty()) {
-			details += u" · by %1"_q.arg(meta.author);
+			details += Spark::Tr(
+				" · by %1",
+				" · автор: %1",
+				" · von %1").arg(meta.author);
 		}
 		details += u" · %1"_q.arg(ProfileLabel(meta.profile));
 		if (!meta.description.isEmpty()) {
 			details += u"\n%1"_q.arg(meta.description);
 		}
 		if (!meta.enabled() && !meta.rejectionReason.isEmpty()) {
-			details += u"\nReason: %1"_q.arg(meta.rejectionReason);
+			details += Spark::Tr(
+				"\nReason: %1",
+				"\nПричина: %1",
+				"\nGrund: %1").arg(meta.rejectionReason);
 		}
 		_listLayout->add(
 			object_ptr<::Ui::FlatLabel>(
@@ -407,8 +514,14 @@ void PluginManagerBox::promptInstallFile() {
 	}
 	::FileDialog::GetOpenPath(
 		this,
-		u"Select Spark Python Plugin"_q,
-		u"Python Plugins (*.py *.plugin);;All Files (*.*)"_q,
+		Spark::Tr(
+			"Select Spark Python Plugin",
+			"Выберите плагин Python для Spark",
+			"Spark-Python-Plugin auswählen"),
+		Spark::Tr(
+			"Python Plugins (*.py *.plugin);;All Files (*.*)",
+			"Плагины Python (*.py *.plugin);;Все файлы (*.*)",
+			"Python-Plugins (*.py *.plugin);;Alle Dateien (*.*)"),
 		crl::guard(this, [=](::FileDialog::OpenResult &&result) {
 			if (result.paths.isEmpty() || result.paths.front().isEmpty()) {
 				return;
@@ -420,7 +533,10 @@ void PluginManagerBox::promptInstallFile() {
 void PluginManagerBox::installFromPath(const QString &sourcePath) {
 	const auto srcInfo = QFileInfo(sourcePath);
 	if (!srcInfo.exists() || !srcInfo.isFile()) {
-		showToast(u"Selected plugin file does not exist."_q);
+		showToast(Spark::Tr(
+			"Selected plugin file does not exist.",
+			"Выбранный файл плагина не существует.",
+			"Die ausgewählte Plugin-Datei existiert nicht."));
 		return;
 	}
 	const auto fileName = srcInfo.fileName();
@@ -430,18 +546,35 @@ void PluginManagerBox::installFromPath(const QString &sourcePath) {
 		&& srcInfo.canonicalFilePath() == QFileInfo(destPath).canonicalFilePath());
 
 	if (sameFile) {
-		showToast(u"%1 is already in the plugins folder."_q.arg(fileName));
+		showToast(Spark::Tr(
+			"%1 is already in the plugins folder.",
+			"Файл %1 уже находится в папке плагинов.",
+			"%1 befindet sich bereits im Plugin-Ordner.").arg(fileName));
 		startRuntimeAndRefresh();
 		return;
 	}
 
 	const auto existsAlready = QFileInfo::exists(destPath);
 	const auto confirmMsg = existsAlready
-		? u"Replace existing \"%1\" in your Spark plugins folder?\n\n"
-			u"Install only Python code you reviewed and trust."_q.arg(fileName)
-		: u"Copy \"%1\" into your Spark plugins folder?\n\n"
-			u"Plugins are not enabled until you explicitly trust and "
-			u"activate them."_q.arg(fileName);
+		? Spark::Tr(
+			"Replace existing \"%1\" in your Spark plugins folder?\n\n"
+			"Install only Python code you reviewed and trust.",
+			"Заменить существующий файл «%1» в папке плагинов Spark?\n\n"
+			"Устанавливайте только проверенный код Python, которому доверяете.",
+			"Vorhandene Datei „%1“ im Spark-Plugin-Ordner ersetzen?\n\n"
+			"Installieren Sie nur geprüften Python-Code, dem Sie vertrauen.")
+			.arg(fileName)
+		: Spark::Tr(
+			"Copy \"%1\" into your Spark plugins folder?\n\n"
+			"Plugins are not enabled until you explicitly trust and "
+			"activate them.",
+			"Скопировать «%1» в папку плагинов Spark?\n\n"
+			"Плагины не запускаются, пока вы явно не разрешите их "
+			"включение.",
+			"„%1“ in den Spark-Plugin-Ordner kopieren?\n\n"
+			"Plugins werden erst ausgeführt, wenn Sie ihnen ausdrücklich "
+			"vertrauen und sie aktivieren.")
+			.arg(fileName);
 
 	getDelegate()->show(::Ui::MakeConfirmBox({
 		.text = confirmMsg,
@@ -456,17 +589,28 @@ void PluginManagerBox::installFromPath(const QString &sourcePath) {
 				const auto copied = QFile::copy(sourcePath, destPath);
 				crl::on_main(weak, [weak, copied, fileName] {
 					if (copied) {
-						weak->showToast(u"Installed %1."_q.arg(fileName));
+						weak->showToast(Spark::Tr(
+							"Installed %1.",
+							"Установлен плагин %1.",
+							"%1 installiert.").arg(fileName));
 						weak->startRuntimeAndRefresh();
 					} else {
-						weak->showToast(u"Failed to copy %1 into plugins folder."_q.arg(
-							fileName));
+						weak->showToast(Spark::Tr(
+							"Failed to copy %1 into plugins folder.",
+							"Не удалось скопировать %1 в папку плагинов.",
+							"%1 konnte nicht in den Plugin-Ordner kopiert werden.")
+							.arg(fileName));
 					}
 				});
 			});
 		}),
-		.confirmText = existsAlready ? u"Replace"_q : u"Install"_q,
-		.title = u"Install Python Plugin"_q,
+		.confirmText = existsAlready
+			? Spark::Tr("Replace", "Заменить", "Ersetzen")
+			: Spark::Tr("Install", "Установить", "Installieren"),
+		.title = Spark::Tr(
+			"Install Python Plugin",
+			"Установка плагина Python",
+			"Python-Plugin installieren"),
 	}));
 }
 
@@ -478,7 +622,10 @@ PluginSettingsBox::PluginSettingsBox(
 	AccountId accountId)
 : _meta(std::move(meta))
 , _accountId(accountId)
-, _statusText(u"Loading plugin configuration…"_q)
+, _statusText(Spark::Tr(
+	"Loading plugin configuration…",
+	"Загрузка конфигурации плагина…",
+	"Plugin-Konfiguration wird geladen…"))
 , _pluginLoaded(IsPluginLoaded(_meta.id)) {
 }
 
@@ -503,29 +650,45 @@ void PluginSettingsBox::prepare() {
 	setTitle(rpl::single(_meta.name.isEmpty() ? _meta.id : _meta.name));
 	setDimensions(st::boxWideWidth, st::boxMaxListHeight);
 
-	addButton(rpl::single(u"Close"_q), [=] { closeBox(); });
+	addButton(
+		Spark::TrValue("Close", "Закрыть", "Schließen"),
+		[=] { closeBox(); });
 
 	auto content = object_ptr<::Ui::VerticalLayout>(this);
 	const auto layout = content.data();
 
 	::Ui::AddSkip(layout);
-	::Ui::AddSubsectionTitle(layout, rpl::single(u"Plugin Overview"_q));
+	::Ui::AddSubsectionTitle(
+		layout,
+		Spark::TrValue(
+			"Plugin Overview",
+			"Обзор плагина",
+			"Plugin-Übersicht"));
 
 	auto summary = u"ID: %1 · v%2 · %3"_q.arg(
 		_meta.id,
 		_meta.version,
 		ProfileLabel(_meta.profile));
 	if (!_meta.author.isEmpty()) {
-		summary += u"\nAuthor: %1"_q.arg(_meta.author);
+		summary += Spark::Tr(
+			"\nAuthor: %1",
+			"\nАвтор: %1",
+			"\nAutor: %1").arg(_meta.author);
 	}
 	if (!_meta.description.isEmpty()) {
 		summary += u"\n\n%1"_q.arg(_meta.description);
 	}
 	if (!_meta.enabled() && !_meta.rejectionReason.isEmpty()) {
-		summary += u"\n\nUnsupported: %1"_q.arg(_meta.rejectionReason);
+		summary += Spark::Tr(
+			"\n\nUnsupported: %1",
+			"\n\nНе поддерживается: %1",
+			"\n\nNicht unterstützt: %1").arg(_meta.rejectionReason);
 	}
 	if (!_meta.warnings.isEmpty()) {
-		summary += u"\n\nCompatibility notes:\n• %1"_q.arg(
+		summary += Spark::Tr(
+			"\n\nCompatibility notes:\n• %1",
+			"\n\nПримечания о совместимости:\n• %1",
+			"\n\nKompatibilitätshinweise:\n• %1").arg(
 			_meta.warnings.join(u"\n• "_q));
 	}
 
@@ -538,7 +701,10 @@ void PluginSettingsBox::prepare() {
 		::Ui::AddSkip(layout);
 		const auto enableBtn = ::Settings::AddButtonWithIcon(
 			layout,
-			rpl::single(u"Enable Plugin for This Account"_q),
+			Spark::TrValue(
+				"Enable Plugin for This Account",
+				"Включить плагин для этого аккаунта",
+				"Plugin für dieses Konto aktivieren"),
 			st::settingsButtonNoIcon);
 		enableBtn->toggleOn(_pluginLoaded.value());
 		enableBtn->toggledChanges(
@@ -548,12 +714,23 @@ void PluginSettingsBox::prepare() {
 			if (desired) {
 				_pluginLoaded.force_assign(false);
 				getDelegate()->show(::Ui::MakeConfirmBox({
-					.text = u"Enable \"%1\"?\n\nPlugins execute Python code "
-						u"locally with your user permissions (not sandboxed). "
-						u"Enable only code you trust."_q.arg(_meta.name),
+					.text = Spark::Tr(
+						"Enable \"%1\"?\n\nPlugins execute Python code "
+						"locally with your user permissions (not sandboxed). "
+						"Enable only code you trust.",
+						"Включить «%1»?\n\nПлагины выполняют код Python "
+						"локально с правами вашего пользователя (без песочницы). "
+						"Включайте только код, которому доверяете.",
+						"„%1“ aktivieren?\n\nPlugins führen Python-Code "
+						"lokal mit Ihren Benutzerrechten aus (keine Sandbox). "
+						"Aktivieren Sie nur Code, dem Sie vertrauen.")
+						.arg(_meta.name),
 					.confirmed = crl::guard(this, [=](Fn<void()> close) {
 						close();
-						_statusText = u"Activating plugin…"_q;
+						_statusText = Spark::Tr(
+							"Activating plugin…",
+							"Активация плагина…",
+							"Plugin wird aktiviert…");
 						const auto weak = base::make_weak(this);
 						Plugins::PythonEngine::instance().requestLoad(
 							_meta,
@@ -564,15 +741,27 @@ void PluginSettingsBox::prepare() {
 								}
 								weak->_pluginLoaded.force_assign(ok);
 								weak->_statusText = ok
-									? u"Plugin enabled."_q
-									: u"Plugin failed to activate."_q;
+									? Spark::Tr(
+										"Plugin enabled.",
+										"Плагин включён.",
+										"Plugin aktiviert.")
+									: Spark::Tr(
+										"Plugin failed to activate.",
+										"Не удалось активировать плагин.",
+										"Plugin konnte nicht aktiviert werden.");
 								weak->showToast(weak->_statusText.current());
 								weak->loadDescriptors();
 								weak->refreshLogs();
 							});
 					}),
-					.confirmText = u"Trust & Enable"_q,
-					.title = u"Trust Python Plugin"_q,
+					.confirmText = Spark::Tr(
+						"Trust & Enable",
+						"Доверять и включить",
+						"Vertrauen & aktivieren"),
+					.title = Spark::Tr(
+						"Trust Python Plugin",
+						"Доверие плагину Python",
+						"Python-Plugin vertrauen"),
 				}));
 			} else {
 				const auto weak = base::make_weak(this);
@@ -585,7 +774,10 @@ void PluginSettingsBox::prepare() {
 						}
 						if (ok) {
 							weak->_pluginLoaded.force_assign(false);
-							weak->_statusText = u"Plugin disabled."_q;
+							weak->_statusText = Spark::Tr(
+								"Plugin disabled.",
+								"Плагин отключён.",
+								"Plugin deaktiviert.");
 							if (weak->_settingsLayout) {
 								weak->_settingsLayout->clear();
 								if (weak->_settingsLayout->width() > 0) {
@@ -596,7 +788,10 @@ void PluginSettingsBox::prepare() {
 						} else {
 							weak->_pluginLoaded.force_assign(
 								IsPluginLoaded(weak->_meta.id));
-							weak->_statusText = u"This account does not own the active plugin instance."_q;
+							weak->_statusText = Spark::Tr(
+								"This account does not own the active plugin instance.",
+								"Активный экземпляр плагина принадлежит другому аккаунту.",
+								"Dieses Konto besitzt keine aktive Instanz dieses Plugins.");
 						}
 						weak->showToast(weak->_statusText.current());
 						weak->refreshLogs();
@@ -608,7 +803,12 @@ void PluginSettingsBox::prepare() {
 	::Ui::AddSkip(layout);
 	::Ui::AddDivider(layout);
 	::Ui::AddSkip(layout);
-	::Ui::AddSubsectionTitle(layout, rpl::single(u"Plugin Settings"_q));
+	::Ui::AddSubsectionTitle(
+		layout,
+		Spark::TrValue(
+			"Plugin Settings",
+			"Настройки плагина",
+			"Plugin-Einstellungen"));
 
 	layout->add(
 		object_ptr<::Ui::FlatLabel>(
@@ -632,12 +832,18 @@ void PluginSettingsBox::prepare() {
 void PluginSettingsBox::loadDescriptors() {
 	if (!_meta.enabled()) {
 		_statusText = _meta.rejectionReason.isEmpty()
-			? u"This plugin cannot be loaded on Spark Desktop."_q
+			? Spark::Tr(
+				"This plugin cannot be loaded on Spark Desktop.",
+				"Этот плагин нельзя загрузить в Spark Desktop.",
+				"Dieses Plugin kann in Spark Desktop nicht geladen werden.")
 			: _meta.rejectionReason;
 		return;
 	}
 	if (_accountId == 0) {
-		_statusText = u"Sign in to an account to edit plugin settings."_q;
+		_statusText = Spark::Tr(
+			"Sign in to an account to edit plugin settings.",
+			"Войдите в аккаунт, чтобы изменить настройки плагина.",
+			"Melde dich bei einem Konto an, um Plugin-Einstellungen zu bearbeiten.");
 		return;
 	}
 	const auto weak = base::make_weak(this);
@@ -663,8 +869,11 @@ void PluginSettingsBox::updateSetting(QString key, QJsonValue value) {
 				return;
 			}
 			weak->_statusText = accepted
-				? u"Saved."_q
-				: u"Setting rejected; the plugin may be disabled or detached."_q;
+				? Spark::Tr("Saved.", "Сохранено.", "Gespeichert.")
+				: Spark::Tr(
+					"Setting rejected; the plugin may be disabled or detached.",
+					"Настройка отклонена; возможно, плагин отключён или отвязан.",
+					"Einstellung abgelehnt; das Plugin ist möglicherweise deaktiviert oder getrennt.");
 			if (!accepted) {
 				weak->showToast(weak->_statusText.current());
 			}
@@ -688,8 +897,14 @@ void PluginSettingsBox::render(const QJsonObject &response) {
 
 	const auto descriptors = response.value(u"settings"_q).toArray();
 	_statusText = descriptors.isEmpty()
-		? u"This plugin defines no configurable settings."_q
-		: u"Changes are saved immediately for this account."_q;
+		? Spark::Tr(
+			"This plugin defines no configurable settings.",
+			"У этого плагина нет настраиваемых параметров.",
+			"Dieses Plugin definiert keine konfigurierbaren Einstellungen.")
+		: Spark::Tr(
+			"Changes are saved immediately for this account.",
+			"Изменения сохраняются сразу для этого аккаунта.",
+			"Änderungen werden sofort für dieses Konto gespeichert.");
 
 	for (const auto &entry : descriptors) {
 		const auto descriptor = entry.toObject();
@@ -853,7 +1068,10 @@ void PluginSettingsBox::refreshLogs() {
 		::Ui::AddSkip(_logsLayout);
 		::Ui::AddSubsectionTitle(
 			_logsLayout,
-			rpl::single(u"Console Output"_q));
+			Spark::TrValue(
+				"Console Output",
+				"Вывод консоли",
+				"Konsolenausgabe"));
 		const auto logLabel = _logsLayout->add(
 			object_ptr<::Ui::FlatLabel>(
 				_logsLayout,
@@ -887,10 +1105,16 @@ PluginSettingsBox::PluginSettingsBox(
 	setAttribute(Qt::WA_DeleteOnClose);
 	setProperty("sparkSensitiveOverlay", true);
 	setWindowTitle(
-		QStringLiteral("Spark — Plugin Settings: %1").arg(_meta.name));
+		Spark::Tr(
+			"Spark — Plugin Settings: %1",
+			"Spark — Настройки плагина: %1",
+			"Spark — Plugin-Einstellungen: %1").arg(_meta.name));
 	_layout = new QVBoxLayout(this);
 	_status = new QLabel(
-		QStringLiteral("Loading this account's plugin settings…"),
+		Spark::Tr(
+			"Loading this account's plugin settings…",
+			"Загрузка настроек плагина для этого аккаунта…",
+			"Plugin-Einstellungen dieses Kontos werden geladen…"),
 		this);
 	_status->setWordWrap(true);
 	_status->setTextFormat(Qt::PlainText);
@@ -934,8 +1158,11 @@ void PluginSettingsBox::updateSetting(QString key, QJsonValue value) {
 		[guard](bool accepted) {
 			if (guard) {
 				guard->_status->setText(accepted
-					? QStringLiteral("Saved.")
-					: QStringLiteral("Setting rejected; the plugin may have been disabled or detached."));
+					? Spark::Tr("Saved.", "Сохранено.", "Gespeichert.")
+					: Spark::Tr(
+						"Setting rejected; the plugin may have been disabled or detached.",
+						"Настройка отклонена; возможно, плагин был отключён или отвязан.",
+						"Einstellung abgelehnt; das Plugin wurde möglicherweise deaktiviert oder getrennt."));
 			}
 		});
 }
@@ -948,8 +1175,14 @@ void PluginSettingsBox::render(const QJsonObject &response) {
 	}
 	const auto descriptors = response.value(QStringLiteral("settings")).toArray();
 	_status->setText(descriptors.isEmpty()
-		? QStringLiteral("This plugin defines no settings.")
-		: QStringLiteral("Changes are saved for this loaded plugin instance."));
+		? Spark::Tr(
+			"This plugin defines no settings.",
+			"У этого плагина нет настроек.",
+			"Dieses Plugin definiert keine Einstellungen.")
+		: Spark::Tr(
+			"Changes are saved for this loaded plugin instance.",
+			"Изменения сохраняются для этого запущенного экземпляра плагина.",
+			"Änderungen werden für diese geladene Plugin-Instanz gespeichert."));
 	for (const auto &entry : descriptors) {
 		const auto descriptor = entry.toObject();
 		const auto type = descriptor.value(QStringLiteral("type")).toString();
@@ -1043,13 +1276,22 @@ void ShowPluginManager(QWidget *parent, AccountId accountId) {
 	const auto box = new QDialog(parent);
 	box->setAttribute(Qt::WA_DeleteOnClose);
 	box->setProperty("sparkSensitiveOverlay", true);
-	box->setWindowTitle(QStringLiteral("Spark — trusted Python plugins"));
+	box->setWindowTitle(Spark::Tr(
+		"Spark — trusted Python plugins",
+		"Spark — доверенные плагины Python",
+		"Spark — vertrauenswürdige Python-Plugins"));
 	const auto layout = new QVBoxLayout(box);
 	const auto warning = new QLabel(
-		QStringLiteral(
+		Spark::Tr(
 			"Plugins are NOT sandboxed. Enable only code you trust. "
 			"Native message/app events and settings are supported; "
-			"Android UI/Xposed hooks are not."),
+			"Android UI/Xposed hooks are not.",
+			"Плагины НЕ изолированы в песочнице. Включайте только код, которому "
+			"доверяете. Поддерживаются нативные события сообщений/приложения и "
+			"настройки; хуки Android UI/Xposed не поддерживаются.",
+			"Plugins laufen NICHT in einer Sandbox. Aktivieren Sie nur Code, "
+			"dem Sie vertrauen. Native Nachrichten-/App-Ereignisse und "
+			"Einstellungen werden unterstützt; Android-UI/Xposed-Hooks nicht."),
 		box);
 	warning->setWordWrap(true);
 	warning->setTextFormat(Qt::PlainText);
@@ -1057,19 +1299,31 @@ void ShowPluginManager(QWidget *parent, AccountId accountId) {
 	const auto list = new QListWidget(box);
 	layout->addWidget(list);
 	const auto status = new QLabel(
-		QStringLiteral("Starting portable Python…"),
+		Spark::Tr(
+			"Starting portable Python…",
+			"Запуск портативного Python…",
+			"Portables Python wird gestartet…"),
 		box);
 	status->setWordWrap(true);
 	status->setTextFormat(Qt::PlainText);
 	layout->addWidget(status);
 	const auto enable = new QPushButton(
-		QStringLiteral("Trust and enable selected plugin"),
+		Spark::Tr(
+			"Trust and enable selected plugin",
+			"Доверять и включить выбранный плагин",
+			"Ausgewähltem Plugin vertrauen & aktivieren"),
 		box);
 	const auto disable = new QPushButton(
-		QStringLiteral("Disable selected plugin"),
+		Spark::Tr(
+			"Disable selected plugin",
+			"Отключить выбранный плагин",
+			"Ausgewähltes Plugin deaktivieren"),
 		box);
 	const auto settings = new QPushButton(
-		QStringLiteral("Selected plugin settings"),
+		Spark::Tr(
+			"Selected plugin settings",
+			"Настройки выбранного плагина",
+			"Einstellungen des ausgewählten Plugins"),
 		box);
 	layout->addWidget(enable);
 	layout->addWidget(disable);
@@ -1091,10 +1345,16 @@ void ShowPluginManager(QWidget *parent, AccountId accountId) {
 				for (const auto &meta : *metas) {
 					list->addItem(meta.name + (meta.enabled()
 						? QString()
-						: QStringLiteral(" [unsupported/rejected]")));
+						: Spark::Tr(
+							" [unsupported/rejected]",
+							" [не поддерживается/отклонён]",
+							" [nicht unterstützt/abgelehnt]")));
 				}
 				status->setText(
-					QStringLiteral("%1 discovered plugin(s); no code executes until trusted activation.")
+					Spark::Tr(
+						"%1 discovered plugin(s); no code executes until trusted activation.",
+						"Найдено плагинов: %1; код не выполняется до явного включения.",
+						"%1 Plugin(s) gefunden; bis zur vertrauenswürdigen Aktivierung wird kein Code ausgeführt.")
 						.arg(metas->size()));
 			});
 	};
@@ -1110,18 +1370,30 @@ void ShowPluginManager(QWidget *parent, AccountId accountId) {
 		}
 		if (QMessageBox::warning(
 			guard,
-			QStringLiteral("Trust plugin code?"),
-			QStringLiteral("This executes arbitrary Python with your process/files/network permissions. It is not a security sandbox. Enable only code you reviewed and trust."),
+			Spark::Tr(
+				"Trust plugin code?",
+				"Доверять коду плагина?",
+				"Plugin-Code vertrauen?"),
+			Spark::Tr(
+				"This executes arbitrary Python with your process/files/network permissions. It is not a security sandbox. Enable only code you reviewed and trust.",
+				"Плагин выполняет произвольный код Python с правами вашего процесса, файлов и сети. Это не песочница. Включайте только проверенный код, которому доверяете.",
+				"Dies führt beliebigen Python-Code mit Ihren Prozess-, Datei- und Netzwerkrechten aus. Es ist keine Sandbox. Aktivieren Sie nur geprüften Code, dem Sie vertrauen."),
 			QMessageBox::Yes | QMessageBox::No,
 			QMessageBox::No) != QMessageBox::Yes) {
 			return;
 		}
-		status->setText(QStringLiteral("Activating on Python worker…"));
+		status->setText(Spark::Tr(
+			"Activating on Python worker…",
+			"Активация в обработчике Python…",
+			"Aktivierung im Python-Worker…"));
 		Plugins::PythonEngine::instance().requestLoad(meta, account, [guard, status](bool ok) {
 			if (guard) {
 				status->setText(ok
-					? QStringLiteral("Plugin enabled.")
-					: QStringLiteral("Plugin rejected or failed; not enabled."));
+					? Spark::Tr("Plugin enabled.", "Плагин включён.", "Plugin aktiviert.")
+					: Spark::Tr(
+						"Plugin rejected or failed; not enabled.",
+						"Плагин отклонён или вызвал ошибку; не включён.",
+						"Plugin abgelehnt oder fehlgeschlagen; nicht aktiviert."));
 			}
 		});
 	});
@@ -1133,8 +1405,11 @@ void ShowPluginManager(QWidget *parent, AccountId accountId) {
 		Plugins::PythonEngine::instance().requestUnload((*metas)[row].id, account, [guard, status](bool ok) {
 			if (guard) {
 				status->setText(ok
-					? QStringLiteral("Plugin disabled.")
-					: QStringLiteral("This account does not own an enabled instance of this plugin."));
+					? Spark::Tr("Plugin disabled.", "Плагин отключён.", "Plugin deaktiviert.")
+					: Spark::Tr(
+						"This account does not own an enabled instance of this plugin.",
+						"У этого аккаунта нет активного экземпляра данного плагина.",
+						"Dieses Konto besitzt keine aktivierte Instanz dieses Plugins."));
 			}
 		});
 	});
@@ -1156,7 +1431,10 @@ void ShowPluginManager(QWidget *parent, AccountId accountId) {
 				refresh();
 			} else {
 				status->setText(
-					QStringLiteral("Portable Python/SDK is unavailable or plugins are disabled."));
+					Spark::Tr(
+						"Portable Python/SDK is unavailable or plugins are disabled.",
+						"Портативная среда Python/SDK недоступна или плагины отключены.",
+						"Portables Python/SDK ist nicht verfügbar oder Plugins sind deaktiviert."));
 			}
 		});
 	box->show();

@@ -2,6 +2,7 @@
 #include "spark/ui/revisions_box.h"
 
 #include "spark/spark_host.h"
+#include "spark/spark_i18n.h"
 #include "spark/spark_settings.h"
 #include "spark/storage/spark_database.h"
 
@@ -43,7 +44,7 @@ constexpr int kMaxDiffLines = 2000;
 
 [[nodiscard]] QString FormatLocalTime(TimeId seconds) {
 	if (seconds <= 0) {
-		return QStringLiteral("(unknown)");
+		return Spark::Tr("(unknown)", "(неизвестно)", "(unbekannt)");
 	}
 	const auto dt = QDateTime::fromSecsSinceEpoch(seconds).toLocalTime();
 	return QLocale().toString(dt, QLocale::ShortFormat);
@@ -59,7 +60,7 @@ struct VersionEntry {
 #if !defined(SPARK_DESKTOP_BUILD)
 [[nodiscard]] QString FormatIsoTime(TimeId seconds) {
 	if (seconds <= 0) {
-		return QStringLiteral("(unknown)");
+		return Spark::Tr("(unknown)", "(неизвестно)", "(unbekannt)");
 	}
 	return QDateTime::fromSecsSinceEpoch(seconds, QTimeZone::utc())
 		.toString(Qt::ISODate);
@@ -119,7 +120,10 @@ struct VersionEntry {
 			revision.editDate,
 			revision.oldText,
 			revision.oldMediaPath,
-			QStringLiteral("state before edit at %1")
+			Spark::Tr(
+				"state before edit at %1",
+				"версия до правки (%1)",
+				"Zustand vor Bearbeitung am %1")
 				.arg(FormatIsoTime(revision.editDate)),
 		});
 	}
@@ -127,18 +131,28 @@ struct VersionEntry {
 		0,
 		currentText,
 		currentMedia,
-		QStringLiteral("current text"),
+		Spark::Tr("current text", "текущий текст", "aktueller Text"),
 	});
 
-	QString html = QStringLiteral(
-		"<html><body><h2>Edit &amp; Delete History</h2>");
-	html += QStringLiteral("<p>peer %1 &middot; msg %2</p>")
-		.arg(static_cast<qlonglong>(peerId))
-		.arg(static_cast<qlonglong>(msgId));
+	QString html = QStringLiteral("<html><body><h2>%1</h2>").arg(
+		Spark::Tr(
+			"Edit &amp; Delete History",
+			"История изменений и удалений",
+			"Bearbeitungs- &amp; Löschverlauf"));
+	html += QStringLiteral("<p>%1</p>").arg(
+		Spark::Tr(
+			"peer %1 &middot; msg %2",
+			"чат %1 &middot; сообщ. %2",
+			"Peer %1 &middot; Nachr. %2")
+			.arg(static_cast<qlonglong>(peerId))
+			.arg(static_cast<qlonglong>(msgId)));
 
 	if (revisions.empty()) {
-		html += QStringLiteral(
-			"<p><i>No archived edits for this message.</i></p>");
+		html += QStringLiteral("<p><i>%1</i></p>").arg(
+			Spark::Tr(
+				"No archived edits for this message.",
+				"Для этого сообщения нет сохранённых изменений.",
+				"Keine archivierten Bearbeitungen für diese Nachricht."));
 	}
 
 	for (std::size_t i = 0; i + 1 < versions.size(); ++i) {
@@ -146,41 +160,67 @@ struct VersionEntry {
 		const VersionEntry &after = versions[i + 1];
 		const QVector<DiffLine> diff =
 			ComputeLcsDiff(before.text, after.text);
-		html += QStringLiteral("<h3>Change %1: %2 &rarr; %3</h3>")
-			.arg(static_cast<int>(i + 1))
-			.arg(before.label, after.label);
+		html += QStringLiteral("<h3>%1</h3>").arg(
+			Spark::Tr(
+				"Change %1: %2 &rarr; %3",
+				"Изменение %1: %2 &rarr; %3",
+				"Änderung %1: %2 &rarr; %3")
+				.arg(static_cast<int>(i + 1))
+				.arg(before.label, after.label));
 		html += HtmlFromDiff(diff);
 		if (!before.media.isEmpty()) {
-			html += QStringLiteral(
-				"<p><i>old media path: %1</i></p>")
-				.arg(before.media.toHtmlEscaped());
+			html += QStringLiteral("<p><i>%1</i></p>").arg(
+				Spark::Tr(
+					"old media path: %1",
+					"прежний путь к медиа: %1",
+					"alter Medienpfad: %1")
+					.arg(before.media.toHtmlEscaped()));
 		}
-		html += QStringLiteral("<p><i>edit date: %1</i></p>")
-			.arg(FormatIsoTime(before.date));
+		html += QStringLiteral("<p><i>%1</i></p>").arg(
+			Spark::Tr(
+				"edit date: %1",
+				"дата правки: %1",
+				"Bearbeitungsdatum: %1")
+				.arg(FormatIsoTime(before.date)));
 	}
 
-	html += QStringLiteral("<h3>Current text</h3><pre "
-		"style='white-space:pre-wrap'>%1</pre>")
-		.arg(currentText.toHtmlEscaped());
+	html += QStringLiteral("<h3>%1</h3><pre "
+		"style='white-space:pre-wrap'>%2</pre>")
+		.arg(
+			Spark::Tr("Current text", "Текущий текст", "Aktueller Text"),
+			currentText.toHtmlEscaped());
 	if (!currentMedia.isEmpty()) {
-		html += QStringLiteral("<p><i>media path: %1</i></p>")
-			.arg(currentMedia.toHtmlEscaped());
+		html += QStringLiteral("<p><i>%1</i></p>").arg(
+			Spark::Tr(
+				"media path: %1",
+				"путь к медиа: %1",
+				"Medienpfad: %1")
+				.arg(currentMedia.toHtmlEscaped()));
 	}
 
 	if (deleted) {
-		html += QStringLiteral(
-			"<h3 style='color:#b00'>Deleted at %1</h3>")
-			.arg(FormatIsoTime(deleted->deletedAt));
-		html += QStringLiteral(
-			"<p>TTL expired: %1<br>deleted text: %2<br>media path: %3</p>")
-			.arg(deleted->isTtlExpired
-					? QStringLiteral("yes")
-					: QStringLiteral("no"),
-				deleted->snapshot.textPlain.toHtmlEscaped(),
-				deleted->snapshot.mediaPath.toHtmlEscaped());
+		html += QStringLiteral("<h3 style='color:#b00'>%1</h3>").arg(
+			Spark::Tr(
+				"Deleted at %1",
+				"Удалено %1",
+				"Gelöscht am %1")
+				.arg(FormatIsoTime(deleted->deletedAt)));
+		html += QStringLiteral("<p>%1</p>").arg(
+			Spark::Tr(
+				"TTL expired: %1<br>deleted text: %2<br>media path: %3",
+				"Срок TTL истёк: %1<br>удалённый текст: %2<br>путь к медиа: %3",
+				"TTL abgelaufen: %1<br>gelöschter Text: %2<br>Medienpfad: %3")
+				.arg(deleted->isTtlExpired
+						? Spark::Tr("yes", "да", "ja")
+						: Spark::Tr("no", "нет", "nein"),
+					deleted->snapshot.textPlain.toHtmlEscaped(),
+					deleted->snapshot.mediaPath.toHtmlEscaped()));
 	} else {
-		html += QStringLiteral(
-			"<p><i>No archived deletion for this message.</i></p>");
+		html += QStringLiteral("<p><i>%1</i></p>").arg(
+			Spark::Tr(
+				"No archived deletion for this message.",
+				"Для этого сообщения нет записи об удалении.",
+				"Keine archivierte Löschung für diese Nachricht."));
 	}
 	html += QStringLiteral("</body></html>");
 	return html;
@@ -308,20 +348,33 @@ void RevisionsBox::prepare() {
 	constexpr auto kBoxWidth = 520;
 	constexpr auto kBoxMaxHeight = 560;
 
-	setTitle(rpl::single(u"Edit & Delete History"_q));
+	setTitle(Spark::TrValue(
+		"Edit & Delete History",
+		"История изменений и удалений",
+		"Bearbeitungs- & Löschverlauf"));
 	setDimensions(kBoxWidth, kBoxMaxHeight);
 
-	addButton(rpl::single(u"Close"_q), [this] { closeBox(); });
-	addLeftButton(rpl::single(u"Copy"_q), [this] {
-		if (_copyText.isEmpty()) {
-			showToast(u"History is still loading."_q);
-			return;
-		}
-		if (auto *clipboard = QGuiApplication::clipboard()) {
-			clipboard->setText(_copyText);
-			showToast(u"Copied message history to clipboard."_q);
-		}
-	});
+	addButton(
+		Spark::TrValue("Close", "Закрыть", "Schließen"),
+		[this] { closeBox(); });
+	addLeftButton(
+		Spark::TrValue("Copy", "Копировать", "Kopieren"),
+		[this] {
+			if (_copyText.isEmpty()) {
+				showToast(Spark::Tr(
+					"History is still loading.",
+					"История ещё загружается.",
+					"Verlauf wird noch geladen."));
+				return;
+			}
+			if (auto *clipboard = QGuiApplication::clipboard()) {
+				clipboard->setText(_copyText);
+				showToast(Spark::Tr(
+					"Copied message history to clipboard.",
+					"История сообщения скопирована в буфер обмена.",
+					"Nachrichtenverlauf in die Zwischenablage kopiert."));
+			}
+		});
 
 	auto content = object_ptr<::Ui::VerticalLayout>(this);
 	const auto container = QPointer<::Ui::VerticalLayout>(content.data());
@@ -332,7 +385,10 @@ void RevisionsBox::prepare() {
 		const auto notice = container->add(
 			object_ptr<::Ui::FlatLabel>(
 				container,
-				u"Message edit and deletion history is hidden while Streamer Mode is active."_q,
+				Spark::Tr(
+					"Message edit and deletion history is hidden while Streamer Mode is active.",
+					"История изменений и удалений скрыта, пока активен режим стримера.",
+					"Bearbeitungs- und Löschverlauf wird im Streamer-Modus ausgeblendet."),
 				st::boxLabel),
 			st::boxRowPadding);
 		notice->setTextColorOverride(st::windowSubTextFg->c);
@@ -345,7 +401,10 @@ void RevisionsBox::prepare() {
 	const auto loading = container->add(
 		object_ptr<::Ui::FlatLabel>(
 			container,
-			u"Loading revision & deletion history…"_q,
+			Spark::Tr(
+				"Loading revision & deletion history…",
+				"Загрузка истории изменений и удалений…",
+				"Bearbeitungs- & Löschverlauf wird geladen…"),
 			st::boxLabel),
 		st::boxRowPadding);
 	loading->setTextColorOverride(st::windowSubTextFg->c);
@@ -398,10 +457,15 @@ void RevisionsBox::prepare() {
 
 			QStringList plainSummary;
 			plainSummary.push_back(
-				u"Message #%1 — %2 edit(s)%3"_q
+				Spark::Tr(
+					"Message #%1 — %2 edit(s)%3",
+					"Сообщение #%1 — правок: %2%3",
+					"Nachricht #%1 — %2 Bearbeitung(en)%3")
 					.arg(msgId)
 					.arg(data.revisions.size())
-					.arg(data.deleted ? u", deleted"_q : QString()));
+					.arg(data.deleted
+						? Spark::Tr(", deleted", ", удалено", ", gelöscht")
+						: QString()));
 
 			::Ui::AddSkip(container, st::boxLittleSkip);
 			const auto meta = container->add(
@@ -414,13 +478,14 @@ void RevisionsBox::prepare() {
 			meta->setSelectable(true);
 			::Ui::AddSkip(container, st::boxLittleSkip);
 
+			const auto emptyPlaceholder = Spark::Tr("(empty)", "(пусто)", "(leer)");
 			const auto addBodyLabel = [&](
 					const QString &text,
 					std::optional<QColor> color = std::nullopt) {
 				const auto label = container->add(
 					object_ptr<::Ui::FlatLabel>(
 						container,
-						text.isEmpty() ? u"(empty)"_q : text,
+						text.isEmpty() ? emptyPlaceholder : text,
 						st::boxLabel),
 					st::boxRowPadding);
 				label->setSelectable(true);
@@ -435,11 +500,20 @@ void RevisionsBox::prepare() {
 				::Ui::AddSkip(container, st::boxLittleSkip);
 				::Ui::AddSubsectionTitle(
 					container,
-					rpl::single(u"Deleted Message"_q));
-				const auto delMeta = u"Deleted %1%2"_q
+					Spark::TrValue(
+						"Deleted Message",
+						"Удалённое сообщение",
+						"Gelöschte Nachricht"));
+				const auto delMeta = Spark::Tr(
+					"Deleted %1%2",
+					"Удалено %1%2",
+					"Gelöscht %1%2")
 					.arg(FormatLocalTime(data.deleted->deletedAt))
 					.arg(data.deleted->isTtlExpired
-						? u" · TTL expired"_q
+						? Spark::Tr(
+							" · TTL expired",
+							" · срок TTL истёк",
+							" · TTL abgelaufen")
 						: QString());
 				addBodyLabel(delMeta, st::boxTextFgError->c);
 				::Ui::AddSkip(container, st::defaultVerticalListSkip);
@@ -447,19 +521,32 @@ void RevisionsBox::prepare() {
 				if (!data.deleted->snapshot.mediaPath.isEmpty()) {
 					::Ui::AddSkip(container, st::defaultVerticalListSkip);
 					addBodyLabel(
-						u"Media: "_q + data.deleted->snapshot.mediaPath,
+						Spark::Tr(
+							"Media: %1",
+							"Медиа: %1",
+							"Medien: %1")
+							.arg(data.deleted->snapshot.mediaPath),
 						st::windowSubTextFg->c);
 				}
 				::Ui::AddSkip(container, st::boxLittleSkip);
 
 				plainSummary.push_back(QString());
-				plainSummary.push_back(u"[Deleted] "_q + delMeta);
+				plainSummary.push_back(
+					Spark::Tr(
+						"[Deleted] %1",
+						"[Удалено] %1",
+						"[Gelöscht] %1")
+						.arg(delMeta));
 				if (!data.deleted->snapshot.textPlain.isEmpty()) {
 					plainSummary.push_back(data.deleted->snapshot.textPlain);
 				}
 				if (!data.deleted->snapshot.mediaPath.isEmpty()) {
 					plainSummary.push_back(
-						u"Media: "_q + data.deleted->snapshot.mediaPath);
+						Spark::Tr(
+							"Media: %1",
+							"Медиа: %1",
+							"Medien: %1")
+							.arg(data.deleted->snapshot.mediaPath));
 				}
 			}
 
@@ -477,7 +564,7 @@ void RevisionsBox::prepare() {
 				.date = 0,
 				.text = currentText,
 				.media = currentMedia,
-				.label = u"Current"_q,
+				.label = Spark::Tr("Current", "Текущая", "Aktuell"),
 			});
 
 			for (std::size_t i = 0; i + 1 < versions.size(); ++i) {
@@ -487,7 +574,10 @@ void RevisionsBox::prepare() {
 
 				::Ui::AddDivider(container);
 				::Ui::AddSkip(container, st::boxLittleSkip);
-				const auto titleText = u"Edit #%1 · %2"_q
+				const auto titleText = Spark::Tr(
+					"Edit #%1 · %2",
+					"Правка #%1 · %2",
+					"Bearbeitung #%1 · %2")
 					.arg(static_cast<int>(i + 1))
 					.arg(before.label);
 				::Ui::AddSubsectionTitle(container, rpl::single(titleText));
@@ -522,7 +612,11 @@ void RevisionsBox::prepare() {
 
 				if (!before.media.isEmpty()) {
 					::Ui::AddSkip(container, st::defaultVerticalListSkip);
-					const auto mediaLine = u"Previous media: "_q + before.media;
+					const auto mediaLine = Spark::Tr(
+						"Previous media: %1",
+						"Прежнее медиа: %1",
+						"Vorherige Medien: %1")
+						.arg(before.media);
 					addBodyLabel(mediaLine, st::windowSubTextFg->c);
 					plainSummary.push_back(mediaLine);
 				}
@@ -533,34 +627,53 @@ void RevisionsBox::prepare() {
 			::Ui::AddSkip(container, st::boxLittleSkip);
 			::Ui::AddSubsectionTitle(
 				container,
-				rpl::single(u"Current Version"_q));
+				Spark::TrValue(
+					"Current Version",
+					"Текущая версия",
+					"Aktuelle Version"));
 			if (data.revisions.empty() && !data.deleted && currentText.isEmpty()) {
 				addBodyLabel(
-					u"No archived edits or deletions for this message."_q,
+					Spark::Tr(
+						"No archived edits or deletions for this message.",
+						"Для этого сообщения нет сохранённых изменений или удалений.",
+						"Keine archivierten Bearbeitungen oder Löschungen für diese Nachricht."),
 					st::windowSubTextFg->c);
 			} else {
 				addBodyLabel(currentText);
 				if (!currentMedia.isEmpty()) {
 					::Ui::AddSkip(container, st::defaultVerticalListSkip);
 					addBodyLabel(
-						u"Media: "_q + currentMedia,
+						Spark::Tr(
+							"Media: %1",
+							"Медиа: %1",
+							"Medien: %1")
+							.arg(currentMedia),
 						st::windowSubTextFg->c);
 				}
 			}
 			if (data.revisions.empty()) {
 				::Ui::AddSkip(container, st::defaultVerticalListSkip);
 				addBodyLabel(
-					u"No archived edits for this message."_q,
+					Spark::Tr(
+						"No archived edits for this message.",
+						"Для этого сообщения нет сохранённых изменений.",
+						"Keine archivierten Bearbeitungen für diese Nachricht."),
 					st::windowSubTextFg->c);
 			}
 			::Ui::AddSkip(container, st::boxMediumSkip);
 
 			plainSummary.push_back(QString());
-			plainSummary.push_back(u"[Current]"_q);
 			plainSummary.push_back(
-				currentText.isEmpty() ? u"(empty)"_q : currentText);
+				Spark::Tr("[Current]", "[Текущая]", "[Aktuell]"));
+			plainSummary.push_back(
+				currentText.isEmpty() ? emptyPlaceholder : currentText);
 			if (!currentMedia.isEmpty()) {
-				plainSummary.push_back(u"Media: "_q + currentMedia);
+				plainSummary.push_back(
+					Spark::Tr(
+						"Media: %1",
+						"Медиа: %1",
+						"Medien: %1")
+						.arg(currentMedia));
 			}
 			boxGuard->_copyText = plainSummary.join(QLatin1Char('\n'));
 
@@ -605,7 +718,10 @@ RevisionsBox::RevisionsBox(
 	, _accountId(accountId ? accountId : host().activeAccountId())
 	, _peerId(peerId)
 	, _msgId(msgId) {
-	setWindowTitle(QStringLiteral("Spark - Edit & Delete History"));
+	setWindowTitle(Spark::Tr(
+		"Spark - Edit & Delete History",
+		"Spark — История изменений и удалений",
+		"Spark - Bearbeitungs- & Löschverlauf"));
 	resize(760, 560);
 	auto *layout = new QVBoxLayout(this);
 	_browser = new QTextBrowser(this);
