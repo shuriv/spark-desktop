@@ -102,6 +102,7 @@ void Write(const QString &key, const T &value, bool publishChange = true) {
 	{
 		QMutexLocker locker(&SparkSettings::state().mutex);
 		SparkSettings::state().store.setValue(key, QVariant::fromValue(value));
+		SparkSettings::state().store.sync();
 	}
 	if (publishChange) {
 		SparkSettings::publish(key);
@@ -117,8 +118,21 @@ void WriteString(const QString &key, const QString &value) {
 	{
 		QMutexLocker locker(&SparkSettings::state().mutex);
 		SparkSettings::state().store.setValue(key, value);
+		SparkSettings::state().store.sync();
 	}
 	SparkSettings::publish(key);
+}
+
+QString ReadModelPath(const QString &key, const QString &defaultFileName) {
+	const auto stored = ReadString(key, QString()).trimmed();
+	if (!stored.isEmpty() && QFileInfo::exists(stored)) {
+		return stored;
+	}
+	const auto candidate = ModelFile(defaultFileName);
+	if (QFileInfo::exists(candidate)) {
+		return candidate;
+	}
+	return stored.isEmpty() ? candidate : stored;
 }
 
 } // namespace
@@ -315,30 +329,59 @@ void SparkSettings::setPluginsEnabled(bool value) {
 // ---- Module D -------------------------------------------------------------
 
 QString SparkSettings::llmModelPath() {
-	return ReadString(QStringLiteral("llmModelPath"),
-		ModelFile(QStringLiteral("Qwen2.5-0.5B-Instruct-Q4_K_M.gguf")));
+	return ReadModelPath(
+		QStringLiteral("llmModelPath"),
+		QStringLiteral("Qwen2.5-0.5B-Instruct-Q4_K_M.gguf"));
 }
 
 void SparkSettings::setLlmModelPath(const QString &value) {
-	WriteString(QStringLiteral("llmModelPath"), value);
+	WriteString(QStringLiteral("llmModelPath"), value.trimmed());
+}
+
+QString SparkSettings::defaultLlmModelPath() {
+	return ModelFile(QStringLiteral("Qwen2.5-0.5B-Instruct-Q4_K_M.gguf"));
 }
 
 QString SparkSettings::whisperModelPath() {
-	return ReadString(QStringLiteral("whisperModelPath"),
-		ModelFile(QStringLiteral("ggml-base.bin")));
+	return ReadModelPath(
+		QStringLiteral("whisperModelPath"),
+		QStringLiteral("ggml-base.bin"));
 }
 
 void SparkSettings::setWhisperModelPath(const QString &value) {
-	WriteString(QStringLiteral("whisperModelPath"), value);
+	WriteString(QStringLiteral("whisperModelPath"), value.trimmed());
+}
+
+QString SparkSettings::defaultWhisperModelPath() {
+	return ModelFile(QStringLiteral("ggml-base.bin"));
 }
 
 QString SparkSettings::embeddingModelPath() {
-	return ReadString(QStringLiteral("embeddingModelPath"),
-		ModelFile(QStringLiteral("multilingual-e5-small-int8.onnx")));
+	return ReadModelPath(
+		QStringLiteral("embeddingModelPath"),
+		QStringLiteral("multilingual-e5-small-int8.onnx"));
 }
 
 void SparkSettings::setEmbeddingModelPath(const QString &value) {
-	WriteString(QStringLiteral("embeddingModelPath"), value);
+	WriteString(QStringLiteral("embeddingModelPath"), value.trimmed());
+}
+
+QString SparkSettings::defaultEmbeddingModelPath() {
+	return ModelFile(QStringLiteral("multilingual-e5-small-int8.onnx"));
+}
+
+QString SparkSettings::aiTargetLanguage() {
+	const auto value = ReadString(
+		QStringLiteral("aiTargetLanguage"),
+		QStringLiteral("Russian")).trimmed();
+	return value.isEmpty() ? QStringLiteral("Russian") : value;
+}
+
+void SparkSettings::setAiTargetLanguage(const QString &value) {
+	const auto trimmed = value.trimmed();
+	WriteString(
+		QStringLiteral("aiTargetLanguage"),
+		trimmed.isEmpty() ? QStringLiteral("Russian") : trimmed);
 }
 
 int SparkSettings::llmThreads() {
@@ -437,6 +480,94 @@ bool SparkSettings::streamerMode() {
 
 void SparkSettings::setStreamerMode(bool value) {
 	Write<bool>(QStringLiteral("streamerMode"), value);
+}
+
+int SparkSettings::bubbleCornerRadius() {
+	return qBound(4, Read<int>(QStringLiteral("bubbleCornerRadius"), 17), 24);
+}
+
+void SparkSettings::setBubbleCornerRadius(int value) {
+	Write<int>(QStringLiteral("bubbleCornerRadius"), qBound(4, value, 24));
+}
+
+bool SparkSettings::hideStoriesShelf() {
+	return Read<bool>(QStringLiteral("hideStoriesShelf"), false);
+}
+
+void SparkSettings::setHideStoriesShelf(bool value) {
+	Write<bool>(QStringLiteral("hideStoriesShelf"), value);
+}
+
+bool SparkSettings::hideFolderUnreadBadges() {
+	return Read<bool>(QStringLiteral("hideFolderUnreadBadges"), false);
+}
+
+void SparkSettings::setHideFolderUnreadBadges(bool value) {
+	Write<bool>(QStringLiteral("hideFolderUnreadBadges"), value);
+}
+
+bool SparkSettings::hideAllChatsTab() {
+	return Read<bool>(QStringLiteral("hideAllChatsTab"), false);
+}
+
+void SparkSettings::setHideAllChatsTab(bool value) {
+	Write<bool>(QStringLiteral("hideAllChatsTab"), value);
+}
+
+bool SparkSettings::hideSponsoredMessages() {
+	return Read<bool>(QStringLiteral("hideSponsoredMessages"), true);
+}
+
+void SparkSettings::setHideSponsoredMessages(bool value) {
+	Write<bool>(QStringLiteral("hideSponsoredMessages"), value);
+}
+
+bool SparkSettings::hideSimilarChannels() {
+	return Read<bool>(QStringLiteral("hideSimilarChannels"), false);
+}
+
+void SparkSettings::setHideSimilarChannels(bool value) {
+	Write<bool>(QStringLiteral("hideSimilarChannels"), value);
+}
+
+bool SparkSettings::hideMessageReactions() {
+	return Read<bool>(QStringLiteral("hideMessageReactions"), false);
+}
+
+void SparkSettings::setHideMessageReactions(bool value) {
+	Write<bool>(QStringLiteral("hideMessageReactions"), value);
+}
+
+bool SparkSettings::centerChatTitle() {
+	return Read<bool>(QStringLiteral("centerChatTitle"), false);
+}
+
+void SparkSettings::setCenterChatTitle(bool value) {
+	Write<bool>(QStringLiteral("centerChatTitle"), value);
+}
+
+bool SparkSettings::sendMediaUncompressedByDefault() {
+	return Read<bool>(QStringLiteral("sendMediaUncompressedByDefault"), false);
+}
+
+void SparkSettings::setSendMediaUncompressedByDefault(bool value) {
+	Write<bool>(QStringLiteral("sendMediaUncompressedByDefault"), value);
+}
+
+bool SparkSettings::confirmStickerGifSend() {
+	return Read<bool>(QStringLiteral("confirmStickerGifSend"), false);
+}
+
+void SparkSettings::setConfirmStickerGifSend(bool value) {
+	Write<bool>(QStringLiteral("confirmStickerGifSend"), value);
+}
+
+bool SparkSettings::showProfilePeerIdAndDc() {
+	return Read<bool>(QStringLiteral("showProfilePeerIdAndDc"), true);
+}
+
+void SparkSettings::setShowProfilePeerIdAndDc(bool value) {
+	Write<bool>(QStringLiteral("showProfilePeerIdAndDc"), value);
 }
 
 } // namespace Spark

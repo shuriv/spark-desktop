@@ -84,6 +84,53 @@ namespace {
 
 constexpr int kDefaultMaxTokens = 512;
 
+[[nodiscard]] int FindEarliestStop(const QString &text) {
+	static const QString kStops[] = {
+		QStringLiteral("<|im_end|>"),
+		QStringLiteral("<|endoftext|>"),
+		QStringLiteral("<|eot_id|>"),
+		QStringLiteral("</s>"),
+	};
+	int earliest = -1;
+	for (const auto &stop : kStops) {
+		const int idx = text.indexOf(stop);
+		if (idx >= 0 && (earliest < 0 || idx < earliest)) {
+			earliest = idx;
+		}
+	}
+	return earliest;
+}
+
+[[nodiscard]] int StopPrefixHoldLength(const QString &text) {
+	static const QString kStops[] = {
+		QStringLiteral("<|im_end|>"),
+		QStringLiteral("<|endoftext|>"),
+		QStringLiteral("<|eot_id|>"),
+		QStringLiteral("</s>"),
+	};
+	int maxHold = 0;
+	for (const auto &stop : kStops) {
+		const int maxCheck = (std::min)(
+			static_cast<int>(text.size()),
+			static_cast<int>(stop.size()) - 1);
+		for (int len = maxCheck; len > maxHold; --len) {
+			if (text.endsWith(stop.left(len))) {
+				maxHold = len;
+				break;
+			}
+		}
+	}
+	return maxHold;
+}
+
+[[nodiscard]] QString TrimStopSequences(QString text) {
+	const int idx = FindEarliestStop(text);
+	if (idx >= 0) {
+		text.truncate(idx);
+	}
+	return text;
+}
+
 } // namespace
 
 namespace Spark {
@@ -168,13 +215,24 @@ LlamaEngine &LlamaEngine::instance() {
 }
 
 bool LlamaEngine::loadModel(const QString &path) {
+	QString resolved = path;
+	if (resolved.isEmpty()) {
+#if SPARK_LLAMA_USE_SETTINGS
+		resolved = SparkSettings::llmModelPath();
+#else
+		resolved = QString::fromUtf8(
+			g_moduleModelPath.c_str(),
+			static_cast<int>(g_moduleModelPath.size()));
+#endif
+	}
 	auto *impl = _impl.get();
 	// Re-entrant safe: runGenerate() already executes on the worker thread and
 	// calls loadModel() inline, mirroring Database::withHandle().
-	auto doLoad = [impl, path]() -> bool {
+	auto doLoad = [impl, resolved]() -> bool {
 #if SPARK_LLAMA_BACKEND
 		const std::lock_guard lock(impl->mutex);
-		if (impl->loaded && !path.isEmpty() && path == impl->modelPath) {
+		if (impl->loaded && !resolved.isEmpty() && resolved == impl->modelPath
+			&& impl->model != nullptr && impl->ctx != nullptr) {
 			return true;
 		}
 		// Drop a previously loaded model before hot-swapping.
@@ -186,8 +244,11 @@ bool LlamaEngine::loadModel(const QString &path) {
 			llama_model_free(static_cast<llama_model *>(impl->model));
 			impl->model = nullptr;
 		}
+		impl->modelPath.clear();
 		impl->loaded = false;
-		if (path.isEmpty() || !QFile::exists(path)) {
+		if (resolved.isEmpty()
+			|| !QFileInfo::exists(resolved)
+			|| !QFileInfo(resolved).isFile()) {
 			return false;
 		}
 		static std::once_flag backendOnce;
@@ -208,7 +269,7 @@ bool LlamaEngine::loadModel(const QString &path) {
 		ctxParams.n_ctx = g_moduleCtx;
 		modelParams.n_gpu_layers = 0;
 #  endif
-		const QByteArray utf8 = path.toUtf8();
+		const QByteArray utf8 = resolved.toUtf8();
 		llama_model *model = llama_model_load_from_file(
 			utf8.constData(), modelParams);
 		if (!model) {
@@ -221,21 +282,44 @@ bool LlamaEngine::loadModel(const QString &path) {
 		}
 		impl->model = model;
 		impl->ctx = ctx;
-		impl->modelPath = path;
+		impl->modelPath = resolved;
 		impl->loaded = true;
 		return true;
 #else
 #  if SPARK_LLAMA_CABI_CLIENT
-		const QByteArray utf8 = path.toUtf8();
+		bool needUnload = false;
+		{
+			const std::lock_guard lock(impl->mutex);
+			if (impl->loaded && !resolved.isEmpty() && resolved == impl->modelPath) {
+				return true;
+			}
+			needUnload = impl->loaded;
+			impl->modelPath.clear();
+			impl->loaded = false;
+		}
+		if (needUnload) {
+			spark_ai_llama_unload();
+		}
+		if (resolved.isEmpty()
+			|| !QFileInfo::exists(resolved)
+			|| !QFileInfo(resolved).isFile()) {
+			return false;
+		}
+#    if SPARK_LLAMA_USE_SETTINGS
+		spark_ai_llama_set_params(
+			SparkSettings::llmThreads(),
+			SparkSettings::llmContextSize());
+#    endif
+		const QByteArray utf8 = resolved.toUtf8();
 		const int status = spark_ai_llama_load(utf8.constData());
 		const std::lock_guard lock(impl->mutex);
-		impl->modelPath = path;
+		impl->modelPath = (status == 0) ? resolved : QString();
 		impl->loaded = (status == 0);
 		return impl->loaded;
 #  else
 		// No GGML backend: remember the requested path but report unavailable.
 		const std::lock_guard lock(impl->mutex);
-		impl->modelPath = path;
+		impl->modelPath = resolved;
 		impl->loaded = false;
 		return false;
 #  endif
@@ -295,6 +379,17 @@ bool LlamaEngine::ready() const {
 #endif
 }
 
+QString LlamaEngine::loadedModelPath() const {
+	const std::lock_guard lock(_impl->mutex);
+#if SPARK_LLAMA_CABI_CLIENT
+	return _impl->loaded ? _impl->modelPath : QString();
+#else
+	return (_impl->loaded && _impl->model != nullptr && _impl->ctx != nullptr)
+		? _impl->modelPath
+		: QString();
+#endif
+}
+
 QString LlamaEngine::runGenerate(
 		const QString &prompt,
 		const std::function<bool(QString)> &onToken,
@@ -302,6 +397,11 @@ QString LlamaEngine::runGenerate(
 	if (maxTokens <= 0 || prompt.isEmpty()) {
 		return QString();
 	}
+	const QString effectivePrompt = prompt.contains(QStringLiteral("<|im_start|>"))
+		? prompt
+		: buildChatPrompt(
+			QStringLiteral("You are a helpful, concise on-device assistant."),
+			prompt);
 #if !SPARK_LLAMA_BACKEND
 #  if SPARK_LLAMA_CABI_CLIENT
 	// The real GGUF model lives in spark_llama_engine.dll/.so, which owns its
@@ -311,8 +411,16 @@ QString LlamaEngine::runGenerate(
 		QString *result;
 		const std::function<bool(QString)> *callback;
 	};
-	const QByteArray promptUtf8 = prompt.toUtf8();
-	const QByteArray modelUtf8 = SparkSettings::llmModelPath().toUtf8();
+	QString modelPath;
+	{
+		const std::lock_guard lock(_impl->mutex);
+		modelPath = _impl->modelPath;
+	}
+	if (modelPath.isEmpty()) {
+		modelPath = SparkSettings::llmModelPath();
+	}
+	const QByteArray promptUtf8 = effectivePrompt.toUtf8();
+	const QByteArray modelUtf8 = modelPath.toUtf8();
 	QString result;
 	ClientContext context{ &result, &onToken };
 	const int status = spark_ai_llama_generate(
@@ -327,12 +435,13 @@ QString LlamaEngine::runGenerate(
 			}
 		},
 		&context);
-	return (status == 0) ? result : QString();
+	return (status == 0) ? TrimStopSequences(std::move(result)) : QString();
 #  else
 	// Graceful, complete behaviour when the llama backend is compiled off: the
 	// callback contract is honoured by emitting no tokens; bind a reference so
 	// the parameter is genuinely used (no discarded nodiscard value).
 	[[maybe_unused]] const auto &callback = onToken;
+	[[maybe_unused]] const auto &unusedPrompt = effectivePrompt;
 	return QString();
 #  endif
 #else
@@ -364,7 +473,7 @@ QString LlamaEngine::runGenerate(
 	if (!vocab) {
 		return QString();
 	}
-	const QByteArray utf8 = prompt.toUtf8();
+	const QByteArray utf8 = effectivePrompt.toUtf8();
 
 	int count = llama_tokenize(
 		vocab, utf8.constData(), utf8.size(), nullptr, 0, true, true);
@@ -414,6 +523,8 @@ QString LlamaEngine::runGenerate(
 	llama_sampler_chain_add(sampler, llama_sampler_init_dist(0xFFFFFFFFU));
 
 	QString result;
+	QString pending;
+	bool aborted = false;
 	for (int step = 0; step < maxTokens && nPast < nCtx; ++step) {
 		// llama_get_logits() returns the logits of the last decoded token (the
 		// one for which DecodeBatch requested logits). The sampler consumes the
@@ -428,14 +539,43 @@ QString LlamaEngine::runGenerate(
 			break;
 		}
 		char pieceBuf[256];
-		const int pieceLen = llama_token_to_piece(
+		int pieceLen = llama_token_to_piece(
 			vocab, next, pieceBuf, static_cast<int>(sizeof(pieceBuf)), 0, false);
 		QString piece;
 		if (pieceLen > 0) {
 			piece = QString::fromUtf8(pieceBuf, pieceLen);
-			result += piece;
-			if (onToken && !onToken(piece)) {
+		} else if (pieceLen < 0) {
+			std::vector<char> largeBuf(static_cast<std::size_t>(-pieceLen));
+			pieceLen = llama_token_to_piece(
+				vocab, next, largeBuf.data(), static_cast<int>(largeBuf.size()), 0, false);
+			if (pieceLen > 0) {
+				piece = QString::fromUtf8(largeBuf.data(), pieceLen);
+			}
+		}
+		if (!piece.isEmpty()) {
+			pending += piece;
+			const int stopIdx = FindEarliestStop(pending);
+			if (stopIdx >= 0) {
+				const QString tail = pending.left(stopIdx);
+				pending.clear();
+				if (!tail.isEmpty()) {
+					result += tail;
+					if (onToken) {
+						(void)onToken(tail);
+					}
+				}
 				break;
+			}
+			const int holdLen = StopPrefixHoldLength(pending);
+			const int emitLen = static_cast<int>(pending.size()) - holdLen;
+			if (emitLen > 0) {
+				const QString safe = pending.left(emitLen);
+				pending.remove(0, emitLen);
+				result += safe;
+				if (onToken && !onToken(safe)) {
+					aborted = true;
+					break;
+				}
 			}
 		}
 		const std::vector<llama_token> one{ next };
@@ -443,6 +583,15 @@ QString LlamaEngine::runGenerate(
 			break;
 		}
 		++nPast;
+	}
+	if (!aborted && !pending.isEmpty()) {
+		const QString tail = TrimStopSequences(std::move(pending));
+		if (!tail.isEmpty()) {
+			result += tail;
+			if (onToken) {
+				(void)onToken(tail);
+			}
+		}
 	}
 	llama_sampler_free(sampler);
 	return result;
@@ -489,18 +638,34 @@ rpl::producer<QString> LlamaEngine::stream(
 	return producer;
 }
 
+QString LlamaEngine::buildChatPrompt(
+		const QString &systemPrompt,
+		const QString &userPrompt) {
+	const QString sys = systemPrompt.trimmed();
+	QString prompt;
+	if (!sys.isEmpty()) {
+		prompt += QStringLiteral("<|im_start|>system\n%1\n<|im_end|>\n").arg(sys);
+	}
+	prompt += QStringLiteral(
+		"<|im_start|>user\n%1\n<|im_end|>\n<|im_start|>assistant\n")
+		.arg(userPrompt);
+	return prompt;
+}
+
 QString LlamaEngine::buildTranslationPrompt(
 		const QString &text,
 		const QString &targetLanguage) {
 	const QString lang = targetLanguage.trimmed().isEmpty()
 		? QStringLiteral("English")
 		: targetLanguage.trimmed();
-	return QStringLiteral(
-		"You are a precise, privacy-preserving on-device translator.\n"
-		"Translate the user's message into %1. Preserve punctuation, emoji, "
-		"line breaks and any inline formatting. Output ONLY the translation, "
-		"with no commentary, notes or quotation marks.\n\n"
-		"Message:\n%2\n\nTranslation:\n").arg(lang, text);
+	return buildChatPrompt(
+		QStringLiteral(
+			"You are a precise, privacy-preserving on-device translator. "
+			"Translate the user's message into %1. Preserve punctuation, "
+			"emoji, line breaks, and any inline formatting. "
+			"Output ONLY the translated text without explanations or quotes.")
+			.arg(lang),
+		text);
 }
 
 QString LlamaEngine::buildRewritePrompt(
@@ -509,12 +674,14 @@ QString LlamaEngine::buildRewritePrompt(
 	const QString wantTone = tone.trimmed().isEmpty()
 		? QStringLiteral("clear and professional")
 		: tone.trimmed();
-	return QStringLiteral(
-		"You rewrite draft chat messages on-device without changing their "
-		"meaning. Rewrite the draft below in a %1 tone. Keep the original "
-		"language, facts, links and emoji. Fix grammar and clarity only. "
-		"Output ONLY the rewritten message, nothing else.\n\n"
-		"Draft:\n%2\n\nRewritten:\n").arg(wantTone, text);
+	return buildChatPrompt(
+		QStringLiteral(
+			"You rewrite draft chat messages on-device without changing their "
+			"meaning. Rewrite the user's draft in a %1 tone. Keep the original "
+			"language, facts, links, and emoji. Fix grammar and clarity only. "
+			"Output ONLY the rewritten text without explanations or quotes.")
+			.arg(wantTone),
+		text);
 }
 
 QString LlamaEngine::buildDigestPrompt(
@@ -532,14 +699,15 @@ QString LlamaEngine::buildDigestPrompt(
 			.arg(static_cast<qlonglong>(s.msgId))
 			.arg(clean));
 	}
-	return QStringLiteral(
-		"You summarize unread chat messages fully on-device. Produce a compact "
-		"bullet digest of the messages below. Group related messages, keep "
-		"names, numbers, links and action items. Do not invent facts. Output "
-		"only the digest bullets.\n\n"
-		"Unread messages (%1):\n%2\n\nDigest:\n")
+	return buildChatPrompt(
+		QStringLiteral(
+			"You summarize unread chat messages fully on-device. Produce a "
+			"compact bullet digest of the user's messages. Group related "
+			"messages and keep names, numbers, links, and action items. Do not "
+			"invent facts. Output ONLY the digest bullets without explanations."),
+		QStringLiteral("Unread messages (%1):\n%2")
 			.arg(take)
-			.arg(lines.join(QLatin1Char('\n')));
+			.arg(lines.join(QLatin1Char('\n'))));
 }
 
 } // namespace Spark

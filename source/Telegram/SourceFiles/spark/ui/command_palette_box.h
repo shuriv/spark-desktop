@@ -10,6 +10,7 @@
 #include <rpl/lifetime.h>
 
 #if defined(SPARK_DESKTOP_BUILD)
+#include "data/data_msg_id.h"
 #include "ui/layers/box_content.h"
 #else
 #include <QtWidgets/QDialog>
@@ -17,11 +18,22 @@
 
 #include <memory>
 
+class HistoryItem;
 class QLineEdit;
 class QListWidget;
 class QLabel;
 class QTimer;
 class QWidget;
+
+#if defined(SPARK_DESKTOP_BUILD)
+namespace Ui {
+class PopupMenu;
+} // namespace Ui
+
+namespace Window {
+class SessionController;
+} // namespace Window
+#endif
 
 namespace Spark::Ui {
 
@@ -33,9 +45,10 @@ class CommandPaletteBox final
 #endif
 {
 public:
-	explicit CommandPaletteBox(QWidget *parent);
+	explicit CommandPaletteBox(QWidget *parent, AccountId accountId = 0);
 	~CommandPaletteBox() override;
 	static void Show(QWidget *parent);
+	static void Show(QWidget *parent, AccountId accountId);
 
 #if defined(SPARK_DESKTOP_BUILD)
 protected:
@@ -80,6 +93,37 @@ private:
 };
 
 void registerSparkHotkeys(QWidget *mainWindow);
-void ShowLocalTranscription(QWidget *parent, AccountId accountId, const QString &mediaPath);
+void ShowLocalTranscription(
+	QWidget *parent,
+	AccountId accountId,
+	const QString &mediaPath);
 
-}
+#if defined(SPARK_DESKTOP_BUILD)
+void ShowSparkComposerAiMenu(
+	not_null<Window::SessionController*> controller,
+	QWidget *anchor,
+	Fn<QString()> readDraft,
+	Fn<void(QString)> applyDraft,
+	PeerId peerId,
+	TopicRootId topicRootId);
+void ShowSparkItemTranscription(
+	not_null<Window::SessionController*> controller,
+	FullMsgId itemId);
+void ShowSparkMessageAiAction(
+	not_null<Window::SessionController*> controller,
+	const QString &text,
+	const QString &actionKind,
+	const QString &targetLanguage = {});
+void ShowSparkMessageMetadataBox(
+	not_null<Window::SessionController*> controller,
+	FullMsgId itemId);
+void RepeatSparkMessage(
+	not_null<Window::SessionController*> controller,
+	FullMsgId itemId);
+void AddSparkMessageContextActions(
+	not_null<::Ui::PopupMenu*> menu,
+	not_null<Window::SessionController*> controller,
+	not_null<HistoryItem*> item);
+#endif
+
+} // namespace Spark::Ui

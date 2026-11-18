@@ -2,23 +2,37 @@
 #include "spark/ui/revisions_box.h"
 
 #include "spark/spark_host.h"
+#include "spark/spark_settings.h"
 #include "spark/storage/spark_database.h"
 
 #include <QtCore/QDateTime>
+#include <QtCore/QLocale>
+#include <QtCore/QPointer>
 #include <QtCore/QStringList>
 #include <QtCore/QTimeZone>
-#include <QtWidgets/QTextBrowser>
-#include <QtWidgets/QVBoxLayout>
 
 #include <algorithm>
 #include <cstddef>
+#include <optional>
+#include <utility>
 #include <vector>
 
 #if defined(SPARK_DESKTOP_BUILD)
 #  include "boxes/abstract_box.h"
+#  include "styles/style_layers.h"
+#  include "ui/text/text_utilities.h"
+#  include "ui/vertical_list.h"
+#  include "ui/widgets/labels.h"
+#  include "ui/wrap/vertical_layout.h"
 
+#  include <QtGui/QClipboard>
+#  include <QtGui/QGuiApplication>
+#  include <crl/crl_async.h>
+#  include <crl/crl_on_main.h>
 #  include <rpl/producer.h>
-#  include <rpl/range.h>
+#else
+#  include <QtWidgets/QTextBrowser>
+#  include <QtWidgets/QVBoxLayout>
 #endif
 
 namespace Spark {
@@ -27,7 +41,23 @@ namespace {
 
 constexpr int kMaxDiffLines = 2000;
 
-[[nodiscard]] QString FormatTime(TimeId seconds) {
+[[nodiscard]] QString FormatLocalTime(TimeId seconds) {
+	if (seconds <= 0) {
+		return QStringLiteral("(unknown)");
+	}
+	const auto dt = QDateTime::fromSecsSinceEpoch(seconds).toLocalTime();
+	return QLocale().toString(dt, QLocale::ShortFormat);
+}
+
+struct VersionEntry {
+	TimeId date = 0;
+	QString text;
+	QString media;
+	QString label;
+};
+
+#if !defined(SPARK_DESKTOP_BUILD)
+[[nodiscard]] QString FormatIsoTime(TimeId seconds) {
 	if (seconds <= 0) {
 		return QStringLiteral("(unknown)");
 	}
@@ -35,7 +65,6 @@ constexpr int kMaxDiffLines = 2000;
 		.toString(Qt::ISODate);
 }
 
-// Colourised HTML rendering of a unified edit script.
 [[nodiscard]] QString HtmlFromDiff(const QVector<DiffLine> &diff) {
 	QString html = QStringLiteral(
 		"<pre style='white-space:pre-wrap;font-family:monospace'>");
@@ -56,44 +85,50 @@ constexpr int kMaxDiffLines = 2000;
 	return html;
 }
 
-// Builds the whole history document, shared by both renderers. All reads go
-// through Spark::Storage (which serialises SQLite on the DB writer thread).
-[[nodiscard]] QString BuildHistoryHtml(PeerId peerId, MsgId msgId) {
-	const AccountId accountId = host().activeAccountId();
+[[nodiscard]] QString BuildHistoryHtml(
+		AccountId accountId,
+		PeerId peerId,
+		MsgId msgId) {
+	const AccountId resolvedAccount = accountId
+		? accountId
+		: host().activeAccountId();
+	StorageQueue::instance().flush();
 	const std::vector<EditedRevision> revisions =
-		Storage::revisionsFor(accountId, peerId, msgId);
-	const std::vector<DeletedRecord> deleted =
-		Storage::allDeletedFor(accountId, peerId);
+		Storage::revisionsFor(resolvedAccount, peerId, msgId);
+	const std::optional<DeletedRecord> deleted =
+		Storage::deletedMessage(resolvedAccount, peerId, msgId);
 
+	auto &adapter = accountId ? host(accountId) : host();
 	QString currentText;
 	QString currentMedia;
-	if (const auto live = host().liveSnapshot(peerId, msgId)) {
+	if (const auto live = adapter.liveSnapshot(peerId, msgId)) {
 		currentText = live->textPlain;
 		currentMedia = live->mediaPath;
+	} else if (deleted) {
+		currentText = deleted->snapshot.textPlain;
+		currentMedia = deleted->snapshot.mediaPath;
 	} else if (!revisions.empty()) {
 		currentText = revisions.back().oldText;
 		currentMedia = revisions.back().oldMediaPath;
 	}
 
-	struct Version {
-		TimeId date = 0;
-		QString text;
-		QString media;
-		QString label;
-	};
-	std::vector<Version> versions;
+	std::vector<VersionEntry> versions;
 	versions.reserve(revisions.size() + 1);
 	for (const auto &revision : revisions) {
-		versions.push_back(Version{
+		versions.push_back(VersionEntry{
 			revision.editDate,
 			revision.oldText,
 			revision.oldMediaPath,
 			QStringLiteral("state before edit at %1")
-				.arg(FormatTime(revision.editDate)),
+				.arg(FormatIsoTime(revision.editDate)),
 		});
 	}
-	versions.push_back(Version{
-		0, currentText, currentMedia, QStringLiteral("current text") });
+	versions.push_back(VersionEntry{
+		0,
+		currentText,
+		currentMedia,
+		QStringLiteral("current text"),
+	});
 
 	QString html = QStringLiteral(
 		"<html><body><h2>Edit &amp; Delete History</h2>");
@@ -106,11 +141,9 @@ constexpr int kMaxDiffLines = 2000;
 			"<p><i>No archived edits for this message.</i></p>");
 	}
 
-	// Diff every consecutive pair of archived states, ending at the current
-	// text. Each block is a complete LCS-based unified diff.
 	for (std::size_t i = 0; i + 1 < versions.size(); ++i) {
-		const Version &before = versions[i];
-		const Version &after = versions[i + 1];
+		const VersionEntry &before = versions[i];
+		const VersionEntry &after = versions[i + 1];
 		const QVector<DiffLine> diff =
 			ComputeLcsDiff(before.text, after.text);
 		html += QStringLiteral("<h3>Change %1: %2 &rarr; %3</h3>")
@@ -123,7 +156,7 @@ constexpr int kMaxDiffLines = 2000;
 				.arg(before.media.toHtmlEscaped());
 		}
 		html += QStringLiteral("<p><i>edit date: %1</i></p>")
-			.arg(FormatTime(after.date));
+			.arg(FormatIsoTime(before.date));
 	}
 
 	html += QStringLiteral("<h3>Current text</h3><pre "
@@ -134,32 +167,25 @@ constexpr int kMaxDiffLines = 2000;
 			.arg(currentMedia.toHtmlEscaped());
 	}
 
-	// Deleted markers: every archived deletion whose snapshot belongs to this
-	// message id (including TTL expirations).
-	int deletionCount = 0;
-	for (const auto &record : deleted) {
-		if (record.snapshot.msgId != msgId) {
-			continue;
-		}
-		++deletionCount;
+	if (deleted) {
 		html += QStringLiteral(
 			"<h3 style='color:#b00'>Deleted at %1</h3>")
-			.arg(FormatTime(record.deletedAt));
+			.arg(FormatIsoTime(deleted->deletedAt));
 		html += QStringLiteral(
 			"<p>TTL expired: %1<br>deleted text: %2<br>media path: %3</p>")
-			.arg(record.isTtlExpired
+			.arg(deleted->isTtlExpired
 					? QStringLiteral("yes")
 					: QStringLiteral("no"),
-				record.snapshot.textPlain.toHtmlEscaped(),
-				record.snapshot.mediaPath.toHtmlEscaped());
-	}
-	if (deletionCount == 0) {
+				deleted->snapshot.textPlain.toHtmlEscaped(),
+				deleted->snapshot.mediaPath.toHtmlEscaped());
+	} else {
 		html += QStringLiteral(
 			"<p><i>No archived deletion for this message.</i></p>");
 	}
 	html += QStringLiteral("</body></html>");
 	return html;
 }
+#endif
 
 } // namespace
 
@@ -247,31 +273,300 @@ QString RenderUnifiedDiff(const QVector<DiffLine> &diff) {
 
 #if defined(SPARK_DESKTOP_BUILD)
 // ---------------------------------------------------------------------------
-// tdesktop build: BoxContent hosting a read-only diff browser.
+// Native Telegram Desktop BoxContent implementation.
 // ---------------------------------------------------------------------------
 
 RevisionsBox::~RevisionsBox() = default;
 
-RevisionsBox::RevisionsBox(QWidget *, PeerId peerId, MsgId msgId)
-: _peerId(peerId)
+RevisionsBox::RevisionsBox(QWidget *parent, PeerId peerId, MsgId msgId)
+: RevisionsBox(parent, host().activeAccountId(), peerId, msgId) {
+}
+
+RevisionsBox::RevisionsBox(
+	QWidget *,
+	AccountId accountId,
+	PeerId peerId,
+	MsgId msgId)
+: _accountId(accountId ? accountId : host().activeAccountId())
+, _peerId(peerId)
 , _msgId(msgId) {
 }
 
-void RevisionsBox::Show(QWidget *, PeerId peerId, MsgId msgId) {
-	::Ui::show(Box<RevisionsBox>(peerId, msgId));
+void RevisionsBox::Show(QWidget *parent, PeerId peerId, MsgId msgId) {
+	Show(parent, host().activeAccountId(), peerId, msgId);
+}
+
+void RevisionsBox::Show(
+		QWidget *,
+		AccountId accountId,
+		PeerId peerId,
+		MsgId msgId) {
+	::Ui::show(Box<RevisionsBox>(accountId, peerId, msgId));
 }
 
 void RevisionsBox::prepare() {
-	setTitle(rpl::single(QStringLiteral(
-		"Spark - Edit & Delete History")));
-	setDimensions(760, 560);
-	auto content = object_ptr<::Ui::RpWidget>(this);
-	auto *layout = new QVBoxLayout(content.data());
-	auto *browser = new QTextBrowser(content.data());
-	browser->setReadOnly(true);
-	browser->setHtml(BuildHistoryHtml(_peerId, _msgId));
-	layout->addWidget(browser);
+	constexpr auto kBoxWidth = 520;
+	constexpr auto kBoxMaxHeight = 560;
+
+	setTitle(rpl::single(u"Edit & Delete History"_q));
+	setDimensions(kBoxWidth, kBoxMaxHeight);
+
+	addButton(rpl::single(u"Close"_q), [this] { closeBox(); });
+	addLeftButton(rpl::single(u"Copy"_q), [this] {
+		if (_copyText.isEmpty()) {
+			showToast(u"History is still loading."_q);
+			return;
+		}
+		if (auto *clipboard = QGuiApplication::clipboard()) {
+			clipboard->setText(_copyText);
+			showToast(u"Copied message history to clipboard."_q);
+		}
+	});
+
+	auto content = object_ptr<::Ui::VerticalLayout>(this);
+	const auto container = QPointer<::Ui::VerticalLayout>(content.data());
 	setInnerWidget(std::move(content));
+
+	if (SparkSettings::streamerMode()) {
+		::Ui::AddSkip(container, st::boxMediumSkip);
+		const auto notice = container->add(
+			object_ptr<::Ui::FlatLabel>(
+				container,
+				u"Message edit and deletion history is hidden while Streamer Mode is active."_q,
+				st::boxLabel),
+			st::boxRowPadding);
+		notice->setTextColorOverride(st::windowSubTextFg->c);
+		::Ui::AddSkip(container, st::boxMediumSkip);
+		container->resizeToWidth(kBoxWidth);
+		return;
+	}
+
+	::Ui::AddSkip(container, st::boxMediumSkip);
+	const auto loading = container->add(
+		object_ptr<::Ui::FlatLabel>(
+			container,
+			u"Loading revision & deletion history…"_q,
+			st::boxLabel),
+		st::boxRowPadding);
+	loading->setTextColorOverride(st::windowSubTextFg->c);
+	::Ui::AddSkip(container, st::boxMediumSkip);
+	container->resizeToWidth(kBoxWidth);
+
+	const auto accountId = _accountId;
+	const auto peerId = _peerId;
+	const auto msgId = _msgId;
+	const auto liveSnapshot = accountId
+		? host(accountId).liveSnapshot(peerId, msgId)
+		: host().liveSnapshot(peerId, msgId);
+
+	struct QueryResult {
+		std::vector<EditedRevision> revisions;
+		std::optional<DeletedRecord> deleted;
+	};
+
+	const auto boxGuard = QPointer<RevisionsBox>(this);
+	crl::async([boxGuard, container, accountId, peerId, msgId, liveSnapshot] {
+		StorageQueue::instance().flush();
+		QueryResult data{
+			.revisions = Storage::revisionsFor(accountId, peerId, msgId),
+			.deleted = Storage::deletedMessage(accountId, peerId, msgId),
+		};
+		crl::on_main([
+			boxGuard,
+			container,
+			msgId,
+			liveSnapshot,
+			data = std::move(data)
+		]() mutable {
+			if (!boxGuard || !container || SparkSettings::streamerMode()) {
+				return;
+			}
+			container->clear();
+
+			QString currentText;
+			QString currentMedia;
+			if (liveSnapshot) {
+				currentText = liveSnapshot->textPlain;
+				currentMedia = liveSnapshot->mediaPath;
+			} else if (data.deleted) {
+				currentText = data.deleted->snapshot.textPlain;
+				currentMedia = data.deleted->snapshot.mediaPath;
+			} else if (!data.revisions.empty()) {
+				currentText = data.revisions.back().oldText;
+				currentMedia = data.revisions.back().oldMediaPath;
+			}
+
+			QStringList plainSummary;
+			plainSummary.push_back(
+				u"Message #%1 — %2 edit(s)%3"_q
+					.arg(msgId)
+					.arg(data.revisions.size())
+					.arg(data.deleted ? u", deleted"_q : QString()));
+
+			::Ui::AddSkip(container, st::boxLittleSkip);
+			const auto meta = container->add(
+				object_ptr<::Ui::FlatLabel>(
+					container,
+					plainSummary.front(),
+					st::defaultFlatLabel),
+				st::boxRowPadding);
+			meta->setTextColorOverride(st::windowSubTextFg->c);
+			meta->setSelectable(true);
+			::Ui::AddSkip(container, st::boxLittleSkip);
+
+			const auto addBodyLabel = [&](
+					const QString &text,
+					std::optional<QColor> color = std::nullopt) {
+				const auto label = container->add(
+					object_ptr<::Ui::FlatLabel>(
+						container,
+						text.isEmpty() ? u"(empty)"_q : text,
+						st::boxLabel),
+					st::boxRowPadding);
+				label->setSelectable(true);
+				if (color) {
+					label->setTextColorOverride(*color);
+				}
+				return label;
+			};
+
+			if (data.deleted) {
+				::Ui::AddDivider(container);
+				::Ui::AddSkip(container, st::boxLittleSkip);
+				::Ui::AddSubsectionTitle(
+					container,
+					rpl::single(u"Deleted Message"_q));
+				const auto delMeta = u"Deleted %1%2"_q
+					.arg(FormatLocalTime(data.deleted->deletedAt))
+					.arg(data.deleted->isTtlExpired
+						? u" · TTL expired"_q
+						: QString());
+				addBodyLabel(delMeta, st::boxTextFgError->c);
+				::Ui::AddSkip(container, st::defaultVerticalListSkip);
+				addBodyLabel(data.deleted->snapshot.textPlain);
+				if (!data.deleted->snapshot.mediaPath.isEmpty()) {
+					::Ui::AddSkip(container, st::defaultVerticalListSkip);
+					addBodyLabel(
+						u"Media: "_q + data.deleted->snapshot.mediaPath,
+						st::windowSubTextFg->c);
+				}
+				::Ui::AddSkip(container, st::boxLittleSkip);
+
+				plainSummary.push_back(QString());
+				plainSummary.push_back(u"[Deleted] "_q + delMeta);
+				if (!data.deleted->snapshot.textPlain.isEmpty()) {
+					plainSummary.push_back(data.deleted->snapshot.textPlain);
+				}
+				if (!data.deleted->snapshot.mediaPath.isEmpty()) {
+					plainSummary.push_back(
+						u"Media: "_q + data.deleted->snapshot.mediaPath);
+				}
+			}
+
+			std::vector<VersionEntry> versions;
+			versions.reserve(data.revisions.size() + 1);
+			for (const auto &revision : data.revisions) {
+				versions.push_back(VersionEntry{
+					.date = revision.editDate,
+					.text = revision.oldText,
+					.media = revision.oldMediaPath,
+					.label = FormatLocalTime(revision.editDate),
+				});
+			}
+			versions.push_back(VersionEntry{
+				.date = 0,
+				.text = currentText,
+				.media = currentMedia,
+				.label = u"Current"_q,
+			});
+
+			for (std::size_t i = 0; i + 1 < versions.size(); ++i) {
+				const auto &before = versions[i];
+				const auto &after = versions[i + 1];
+				const auto diff = ComputeLcsDiff(before.text, after.text);
+
+				::Ui::AddDivider(container);
+				::Ui::AddSkip(container, st::boxLittleSkip);
+				const auto titleText = u"Edit #%1 · %2"_q
+					.arg(static_cast<int>(i + 1))
+					.arg(before.label);
+				::Ui::AddSubsectionTitle(container, rpl::single(titleText));
+
+				plainSummary.push_back(QString());
+				plainSummary.push_back(titleText);
+
+				std::size_t lineIdx = 0;
+				while (lineIdx < static_cast<std::size_t>(diff.size())) {
+					const char kind = diff[static_cast<int>(lineIdx)].kind;
+					QStringList grouped;
+					while (lineIdx < static_cast<std::size_t>(diff.size())
+						&& diff[static_cast<int>(lineIdx)].kind == kind) {
+						const auto &entry = diff[static_cast<int>(lineIdx)];
+						const auto prefix = (kind == '+')
+							? u"+ "_q
+							: (kind == '-')
+							? u"- "_q
+							: u"  "_q;
+						grouped.push_back(prefix + entry.text);
+						++lineIdx;
+					}
+					const auto chunk = grouped.join(QLatin1Char('\n'));
+					const auto color = (kind == '+')
+						? std::make_optional(st::boxTextFgGood->c)
+						: (kind == '-')
+						? std::make_optional(st::boxTextFgError->c)
+						: std::make_optional(st::windowSubTextFg->c);
+					addBodyLabel(chunk, color);
+					plainSummary.push_back(chunk);
+				}
+
+				if (!before.media.isEmpty()) {
+					::Ui::AddSkip(container, st::defaultVerticalListSkip);
+					const auto mediaLine = u"Previous media: "_q + before.media;
+					addBodyLabel(mediaLine, st::windowSubTextFg->c);
+					plainSummary.push_back(mediaLine);
+				}
+				::Ui::AddSkip(container, st::boxLittleSkip);
+			}
+
+			::Ui::AddDivider(container);
+			::Ui::AddSkip(container, st::boxLittleSkip);
+			::Ui::AddSubsectionTitle(
+				container,
+				rpl::single(u"Current Version"_q));
+			if (data.revisions.empty() && !data.deleted && currentText.isEmpty()) {
+				addBodyLabel(
+					u"No archived edits or deletions for this message."_q,
+					st::windowSubTextFg->c);
+			} else {
+				addBodyLabel(currentText);
+				if (!currentMedia.isEmpty()) {
+					::Ui::AddSkip(container, st::defaultVerticalListSkip);
+					addBodyLabel(
+						u"Media: "_q + currentMedia,
+						st::windowSubTextFg->c);
+				}
+			}
+			if (data.revisions.empty()) {
+				::Ui::AddSkip(container, st::defaultVerticalListSkip);
+				addBodyLabel(
+					u"No archived edits for this message."_q,
+					st::windowSubTextFg->c);
+			}
+			::Ui::AddSkip(container, st::boxMediumSkip);
+
+			plainSummary.push_back(QString());
+			plainSummary.push_back(u"[Current]"_q);
+			plainSummary.push_back(
+				currentText.isEmpty() ? u"(empty)"_q : currentText);
+			if (!currentMedia.isEmpty()) {
+				plainSummary.push_back(u"Media: "_q + currentMedia);
+			}
+			boxGuard->_copyText = plainSummary.join(QLatin1Char('\n'));
+
+			container->resizeToWidth(kBoxWidth);
+		});
+	});
 }
 
 #else
@@ -282,7 +577,15 @@ void RevisionsBox::prepare() {
 RevisionsBox::~RevisionsBox() = default;
 
 void RevisionsBox::Show(QWidget *parent, PeerId peerId, MsgId msgId) {
-	auto *box = new RevisionsBox(parent, peerId, msgId);
+	Show(parent, host().activeAccountId(), peerId, msgId);
+}
+
+void RevisionsBox::Show(
+		QWidget *parent,
+		AccountId accountId,
+		PeerId peerId,
+		MsgId msgId) {
+	auto *box = new RevisionsBox(parent, accountId, peerId, msgId);
 	box->setAttribute(Qt::WA_DeleteOnClose, true);
 	box->show();
 	box->raise();
@@ -290,7 +593,16 @@ void RevisionsBox::Show(QWidget *parent, PeerId peerId, MsgId msgId) {
 }
 
 RevisionsBox::RevisionsBox(QWidget *parent, PeerId peerId, MsgId msgId)
+	: RevisionsBox(parent, host().activeAccountId(), peerId, msgId) {
+}
+
+RevisionsBox::RevisionsBox(
+		QWidget *parent,
+		AccountId accountId,
+		PeerId peerId,
+		MsgId msgId)
 	: QDialog(parent)
+	, _accountId(accountId ? accountId : host().activeAccountId())
 	, _peerId(peerId)
 	, _msgId(msgId) {
 	setWindowTitle(QStringLiteral("Spark - Edit & Delete History"));
@@ -303,7 +615,7 @@ RevisionsBox::RevisionsBox(QWidget *parent, PeerId peerId, MsgId msgId)
 }
 
 void RevisionsBox::build() {
-	_browser->setHtml(BuildHistoryHtml(_peerId, _msgId));
+	_browser->setHtml(BuildHistoryHtml(_accountId, _peerId, _msgId));
 }
 
 #endif

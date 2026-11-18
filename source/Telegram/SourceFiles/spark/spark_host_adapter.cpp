@@ -699,7 +699,14 @@ bool DesktopHostAdapter::injectDeletedItem(
 
 void DesktopHostAdapter::showRevisionsBox(PeerId peerId, MsgId msgId) {
 #if defined(SPARK_DESKTOP_BUILD)
-	Spark::Ui::RevisionsBox::Show(mainWindow(), peerId, msgId);
+	const auto accountId = activeAccountId();
+	QWidget *parent = mainWindow();
+	if (auto *controller = liveController()) {
+		if (auto *widget = controller->widget().get()) {
+			parent = widget;
+		}
+	}
+	Spark::Ui::RevisionsBox::Show(parent, accountId, peerId, msgId);
 #else
 	if (peerId == 0 || msgId == kNoMsgId) {
 		return;
@@ -742,17 +749,85 @@ QVector<MessageSnapshot> DesktopHostAdapter::unreadSnapshots(
 	if (limit <= 0) {
 		return result;
 	}
-	const std::lock_guard lock(_mutex);
-	const PeerTopicKey topicKey{ _accountId, peerId, topicRootId };
+	AccountId accountId = 0;
 	MsgId readMax = 0;
-	if (const auto found = _serverReadMax.find(topicKey);
-			found != _serverReadMax.end()) {
-		readMax = found->second;
+	{
+		const std::lock_guard lock(_mutex);
+		accountId = _accountId;
+		const PeerTopicKey topicKey{ _accountId, peerId, topicRootId };
+		if (const auto found = _serverReadMax.find(topicKey);
+				found != _serverReadMax.end()) {
+			readMax = found->second;
+		}
+		if (const auto found = _localReadMax.find(topicKey);
+				found != _localReadMax.end()) {
+			readMax = (std::max)(readMax, found->second);
+		}
 	}
-	if (const auto found = _localReadMax.find(topicKey);
-			found != _localReadMax.end()) {
-		readMax = (std::max)(readMax, found->second);
+#if defined(SPARK_DESKTOP_BUILD)
+	if (onMainThread()) {
+		if (auto *session = liveSession()) {
+			if (const auto history = session->data().historyLoaded(
+					ToTdPeerId(peerId))) {
+				MsgId liveReadMax = readMax;
+				if (history->inboxReadTillKnown()) {
+					liveReadMax = (std::max)(
+						liveReadMax,
+						static_cast<MsgId>(history->inboxReadTillId().bare));
+				}
+				QVector<MessageSnapshot> unread;
+				QVector<MessageSnapshot> recent;
+				for (const auto &block : history->blocks) {
+					if (!block) {
+						continue;
+					}
+					for (const auto &view : block->messages) {
+						if (!view) {
+							continue;
+						}
+						HistoryItem *item = view->data();
+						if (!item
+							|| !item->isRegular()
+							|| item->isSparkDeleted()) {
+							continue;
+						}
+						const auto itemTopic = static_cast<TopicRootId>(
+							item->topicRootId().bare);
+						if (topicRootId != kNoTopic
+							&& itemTopic != topicRootId) {
+							continue;
+						}
+						const auto msgId = static_cast<MsgId>(item->id.bare);
+						if (msgId <= 0) {
+							continue;
+						}
+						auto snap = SnapshotFromItem(accountId, item);
+						if (snap.textPlain.trimmed().isEmpty()) {
+							continue;
+						}
+						if (msgId > liveReadMax && unread.size() < limit) {
+							unread.push_back(snap);
+						}
+						recent.push_back(std::move(snap));
+					}
+				}
+				if (!unread.isEmpty()) {
+					return unread;
+				}
+				if (!recent.isEmpty()) {
+					const int fallbackCap = (std::min)(limit, 30);
+					if (recent.size() > fallbackCap) {
+						recent.erase(
+							recent.begin(),
+							recent.end() - fallbackCap);
+					}
+					return recent;
+				}
+			}
+		}
 	}
+#endif
+	const std::lock_guard lock(_mutex);
 	for (const auto &[key, snapshot] : _snapshots) {
 		if (key.peerId != peerId || snapshot.msgId <= readMax) {
 			continue;

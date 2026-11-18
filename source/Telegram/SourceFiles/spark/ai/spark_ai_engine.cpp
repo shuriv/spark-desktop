@@ -29,8 +29,12 @@ void Main(Task task) {
 [[nodiscard]] bool Allowed(
 		const RequestHandle &request,
 		const std::shared_ptr<std::atomic<bool>> &running) {
-	return request && request->accountId != 0 && !request->cancelled.load(std::memory_order_acquire)
+	return request && !request->cancelled.load(std::memory_order_acquire)
 		&& running->load(std::memory_order_acquire);
+}
+
+[[nodiscard]] bool HostAllowed(AccountId accountId) {
+	return accountId == 0 || hasHost(accountId);
 }
 
 void Complete(
@@ -40,9 +44,62 @@ void Complete(
 		QString text,
 		QString error = {}) {
 	Main([request, running, done = std::move(done), text = std::move(text), error = std::move(error)]() mutable {
-		if (Allowed(request, running) && hasHost(request->accountId)
+		if (Allowed(request, running) && HostAllowed(request->accountId)
 			&& !SparkSettings::streamerMode() && done) {
 			done(std::move(text), std::move(error));
+		}
+	});
+}
+
+[[nodiscard]] std::function<bool(QString)> MakeTokenCallback(
+		const RequestHandle &request,
+		const std::shared_ptr<std::atomic<bool>> &running,
+		TokenDone token) {
+	return [request, running, token = std::move(token)](QString value) -> bool {
+		if (!Allowed(request, running)) {
+			return false;
+		}
+		if (token && !value.isEmpty()) {
+			Main([request, running, token, value = std::move(value)]() mutable {
+				if (Allowed(request, running) && HostAllowed(request->accountId)
+					&& !SparkSettings::streamerMode()) {
+					token(std::move(value));
+				}
+			});
+		}
+		return true;
+	};
+}
+
+void PostLlamaPrompt(
+		AsyncQueue &queue,
+		const RequestHandle &request,
+		const std::shared_ptr<std::atomic<bool>> &alive,
+		QString prompt,
+		TextDone done,
+		TokenDone token,
+		QString unavailableError,
+		QString emptyError,
+		QString failureError) {
+	queue.post([request, alive, prompt = std::move(prompt), done = std::move(done),
+		token = std::move(token), unavailableError = std::move(unavailableError),
+		emptyError = std::move(emptyError), failureError = std::move(failureError)]() mutable {
+		if (!Allowed(request, alive)) {
+			return;
+		}
+		try {
+			if (!LlamaEngine::instance().loadModel(SparkSettings::llmModelPath())) {
+				Complete(request, alive, std::move(done), {}, std::move(unavailableError));
+				return;
+			}
+			const auto result = LlamaEngine::instance().generate(
+				prompt,
+				MakeTokenCallback(request, alive, std::move(token)),
+				512).trimmed();
+			Complete(request, alive, std::move(done), result,
+				result.isEmpty() ? std::move(emptyError) : QString());
+		} catch (...) {
+			Complete(request, alive, std::move(done), {}, std::move(failureError));
 		}
 	});
 }
@@ -62,6 +119,7 @@ struct Engine::Impl {
 	AsyncQueue search;
 	AsyncQueue speech;
 	std::shared_ptr<std::atomic<bool>> running = std::make_shared<std::atomic<bool>>(false);
+	std::atomic<bool> explicitlyStopped{ false };
 	std::mutex mutex;
 	std::vector<std::weak_ptr<Request>> requests;
 };
@@ -79,10 +137,12 @@ Engine &Engine::instance() {
 }
 
 void Engine::start() {
+	_impl->explicitlyStopped.store(false, std::memory_order_release);
 	_impl->running->store(true, std::memory_order_release);
 }
 
 void Engine::stop() {
+	_impl->explicitlyStopped.store(true, std::memory_order_release);
 	_impl->running->store(false, std::memory_order_release);
 	cancelAll();
 	_impl->text.drain();
@@ -119,9 +179,12 @@ void Engine::cancelAll() {
 }
 
 RequestHandle Engine::beginRequest(AccountId accountId) {
+	if (!running() && !_impl->explicitlyStopped.load(std::memory_order_acquire)) {
+		start();
+	}
 	auto result = std::make_shared<Request>();
 	result->accountId = accountId;
-	if (!accountId || !running() || SparkSettings::streamerMode()) {
+	if (!running() || SparkSettings::streamerMode()) {
 		cancel(result);
 	}
 	const auto lock = std::lock_guard(_impl->mutex);
@@ -136,77 +199,50 @@ RequestHandle Engine::requestTranslation(
 		AccountId accountId, QString text, QString targetLanguage,
 		TextDone done, TokenDone token) {
 	const auto request = beginRequest(accountId);
-	const auto alive = _impl->running;
-	_impl->text.post([request, alive, text = std::move(text), targetLanguage = std::move(targetLanguage),
-		done = std::move(done), token = std::move(token)]() mutable {
-		if (!Allowed(request, alive)) {
-			return;
-		}
-		try {
-			if (!LlamaEngine::instance().loadModel(SparkSettings::llmModelPath())) {
-				Complete(request, alive, std::move(done), {}, QStringLiteral("Local GGUF model is unavailable."));
-				return;
-			}
-			const auto result = LlamaEngine::instance().generate(
-				LlamaEngine::buildTranslationPrompt(text, targetLanguage),
-				[request, alive, token](QString value) {
-					if (!Allowed(request, alive)) {
-						return false;
-					}
-					if (token) {
-						Main([request, alive, token, value = std::move(value)] {
-							if (Allowed(request, alive) && hasHost(request->accountId)) {
-								token(value);
-							}
-						});
-					}
-					return true;
-				}, 512).trimmed();
-			Complete(request, alive, std::move(done), result,
-				result.isEmpty() ? QStringLiteral("Local translation produced no output.") : QString());
-		} catch (...) {
-			Complete(request, alive, std::move(done), {}, QStringLiteral("Local translation failed."));
-		}
-	});
+	PostLlamaPrompt(
+		_impl->text,
+		request,
+		_impl->running,
+		LlamaEngine::buildTranslationPrompt(text, targetLanguage),
+		std::move(done),
+		std::move(token),
+		QStringLiteral("Local GGUF model is unavailable."),
+		QStringLiteral("Local translation produced no output."),
+		QStringLiteral("Local translation failed."));
 	return request;
 }
 
-RequestHandle Engine::requestRewrite(AccountId accountId, QString text, QString tone, TextDone done) {
+RequestHandle Engine::requestRewrite(
+		AccountId accountId, QString text, QString tone,
+		TextDone done, TokenDone token) {
 	const auto request = beginRequest(accountId);
-	const auto alive = _impl->running;
-	_impl->text.post([request, alive, text = std::move(text), tone = std::move(tone), done = std::move(done)]() mutable {
-		if (!Allowed(request, alive)) {
-			return;
-		}
-		try {
-			if (!LlamaEngine::instance().loadModel(SparkSettings::llmModelPath())) {
-				Complete(request, alive, std::move(done), {}, QStringLiteral("Local GGUF model is unavailable; draft unchanged."));
-				return;
-			}
-			const auto result = LlamaEngine::instance().generate(
-				LlamaEngine::buildRewritePrompt(text, tone),
-				[request, alive](QString) { return Allowed(request, alive); }, 512).trimmed();
-			Complete(request, alive, std::move(done), result,
-				result.isEmpty() ? QStringLiteral("Local rewrite produced no output; draft unchanged.") : QString());
-		} catch (...) {
-			Complete(request, alive, std::move(done), {}, QStringLiteral("Local rewrite failed; draft unchanged."));
-		}
-	});
+	PostLlamaPrompt(
+		_impl->text,
+		request,
+		_impl->running,
+		LlamaEngine::buildRewritePrompt(text, tone),
+		std::move(done),
+		std::move(token),
+		QStringLiteral("Local GGUF model is unavailable; draft unchanged."),
+		QStringLiteral("Local rewrite produced no output; draft unchanged."),
+		QStringLiteral("Local rewrite failed; draft unchanged."));
 	return request;
 }
 
 RequestHandle Engine::requestDigest(
-		AccountId accountId, QVector<MessageSnapshot> unread, int maxMessages, TextDone done) {
+		AccountId accountId, QVector<MessageSnapshot> unread, int maxMessages,
+		TextDone done, TokenDone token) {
 	const auto request = beginRequest(accountId);
 	const auto alive = _impl->running;
 	unread.erase(std::remove_if(unread.begin(), unread.end(), [=](const auto &value) {
-		return value.accountId != accountId;
+		return accountId != 0 && value.accountId != accountId;
 	}), unread.end());
 	maxMessages = std::clamp(maxMessages, 1, 40);
 	if (unread.size() > maxMessages) {
 		unread.resize(maxMessages);
 	}
-	_impl->text.post([request, alive, unread = std::move(unread), done = std::move(done)]() mutable {
+	_impl->text.post([request, alive, unread = std::move(unread),
+		done = std::move(done), token = std::move(token)]() mutable {
 		if (!Allowed(request, alive)) {
 			return;
 		}
@@ -221,12 +257,30 @@ RequestHandle Engine::requestDigest(
 			}
 			const auto result = LlamaEngine::instance().generate(
 				LlamaEngine::buildDigestPrompt(unread, static_cast<int>(unread.size())),
-				[request, alive](QString) { return Allowed(request, alive); }, 512).trimmed();
+				MakeTokenCallback(request, alive, std::move(token)),
+				512).trimmed();
 			Complete(request, alive, std::move(done), result.isEmpty() ? Extractive(unread) : result);
 		} catch (...) {
 			Complete(request, alive, std::move(done), {}, QStringLiteral("Local digest failed."));
 		}
 	});
+	return request;
+}
+
+RequestHandle Engine::requestPrompt(
+		AccountId accountId, QString systemPrompt, QString userPrompt,
+		TextDone done, TokenDone token) {
+	const auto request = beginRequest(accountId);
+	PostLlamaPrompt(
+		_impl->text,
+		request,
+		_impl->running,
+		LlamaEngine::buildChatPrompt(systemPrompt, userPrompt),
+		std::move(done),
+		std::move(token),
+		QStringLiteral("Local GGUF model is unavailable."),
+		QStringLiteral("Local AI produced no output."),
+		QStringLiteral("Local AI request failed."));
 	return request;
 }
 
@@ -244,6 +298,34 @@ RequestHandle Engine::requestTranscription(AccountId accountId, QString mediaPat
 				return;
 			}
 			const auto result = WhisperEngine::instance().transcribeFile(mediaPath,
+				[request, alive] { return !Allowed(request, alive); }).trimmed();
+			Complete(request, alive, std::move(done), result,
+				result.isEmpty() ? QStringLiteral("No local transcription output.") : QString());
+		} catch (...) {
+			Complete(request, alive, std::move(done), {}, QStringLiteral("Local transcription failed."));
+		}
+	});
+	return request;
+}
+
+RequestHandle Engine::requestTranscriptionBytes(
+		AccountId accountId, QByteArray audioBytes, QString extensionHint, TextDone done) {
+	const auto request = beginRequest(accountId);
+	const auto alive = _impl->running;
+	_impl->speech.post([request, alive, audioBytes = std::move(audioBytes),
+		extensionHint = std::move(extensionHint), done = std::move(done)]() mutable {
+		if (!Allowed(request, alive)) {
+			return;
+		}
+		try {
+			if (!SparkSettings::voiceTranscriptionEnabled()
+				|| !WhisperEngine::instance().loadModel(SparkSettings::whisperModelPath())) {
+				Complete(request, alive, std::move(done), {}, QStringLiteral("Local Whisper model is unavailable or transcription is disabled."));
+				return;
+			}
+			const auto result = WhisperEngine::instance().transcribeBytes(
+				audioBytes,
+				extensionHint,
 				[request, alive] { return !Allowed(request, alive); }).trimmed();
 			Complete(request, alive, std::move(done), result,
 				result.isEmpty() ? QStringLiteral("No local transcription output.") : QString());
@@ -274,7 +356,7 @@ RequestHandle Engine::requestSearch(
 			error = QStringLiteral("Local search failed.");
 		}
 		Main([request, alive, result = std::move(result), error = std::move(error), done = std::move(done)]() mutable {
-			if (Allowed(request, alive) && hasHost(request->accountId)
+			if (Allowed(request, alive) && HostAllowed(request->accountId)
 				&& !SparkSettings::streamerMode() && done) {
 				done(std::move(result), std::move(error));
 			}

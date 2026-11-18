@@ -61,7 +61,8 @@ public:
 	// The view counter is a second, independent report of the same watch.
 	[[nodiscard]] Suppress shouldSuppressStoryViewIncrement(
 		AccountId accountId,
-		PeerId peerId);
+		PeerId peerId,
+		StoryId maxStoryId = 0);
 	[[nodiscard]] Suppress shouldSuppressTyping(
 		AccountId accountId,
 		PeerId peerId);

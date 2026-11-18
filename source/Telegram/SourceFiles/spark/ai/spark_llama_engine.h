@@ -41,9 +41,10 @@ public:
 
 	// Loads (or hot-swaps) a GGUF model on the inference worker. Returns true
 	// when llama_model_load_from_file() + llama_init_from_model() both succeed.
-	[[nodiscard]] bool loadModel(const QString &path);
+	[[nodiscard]] bool loadModel(const QString &path = QString());
 	void unload();
 	[[nodiscard]] bool ready() const;
+	[[nodiscard]] QString loadedModelPath() const;
 
 	// Runs the full token loop on the worker and returns the concatenated text.
 	// `onToken` is invoked on the worker for each decoded piece; returning false
@@ -61,6 +62,9 @@ public:
 		int maxTokens = 512);
 
 	// Instruction prompts consumed by Spark::Ai::Engine.
+	[[nodiscard]] static QString buildChatPrompt(
+		const QString &systemPrompt,
+		const QString &userPrompt);
 	[[nodiscard]] static QString buildTranslationPrompt(
 		const QString &text,
 		const QString &targetLanguage);

@@ -99,7 +99,7 @@ constexpr int kMaxSeqLen = 512;
 		const auto id = ids[i].toInteger(-1);
 		const auto attention = mask[i].toInteger(-1);
 		const auto type = types[i].toInteger(-1);
-		if (id < 0 || id >= 250002 || attention != 1 || type != 0) {
+		if (id < 0 || attention < 0 || attention > 1 || type < 0) {
 			return {};
 		}
 		result.inputIds.push_back(id);
@@ -222,22 +222,33 @@ bool EmbeddingEngine::loadModel(const QString &path) {
 #if SPARK_ONNX_ACTIVE
 		const std::lock_guard lock(impl->mutex);
 		if (impl->loaded && !resolved.isEmpty()
-			&& resolved == impl->modelPath) {
+			&& resolved == impl->modelPath
+			&& impl->session != nullptr) {
 			return true;
 		}
 		impl->session.reset();
 		impl->env.reset();
+		impl->inputNames.clear();
+		impl->outputName.clear();
+		impl->modelPath.clear();
+		impl->tokenizerPath.clear();
 		impl->loaded = false;
-		if (resolved.isEmpty() || !QFile::exists(resolved)) {
+		if (resolved.isEmpty()
+			|| !QFileInfo::exists(resolved)
+			|| !QFileInfo(resolved).isFile()) {
 			return false;
 		}
 		impl->tokenizerPath = QFileInfo(resolved).absolutePath()
 			+ QStringLiteral("/tokenizer.json");
+		if (!QFileInfo::exists(impl->tokenizerPath)) {
+			impl->tokenizerPath.clear();
+			return false;
+		}
 		const auto tokenProbe = TokenizeFile(
 			impl->tokenizerPath, QStringLiteral("query: Spark"));
-		if (tokenProbe.inputIds.size() < 3
-			|| tokenProbe.inputIds.front() != 0
-			|| tokenProbe.inputIds.back() != 2) {
+		if (tokenProbe.inputIds.empty()
+			|| tokenProbe.inputIds.size() != tokenProbe.attentionMask.size()) {
+			impl->tokenizerPath.clear();
 			return false;
 		}
 
@@ -332,12 +343,50 @@ bool EmbeddingEngine::loadModel(const QString &path) {
 	return future.get();
 }
 
+void EmbeddingEngine::unload() {
+	auto *impl = _impl.get();
+	auto doUnload = [impl]() {
+		const std::lock_guard lock(impl->mutex);
+#if SPARK_ONNX_ACTIVE
+		impl->session.reset();
+		impl->env.reset();
+		impl->inputNames.clear();
+		impl->outputName.clear();
+#endif
+		impl->modelPath.clear();
+		impl->tokenizerPath.clear();
+		impl->loaded = false;
+	};
+	if (std::this_thread::get_id() == impl->worker.threadId()) {
+		doUnload();
+		return;
+	}
+	auto promise = std::make_shared<std::promise<void>>();
+	auto future = promise->get_future();
+	impl->worker.post([promise, doUnload = std::move(doUnload)]() mutable {
+		doUnload();
+		promise->set_value();
+	});
+	future.get();
+}
+
 bool EmbeddingEngine::ready() const {
 	const std::lock_guard lock(_impl->mutex);
 #if SPARK_ONNX_ACTIVE
 	return _impl->loaded && _impl->session != nullptr;
 #else
 	return false;
+#endif
+}
+
+QString EmbeddingEngine::loadedModelPath() const {
+	const std::lock_guard lock(_impl->mutex);
+#if SPARK_ONNX_ACTIVE
+	return (_impl->loaded && _impl->session != nullptr)
+		? _impl->modelPath
+		: QString();
+#else
+	return QString();
 #endif
 }
 

@@ -7,6 +7,7 @@
 #include "spark/spark_async.h"
 #include "spark/spark_types.h"
 
+#include <QtCore/QByteArray>
 #include <QtCore/QString>
 #include <QtCore/QVector>
 
@@ -37,10 +38,18 @@ public:
 	[[nodiscard]] bool loadModel(const QString &path = QString());
 	void unload();
 	[[nodiscard]] bool ready() const;
+	[[nodiscard]] QString loadedModelPath() const;
 
 	// Decode `path` (any container FFmpeg understands) to 16 kHz mono PCM and
 	// transcribe. Both stages execute on the worker, off the GUI thread.
 	[[nodiscard]] QString transcribeFile(const QString &path,
+		std::function<bool()> cancelled = {});
+
+	// Write in-memory audio bytes to a scoped temporary file and transcribe it
+	// on the worker thread.
+	[[nodiscard]] QString transcribeBytes(
+		const QByteArray &audioBytes,
+		const QString &extensionHint = QStringLiteral("ogg"),
 		std::function<bool()> cancelled = {});
 
 	// Transcribe an already-decoded 16 kHz mono float32 PCM buffer.

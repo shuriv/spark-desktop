@@ -15,9 +15,11 @@
 #include "spark/ai/spark_whisper_engine.h"
 
 #include <QtCore/QByteArray>
+#include <QtCore/QDir>
 #include <QtCore/QFile>
 #include <QtCore/QFileInfo>
 #include <QtCore/QString>
+#include <QtCore/QTemporaryFile>
 #include <QtCore/QVector>
 
 #include <algorithm>
@@ -112,6 +114,19 @@ constexpr int kTargetSampleRate = 16000; // whisper.cpp WHISPER_SAMPLE_RATE
 namespace Spark {
 namespace {
 
+[[nodiscard]] QString SanitizeAudioExtension(const QString &extensionHint) {
+	QString clean;
+	for (const QChar ch : extensionHint.trimmed()) {
+		if (ch.isLetterOrNumber() && ch.unicode() < 128) {
+			clean.append(ch.toLower());
+			if (clean.size() >= 10) {
+				break;
+			}
+		}
+	}
+	return clean.isEmpty() ? QStringLiteral("ogg") : clean;
+}
+
 #if SPARK_WHISPER_HAS_FFMPEG
 // Convert one decoded frame (or flush the resampler with in == nullptr) into
 // 16 kHz mono float32 samples appended to `pcm`. swr_get_out_samples() gives a
@@ -200,8 +215,11 @@ bool WhisperEngine::loadModel(const QString &path) {
 			whisper_free(static_cast<whisper_context *>(impl->ctx));
 			impl->ctx = nullptr;
 		}
+		impl->modelPath.clear();
 		impl->loaded = false;
-		if (resolved.isEmpty() || !QFile::exists(resolved)) {
+		if (resolved.isEmpty()
+			|| !QFileInfo::exists(resolved)
+			|| !QFileInfo(resolved).isFile()) {
 			return false;
 		}
 		whisper_context_params cparams = whisper_context_default_params();
@@ -218,11 +236,29 @@ bool WhisperEngine::loadModel(const QString &path) {
 		return true;
 #else
 #  if SPARK_WHISPER_CABI_CLIENT
+		bool needUnload = false;
+		{
+			const std::lock_guard lock(impl->mutex);
+			if (impl->loaded && !resolved.isEmpty() && resolved == impl->modelPath) {
+				return true;
+			}
+			needUnload = impl->loaded;
+			impl->modelPath.clear();
+			impl->loaded = false;
+		}
+		if (needUnload) {
+			spark_ai_whisper_unload();
+		}
+		if (resolved.isEmpty()
+			|| !QFileInfo::exists(resolved)
+			|| !QFileInfo(resolved).isFile()) {
+			return false;
+		}
 		// The SHARED module lazy-loads the model on the first transcription.
 		const std::lock_guard lock(impl->mutex);
 		impl->modelPath = resolved;
-		impl->loaded = !resolved.isEmpty();
-		return impl->loaded;
+		impl->loaded = true;
+		return true;
 #  else
 		const std::lock_guard lock(impl->mutex);
 		impl->modelPath = resolved;
@@ -277,6 +313,17 @@ bool WhisperEngine::ready() const {
 #else
 	const std::lock_guard lock(_impl->mutex);
 	return _impl->loaded && _impl->ctx != nullptr;
+#endif
+}
+
+QString WhisperEngine::loadedModelPath() const {
+	const std::lock_guard lock(_impl->mutex);
+#if SPARK_WHISPER_CABI_CLIENT
+	return _impl->loaded ? _impl->modelPath : QString();
+#else
+	return (_impl->loaded && _impl->ctx != nullptr)
+		? _impl->modelPath
+		: QString();
 #endif
 }
 
@@ -385,6 +432,51 @@ QString WhisperEngine::transcribeFile(const QString &path, std::function<bool()>
 	return future.get();
 }
 
+QString WhisperEngine::transcribeBytes(
+		const QByteArray &audioBytes,
+		const QString &extensionHint,
+		std::function<bool()> cancelled) {
+	if (audioBytes.isEmpty() || (cancelled && cancelled())) {
+		return QString();
+	}
+	const QString ext = SanitizeAudioExtension(extensionHint);
+	auto promise = std::make_shared<std::promise<QString>>();
+	auto future = promise->get_future();
+	_impl->worker.post([this, promise, audioBytes, ext, cancelled = std::move(cancelled)]() mutable {
+		try {
+			if (cancelled && cancelled()) {
+				promise->set_value(QString());
+				return;
+			}
+			const QString pattern = QDir::tempPath()
+				+ QStringLiteral("/spark_whisper_XXXXXX.")
+				+ ext;
+			QTemporaryFile tempFile(pattern);
+			tempFile.setAutoRemove(true);
+			if (!tempFile.open()) {
+				promise->set_value(QString());
+				return;
+			}
+			const qint64 written = tempFile.write(audioBytes);
+			const bool flushed = tempFile.flush();
+			const QString tempPath = tempFile.fileName();
+			tempFile.close();
+			if (written != audioBytes.size() || !flushed || tempPath.isEmpty()) {
+				tempFile.remove();
+				promise->set_value(QString());
+				return;
+			}
+			const QString text = runTranscribeFile(
+				tempPath, QString(), std::move(cancelled)).trimmed();
+			tempFile.remove();
+			promise->set_value(text);
+		} catch (...) {
+			promise->set_value(QString());
+		}
+	});
+	return future.get();
+}
+
 QString WhisperEngine::transcribePcm(const QVector<float> &pcm16kMono) {
 	auto promise = std::make_shared<std::promise<QString>>();
 	auto future = promise->get_future();
@@ -404,7 +496,7 @@ QVector<float> WhisperEngine::decodeToPcm16kMono(const QString &path,
 	[[maybe_unused]] const QString &requestedPath = path;
 	return pcm;
 #else
-	const QByteArray utf8 = path.toUtf8();
+	const QByteArray utf8 = QDir::toNativeSeparators(path).toUtf8();
 	AVFormatContext *format = nullptr;
 	if (avformat_open_input(&format, utf8.constData(), nullptr, nullptr) < 0) {
 		return pcm;

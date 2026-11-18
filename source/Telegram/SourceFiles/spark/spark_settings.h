@@ -61,10 +61,15 @@ public:
 	// ---- Module D: local AI ----------------------------------------------
 	[[nodiscard]] static QString llmModelPath();
 	static void setLlmModelPath(const QString &value);
+	[[nodiscard]] static QString defaultLlmModelPath();
 	[[nodiscard]] static QString whisperModelPath();
 	static void setWhisperModelPath(const QString &value);
+	[[nodiscard]] static QString defaultWhisperModelPath();
 	[[nodiscard]] static QString embeddingModelPath();
 	static void setEmbeddingModelPath(const QString &value);
+	[[nodiscard]] static QString defaultEmbeddingModelPath();
+	[[nodiscard]] static QString aiTargetLanguage();
+	static void setAiTargetLanguage(const QString &value);
 	[[nodiscard]] static int llmThreads();
 	static void setLlmThreads(int value);
 	[[nodiscard]] static int embeddingThreads();
@@ -82,7 +87,7 @@ public:
 	[[nodiscard]] static bool voiceTranscriptionEnabled();
 	static void setVoiceTranscriptionEnabled(bool value);
 
-	// ---- Module E: privacy & UI ------------------------------------------
+	// ---- Module E: privacy, UI & customization ---------------------------
 	[[nodiscard]] static bool sanitizeUrls();
 	static void setSanitizeUrls(bool value);
 	[[nodiscard]] static bool stripZeroWidthWatermarks();
@@ -91,6 +96,29 @@ public:
 	static void setEncryptedArchive(bool value);
 	[[nodiscard]] static bool streamerMode();
 	static void setStreamerMode(bool value);
+
+	[[nodiscard]] static int bubbleCornerRadius();
+	static void setBubbleCornerRadius(int value);
+	[[nodiscard]] static bool hideStoriesShelf();
+	static void setHideStoriesShelf(bool value);
+	[[nodiscard]] static bool hideFolderUnreadBadges();
+	static void setHideFolderUnreadBadges(bool value);
+	[[nodiscard]] static bool hideAllChatsTab();
+	static void setHideAllChatsTab(bool value);
+	[[nodiscard]] static bool hideSponsoredMessages();
+	static void setHideSponsoredMessages(bool value);
+	[[nodiscard]] static bool hideSimilarChannels();
+	static void setHideSimilarChannels(bool value);
+	[[nodiscard]] static bool hideMessageReactions();
+	static void setHideMessageReactions(bool value);
+	[[nodiscard]] static bool centerChatTitle();
+	static void setCenterChatTitle(bool value);
+	[[nodiscard]] static bool sendMediaUncompressedByDefault();
+	static void setSendMediaUncompressedByDefault(bool value);
+	[[nodiscard]] static bool confirmStickerGifSend();
+	static void setConfirmStickerGifSend(bool value);
+	[[nodiscard]] static bool showProfilePeerIdAndDc();
+	static void setShowProfilePeerIdAndDc(bool value);
 
 	// ---- Storage ----------------------------------------------------------
 	[[nodiscard]] static QString appDataDir();

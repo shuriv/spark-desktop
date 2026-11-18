@@ -34,8 +34,10 @@ public:
 
 	static EmbeddingEngine &instance();
 
-	[[nodiscard]] bool loadModel(const QString &path);
+	[[nodiscard]] bool loadModel(const QString &path = QString());
+	void unload();
 	[[nodiscard]] bool ready() const;
+	[[nodiscard]] QString loadedModelPath() const;
 
 	[[nodiscard]] Embedding embed(const QString &text);
 	[[nodiscard]] QVector<Embedding> embedBatch(const QStringList &texts);

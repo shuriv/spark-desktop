@@ -18,8 +18,10 @@
 #include <QtCore/QString>
 #include <QtCore/QVector>
 
-class QTextBrowser;
 class QWidget;
+#if !defined(SPARK_DESKTOP_BUILD)
+class QTextBrowser;
+#endif
 
 namespace Spark {
 namespace Ui {
@@ -48,9 +50,19 @@ class RevisionsBox final
 {
 public:
 	explicit RevisionsBox(QWidget *parent, PeerId peerId, MsgId msgId);
+	explicit RevisionsBox(
+		QWidget *parent,
+		AccountId accountId,
+		PeerId peerId,
+		MsgId msgId);
 	~RevisionsBox() override;
 
 	static void Show(QWidget *parent, PeerId peerId, MsgId msgId);
+	static void Show(
+		QWidget *parent,
+		AccountId accountId,
+		PeerId peerId,
+		MsgId msgId);
 
 #if defined(SPARK_DESKTOP_BUILD)
 protected:
@@ -58,9 +70,12 @@ protected:
 #endif
 
 private:
+	AccountId _accountId = 0;
 	PeerId _peerId = 0;
 	MsgId _msgId = 0;
-#if !defined(SPARK_DESKTOP_BUILD)
+#if defined(SPARK_DESKTOP_BUILD)
+	QString _copyText;
+#else
 	QTextBrowser *_browser = nullptr;
 	void build();
 #endif

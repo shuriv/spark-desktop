@@ -19,6 +19,8 @@
 
 #if defined(SPARK_DESKTOP_BUILD)
 #include "base/unixtime.h"
+#include "data/data_document.h"
+#include "data/data_media_types.h"
 #include "data/data_session.h"
 #include "history/history.h"
 #include "history/history_item.h"
@@ -82,6 +84,45 @@ MessageSnapshot snapshotFromItem(const HistoryItem *item) {
 		: TimeId{ 0 };
 	snapshot.textPlain = text.text;
 	snapshot.entitiesJson = SerializeEntities(text);
+	if (const auto *media = item->media()) {
+		if (const auto *doc = media->document()) {
+			snapshot.mediaPath = doc->filepath(true);
+		}
+		if (snapshot.textPlain.isEmpty()) {
+			if (media->photo()) {
+				snapshot.textPlain = u"[Photo]"_q;
+			} else if (const auto *doc = media->document()) {
+				if (doc->isVoiceMessage()) {
+					snapshot.textPlain = u"[Voice message]"_q;
+				} else if (doc->isVideoMessage()) {
+					snapshot.textPlain = u"[Video message]"_q;
+				} else if (doc->sticker()) {
+					snapshot.textPlain = u"[Sticker]"_q;
+				} else if (doc->isAnimation()) {
+					snapshot.textPlain = u"[GIF]"_q;
+				} else if (doc->isVideoFile()) {
+					snapshot.textPlain = u"[Video]"_q;
+				} else if (doc->isAudioFile() || doc->isSong()) {
+					snapshot.textPlain = u"[Audio]"_q;
+				} else {
+					const auto name = doc->filename();
+					snapshot.textPlain = name.isEmpty()
+						? u"[File]"_q
+						: (u"[File: "_q + name + u"]"_q);
+				}
+			} else if (media->poll()) {
+				snapshot.textPlain = u"[Poll]"_q;
+			} else if (media->sharedContact()) {
+				snapshot.textPlain = u"[Contact]"_q;
+			} else if (media->location()) {
+				snapshot.textPlain = u"[Location]"_q;
+			} else if (media->call()) {
+				snapshot.textPlain = u"[Call]"_q;
+			} else {
+				snapshot.textPlain = u"[Media]"_q;
+			}
+		}
+	}
 	return snapshot;
 }
 #endif
@@ -351,31 +392,84 @@ void AntiDeleteController::onMessageEdit(
 	}
 }
 
+void AntiDeleteController::rehydrateHistorySlice(
+		AccountId accountId,
+		PeerId peerId,
+		MessageIdRange range) {
+	if (!accountId
+		|| !peerId
+		|| (range.maxId < range.minId)
+		|| SparkSettings::streamerMode()) {
+		return;
+	}
+	_rehydrateQueue.post([accountId, peerId, range] {
+		if (SparkSettings::streamerMode()) {
+			return;
+		}
+		StorageQueue::instance().flush();
+		auto records = Storage::deletedInPeerRange(accountId, peerId, range);
+		if (records.empty()) {
+			return;
+		}
+		host(accountId).runOnMain(
+			[accountId, peerId, records = std::move(records)] {
+				if (SparkSettings::streamerMode()) {
+					return;
+				}
+				auto &adapter = host(accountId);
+				for (const auto &record : records) {
+					const bool injected = adapter.injectDeletedItem(
+						peerId,
+						record.snapshot.topicRootId,
+						record);
+					if (injected) {
+						adapter.requestItemRepaint(
+							peerId,
+							record.snapshot.msgId);
+					}
+				}
+			});
+	});
+}
+
 void AntiDeleteController::rehydrateForumTopicSlice(
 		AccountId accountId,
 		PeerId peerId,
 		TopicRootId topicRootId,
 		MessageIdRange range) {
+	if (!accountId
+		|| !peerId
+		|| (range.maxId < range.minId)
+		|| SparkSettings::streamerMode()) {
+		return;
+	}
 	// Post the whole flush + query to the controller's dedicated executor so
 	// no SQLite statement ever runs on crl::on_main.
 	_rehydrateQueue.post([accountId, peerId, topicRootId, range] {
+		if (SparkSettings::streamerMode()) {
+			return;
+		}
 		StorageQueue::instance().flush();
-		const std::vector<DeletedRecord> records = Storage::deletedInRange(
+		auto records = Storage::deletedInRange(
 			accountId, peerId, topicRootId, range);
 		if (records.empty()) {
 			return;
 		}
-		for (const auto &record : records) {
-			// Marshal every UI mutation back through the host adapter.
-			host(accountId).runOnMain([accountId, peerId, topicRootId, record] {
-				const bool injected = host(accountId).injectDeletedItem(
-					peerId, topicRootId, record);
-				if (injected) {
-					host(accountId).requestItemRepaint(
-						peerId, record.snapshot.msgId);
+		host(accountId).runOnMain(
+			[accountId, peerId, topicRootId, records = std::move(records)] {
+				if (SparkSettings::streamerMode()) {
+					return;
+				}
+				auto &adapter = host(accountId);
+				for (const auto &record : records) {
+					const bool injected = adapter.injectDeletedItem(
+						peerId, topicRootId, record);
+					if (injected) {
+						adapter.requestItemRepaint(
+							peerId, record.snapshot.msgId);
+					}
 				}
 			});
-		}
 	});
 }
 

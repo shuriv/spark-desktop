@@ -100,20 +100,140 @@ index 567f3dd..dffdbe2 100644
          END
      END
 diff --git a/Telegram/SourceFiles/api/api_editing.cpp b/Telegram/SourceFiles/api/api_editing.cpp
-index 9a57d2c..e03dafe 100644
+index 9a57d2c..8143f7c 100644
 --- a/Telegram/SourceFiles/api/api_editing.cpp
 +++ b/Telegram/SourceFiles/api/api_editing.cpp
-@@ -33,6 +33,9 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
+@@ -33,9 +33,104 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
  #include "mtproto/mtproto_response.h"
  #include "boxes/abstract_box.h" // Ui::show().
  
 +// Spark includes
++#include "spark/features/ghost_mode_controller.h"
 +#include "spark/features/spark_url_sanitizer.h"
++#include "spark/spark_types.h"
 +
  namespace Api {
  namespace {
  
-@@ -316,11 +319,16 @@ mtpRequestId EditMessage(
++[[nodiscard]] Spark::MsgId ExtractEditedSparkMsgId(
++		const MTPUpdates &result,
++		MsgId fallback = MsgId(0)) {
++	const auto fromMessage = [](const MTPMessage &msg) -> Spark::MsgId {
++		return msg.match([](const MTPDmessageEmpty &d) {
++			return static_cast<Spark::MsgId>(d.vid().v);
++		}, [](const auto &d) {
++			return static_cast<Spark::MsgId>(d.vid().v);
++		});
++	};
++	const auto fromList = [&](const QVector<MTPUpdate> &list) -> Spark::MsgId {
++		for (const auto &u : list) {
++			switch (u.type()) {
++			case mtpc_updateMessageID:
++				return static_cast<Spark::MsgId>(
++					u.c_updateMessageID().vid().v);
++			case mtpc_updateEditMessage:
++				if (const auto id = fromMessage(
++						u.c_updateEditMessage().vmessage())) {
++					return id;
++				}
++				break;
++			case mtpc_updateEditChannelMessage:
++				if (const auto id = fromMessage(
++						u.c_updateEditChannelMessage().vmessage())) {
++					return id;
++				}
++				break;
++			case mtpc_updateNewMessage:
++				if (const auto id = fromMessage(
++						u.c_updateNewMessage().vmessage())) {
++					return id;
++				}
++				break;
++			case mtpc_updateNewChannelMessage:
++				if (const auto id = fromMessage(
++						u.c_updateNewChannelMessage().vmessage())) {
++					return id;
++				}
++				break;
++			default:
++				break;
++			}
++		}
++		return 0;
++	};
++	switch (result.type()) {
++	case mtpc_updateShortSentMessage:
++		return static_cast<Spark::MsgId>(
++			result.c_updateShortSentMessage().vid().v);
++	case mtpc_updates:
++		if (const auto id = fromList(result.c_updates().vupdates().v)) {
++			return id;
++		}
++		break;
++	case mtpc_updatesCombined:
++		if (const auto id = fromList(result.c_updatesCombined().vupdates().v)) {
++			return id;
++		}
++		break;
++	default:
++		break;
++	}
++	return static_cast<Spark::MsgId>(fallback.bare);
++}
++
++void SparkNotifyOutgoingEdited(
++		not_null<Main::Session*> session,
++		PeerId peerId,
++		MsgId topicRootId,
++		const MTPUpdates &result,
++		MsgId fallbackMsgId = MsgId(0),
++		bool realChatEdit = true) {
++	const auto accountId = static_cast<Spark::AccountId>(
++		session->userId().bare);
++	const auto sparkPeerId = static_cast<Spark::PeerId>(peerId.value);
++	auto &ghost = Spark::GhostModeController::instance();
++	ghost.onMessageSent(accountId, sparkPeerId);
++	if (realChatEdit) {
++		const auto sparkTopicId = topicRootId
++			? static_cast<Spark::TopicRootId>(topicRootId.bare)
++			: Spark::kNoTopic;
++		ghost.onOutgoingMessage(
++			accountId,
++			sparkPeerId,
++			sparkTopicId,
++			ExtractEditedSparkMsgId(result, fallbackMsgId));
++	}
++}
++
+ using namespace rpl::details;
+ 
+ template <typename T>
+@@ -197,6 +292,9 @@ mtpRequestId SuggestMedia(
+ 		| (options.starsApproved
+ 			? MTPmessages_SendMedia::Flag::f_allow_paid_stars
+ 			: emptyFlag);
++	const auto peerId = item->history()->peer->id;
++	const auto topicRootId = item->topicRootId();
++	const auto fallbackMsgId = item->id;
+ 	const auto randomId = base::RandomValue<uint64>();
+ 	return api->request(MTPmessages_SendMedia(
+ 		MTP_flags(flags),
+@@ -230,6 +328,14 @@ mtpRequestId SuggestMedia(
+ 			t_bad_callback(done);
+ 		}
+ 
++		SparkNotifyOutgoingEdited(
++			session,
++			peerId,
++			topicRootId,
++			result,
++			fallbackMsgId,
++			true);
++
+ 		if (updateRecentStickers) {
+ 			api->requestSpecialStickersForce(false, false, true);
+ 		}
+@@ -316,11 +422,16 @@ mtpRequestId EditMessage(
  	const auto session = &item->history()->session();
  	const auto api = &session->api();
  
@@ -132,8 +252,105 @@ index 9a57d2c..e03dafe 100644
  	const auto media = item->media();
  
  	const auto updateRecentStickers = inputMedia.has_value()
+@@ -338,6 +449,11 @@ mtpRequestId EditMessage(
+ 		false);
+ 
+ 	const auto id = EditMessageRequestId(item);
++	const auto peerId = item->history()->peer->id;
++	const auto topicRootId = item->topicRootId();
++	const auto realChatEdit = !options.scheduled
++		&& !item->isScheduled()
++		&& !item->isBusinessShortcut();
+ 	return api->request(MTPmessages_EditMessage(
+ 		MTP_flags(flags),
+ 		item->history()->peer->input(),
+@@ -366,6 +482,14 @@ mtpRequestId EditMessage(
+ 			t_bad_callback(done);
+ 		}
+ 
++		SparkNotifyOutgoingEdited(
++			session,
++			peerId,
++			topicRootId,
++			result,
++			id,
++			realChatEdit);
++
+ 		if (updateRecentStickers) {
+ 			api->requestSpecialStickersForce(false, false, true);
+ 		}
+@@ -769,6 +893,11 @@ mtpRequestId EditRichMessage(
+ 			}
+ 			return requestId;
+ 		}
++		const auto peerId = item->history()->peer->id;
++		const auto topicRootId = item->topicRootId();
++		const auto realChatEdit = !options.scheduled
++			&& !item->isScheduled()
++			&& !item->isBusinessShortcut();
+ 		return api->request(MTPmessages_EditMessage(
+ 			MTP_flags(flags),
+ 			item->history()->peer->input(),
+@@ -783,6 +912,13 @@ mtpRequestId EditRichMessage(
+ 			*current
+ 		)).done([=](const MTPUpdates &result, mtpRequestId requestId) {
+ 			api->applyUpdates(result);
++			SparkNotifyOutgoingEdited(
++				session,
++				peerId,
++				topicRootId,
++				result,
++				id,
++				realChatEdit);
+ 			if (done) {
+ 				done(originalRequestId ? originalRequestId : requestId);
+ 			}
+diff --git a/Telegram/SourceFiles/api/api_read_metrics.cpp b/Telegram/SourceFiles/api/api_read_metrics.cpp
+index 8d2f03c..b28acf4 100644
+--- a/Telegram/SourceFiles/api/api_read_metrics.cpp
++++ b/Telegram/SourceFiles/api/api_read_metrics.cpp
+@@ -10,6 +10,10 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
+ #include "apiwrap.h"
+ #include "data/data_peer.h"
+ 
++// Spark includes
++#include "spark/spark_settings.h"
++#include "spark/spark_types.h"
++
+ namespace Api {
+ namespace {
+ 
+@@ -25,6 +29,13 @@ ReadMetrics::ReadMetrics(not_null<ApiWrap*> api)
+ void ReadMetrics::add(
+ 		not_null<PeerData*> peer,
+ 		FinalizedReadMetric metric) {
++// Spark BEGIN: read-metrics-gate
++	if (Spark::SparkSettings::ghostEnabledFor(
++			static_cast<Spark::PeerId>(peer->id.value),
++			Spark::GhostSubMode::ReadReceipts)) {
++		return;
++	}
++// Spark END: read-metrics-gate
+ 	_pending[peer].push_back(metric);
+ 	if (!_timer.isActive()) {
+ 		_timer.callOnce(kSendTimeout);
+@@ -37,6 +48,14 @@ void ReadMetrics::send() {
+ 			++i;
+ 			continue;
+ 		}
++// Spark BEGIN: read-metrics-send-gate
++		if (Spark::SparkSettings::ghostEnabledFor(
++				static_cast<Spark::PeerId>(i->first->id.value),
++				Spark::GhostSubMode::ReadReceipts)) {
++			i = _pending.erase(i);
++			continue;
++		}
++// Spark END: read-metrics-send-gate
+ 
+ 		auto metrics = QVector<MTPInputMessageReadMetric>();
+ 		metrics.reserve(i->second.size());
 diff --git a/Telegram/SourceFiles/api/api_send_progress.cpp b/Telegram/SourceFiles/api/api_send_progress.cpp
-index 206520e..a03eb67 100644
+index 206520e..78a319f 100644
 --- a/Telegram/SourceFiles/api/api_send_progress.cpp
 +++ b/Telegram/SourceFiles/api/api_send_progress.cpp
 @@ -15,6 +15,10 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
@@ -147,16 +364,12 @@ index 206520e..a03eb67 100644
  namespace Api {
  namespace {
  
-@@ -112,6 +116,19 @@ void SendProgressManager::send(const Key &key, int progress) {
+@@ -112,6 +116,15 @@ void SendProgressManager::send(const Key &key, int progress) {
  	if (skipRequest(key)) {
  		return;
  	}
 +// Spark BEGIN: send-progress-typing-gate
-+	// Spark B.3: only the real typing action is ghost-gated. Upload, record and
-+	// speaking progress describe a media transfer the user did start and keep
-+	// their ordinary behavior.
-+	if (key.type == SendProgressType::Typing
-+		&& Spark::GhostModeController::instance().shouldSuppressTyping(
++	if (Spark::GhostModeController::instance().shouldSuppressTyping(
 +			static_cast<Spark::AccountId>(_session->userId().bare),
 +			static_cast<Spark::PeerId>(key.history->peer->id.value))
 +			== Spark::GhostModeController::Suppress::Network) {
@@ -167,8 +380,174 @@ index 206520e..a03eb67 100644
  	using Type = SendProgressType;
  	const auto action = [&]() -> MTPsendMessageAction {
  		const auto p = MTP_int(progress);
+diff --git a/Telegram/SourceFiles/api/api_sending.cpp b/Telegram/SourceFiles/api/api_sending.cpp
+index b2c03b3..eb05cae 100644
+--- a/Telegram/SourceFiles/api/api_sending.cpp
++++ b/Telegram/SourceFiles/api/api_sending.cpp
+@@ -38,9 +38,91 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
+ #include "mainwidget.h"
+ #include "apiwrap.h"
+ 
++// Spark includes
++#include "spark/features/ghost_mode_controller.h"
++#include "spark/spark_types.h"
++
+ namespace Api {
+ namespace {
+ 
++[[nodiscard]] Spark::MsgId ExtractSentSparkMsgId(
++		const MTPUpdates &result,
++		MsgId fallback = MsgId(0)) {
++	const auto fromMessage = [](const MTPMessage &msg) -> Spark::MsgId {
++		return msg.match([](const MTPDmessageEmpty &d) {
++			return static_cast<Spark::MsgId>(d.vid().v);
++		}, [](const auto &d) {
++			return static_cast<Spark::MsgId>(d.vid().v);
++		});
++	};
++	const auto fromList = [&](const QVector<MTPUpdate> &list) -> Spark::MsgId {
++		for (const auto &u : list) {
++			switch (u.type()) {
++			case mtpc_updateMessageID:
++				return static_cast<Spark::MsgId>(
++					u.c_updateMessageID().vid().v);
++			case mtpc_updateNewMessage:
++				if (const auto id = fromMessage(
++						u.c_updateNewMessage().vmessage())) {
++					return id;
++				}
++				break;
++			case mtpc_updateNewChannelMessage:
++				if (const auto id = fromMessage(
++						u.c_updateNewChannelMessage().vmessage())) {
++					return id;
++				}
++				break;
++			default:
++				break;
++			}
++		}
++		return 0;
++	};
++	switch (result.type()) {
++	case mtpc_updateShortSentMessage:
++		return static_cast<Spark::MsgId>(
++			result.c_updateShortSentMessage().vid().v);
++	case mtpc_updates:
++		if (const auto id = fromList(result.c_updates().vupdates().v)) {
++			return id;
++		}
++		break;
++	case mtpc_updatesCombined:
++		if (const auto id = fromList(result.c_updatesCombined().vupdates().v)) {
++			return id;
++		}
++		break;
++	default:
++		break;
++	}
++	return static_cast<Spark::MsgId>(fallback.bare);
++}
++
++void SparkNotifyOutgoingSent(
++		not_null<Main::Session*> session,
++		PeerId peerId,
++		MsgId topicRootId,
++		const MTPUpdates &result,
++		MsgId fallbackMsgId = MsgId(0),
++		bool realChatSend = true) {
++	const auto accountId = static_cast<Spark::AccountId>(
++		session->userId().bare);
++	const auto sparkPeerId = static_cast<Spark::PeerId>(peerId.value);
++	auto &ghost = Spark::GhostModeController::instance();
++	ghost.onMessageSent(accountId, sparkPeerId);
++	if (realChatSend) {
++		const auto sparkTopicId = topicRootId
++			? static_cast<Spark::TopicRootId>(topicRootId.bare)
++			: Spark::kNoTopic;
++		ghost.onOutgoingMessage(
++			accountId,
++			sparkPeerId,
++			sparkTopicId,
++			ExtractSentSparkMsgId(result, fallbackMsgId));
++	}
++}
++
+ void InnerFillMessagePostFlags(
+ 		const SendOptions &options,
+ 		not_null<PeerData*> peer,
+@@ -185,6 +267,13 @@ void SendSimpleMedia(SendAction action, MTPInputMedia inputMedia) {
+ 			MTP_long(starsPaid),
+ 			SuggestToMTP(action.options.suggest)
+ 		), [=](const MTPUpdates &result, const MTP::Response &response) {
++		SparkNotifyOutgoingSent(
++			session,
++			peer->id,
++			action.replyTo.topicRootId,
++			result,
++			MsgId(0),
++			!action.options.scheduled && !action.options.shortcutId);
+ 	}, [=](const MTP::Error &error, const MTP::Response &response) {
+ 		api->sendMessageFail(error, peer, randomId);
+ 	});
+@@ -331,6 +420,13 @@ void SendExistingMedia(
+ 				MTP_long(starsPaid),
+ 				SuggestToMTP(action.options.suggest)
+ 			), [=](const MTPUpdates &result, const MTP::Response &response) {
++			SparkNotifyOutgoingSent(
++				session,
++				peer->id,
++				action.replyTo.topicRootId,
++				result,
++				newId.msg,
++				!action.options.scheduled && !action.options.shortcutId);
+ 		}, [=](const MTP::Error &error, const MTP::Response &response) {
+ 			if (error.code() == 400
+ 				&& error.type().startsWith(u"FILE_REFERENCE_"_q)) {
+@@ -626,6 +722,13 @@ void SendMusicSelectionBatch(
+ 					MTP_long(batchStarsPaid),
+ 					SuggestToMTP(action.options.suggest)
+ 				), [=](const MTPUpdates &result, const MTP::Response &response) {
++				SparkNotifyOutgoingSent(
++					session,
++					peer->id,
++					action.replyTo.topicRootId,
++					result,
++					item.localId.msg,
++					!action.options.scheduled && !action.options.shortcutId);
+ 				actionPtr->options.starsApproved -= batchStarsPaid;
+ 				if (done) {
+ 					done();
+@@ -678,6 +781,13 @@ void SendMusicSelectionBatch(
+ 				MTP_long(action.options.effectId),
+ 				MTP_long(batchStarsPaid)
+ 			), [=](const MTPUpdates &result, const MTP::Response &response) {
++			SparkNotifyOutgoingSent(
++				session,
++				peer->id,
++				action.replyTo.topicRootId,
++				result,
++				MsgId(0),
++				!action.options.scheduled && !action.options.shortcutId);
+ 			actionPtr->options.starsApproved -= batchStarsPaid;
+ 			if (done) {
+ 				done();
+@@ -931,6 +1041,13 @@ bool SendDice(MessageToSend &message) {
+ 			MTP_long(starsPaid),
+ 			SuggestToMTP(action.options.suggest)
+ 		), [=](const MTPUpdates &result, const MTP::Response &response) {
++		SparkNotifyOutgoingSent(
++			session,
++			peer->id,
++			action.replyTo.topicRootId,
++			result,
++			newId.msg,
++			!action.options.scheduled && !action.options.shortcutId);
+ 	}, [=](const MTP::Error &error, const MTP::Response &response) {
+ 		api->sendMessageFail(error, peer, randomId, newId);
+ 	});
 diff --git a/Telegram/SourceFiles/api/api_updates.cpp b/Telegram/SourceFiles/api/api_updates.cpp
-index 2f8e6fb..b9492a9 100644
+index 2f8e6fb..1b2467b 100644
 --- a/Telegram/SourceFiles/api/api_updates.cpp
 +++ b/Telegram/SourceFiles/api/api_updates.cpp
 @@ -79,6 +79,10 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
@@ -182,41 +561,67 @@ index 2f8e6fb..b9492a9 100644
  namespace Api {
  namespace {
  
-@@ -1027,7 +1031,23 @@ void Updates::updateOnline(crl::time lastNonIdleTime, bool gotOtherOffline) {
- 
- 		_lastWasOnline = isOnline;
- 		_lastSetOnline = ms;
--		if (!Core::Quitting()) {
-+// Spark BEGIN: updates-online-gate
-+		// Spark B.4: ghost online status. Only the report that would announce
-+		// the account as online is cancelled; the offline report still goes out,
-+		// so the server keeps seeing an offline account. Local bookkeeping
-+		// (lastseen, onlineTimer, diagram) stays exactly as upstream.
-+		const auto sparkSuppressOnline =
-+			isOnline
-+			&& Spark::GhostModeController::instance()
-+				.shouldSuppressOnlineStatus(
-+					static_cast<Spark::AccountId>(
-+						_session->userId().bare))
-+				== Spark::GhostModeController::Suppress::Network;
-+		if (sparkSuppressOnline) {
-+			if (Core::Quitting()) {
-+				Core::App().quitPreventFinished();
-+			}
-+		} else if (!Core::Quitting()) {
- 			_onlineRequest = api().request(MTPaccount_UpdateStatus(
- 				MTP_bool(!isOnline)
- 			)).send();
-@@ -1040,6 +1060,7 @@ void Updates::updateOnline(crl::time lastNonIdleTime, bool gotOtherOffline) {
- 				Core::App().quitPreventFinished();
- 			}).send();
+@@ -1019,6 +1023,14 @@ void Updates::updateOnline(crl::time lastNonIdleTime, bool gotOtherOffline) {
+ 			Assert(updateIn >= 0);
  		}
+ 	}
++// Spark BEGIN: updates-online-gate
++	if ((isOnline || _lastWasOnline)
++		&& Spark::GhostModeController::instance().shouldSuppressOnlineStatus(
++			static_cast<Spark::AccountId>(_session->userId().bare))
++			== Spark::GhostModeController::Suppress::Network) {
++		isOnline = false;
++	}
 +// Spark END: updates-online-gate
+ 	auto ms = crl::now();
+ 	if (isOnline != _lastWasOnline
+ 		|| (isOnline && _lastSetOnline + config.onlineUpdatePeriod <= ms)
+diff --git a/Telegram/SourceFiles/api/api_views.cpp b/Telegram/SourceFiles/api/api_views.cpp
+index 6e6ac4d..df049cd 100644
+--- a/Telegram/SourceFiles/api/api_views.cpp
++++ b/Telegram/SourceFiles/api/api_views.cpp
+@@ -15,6 +15,10 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
+ #include "history/history_item.h"
+ #include "main/main_session.h"
  
- 		const auto self = session().user();
- 		const auto onlineFor = (config.onlineUpdatePeriod / 1000);
++// Spark includes
++#include "spark/spark_settings.h"
++#include "spark/spark_types.h"
++
+ namespace Api {
+ namespace {
+ 
+@@ -34,6 +38,13 @@ ViewsManager::ViewsManager(not_null<ApiWrap*> api)
+ 
+ void ViewsManager::scheduleIncrement(not_null<HistoryItem*> item) {
+ 	auto peer = item->history()->peer;
++// Spark BEGIN: views-schedule-increment-gate
++	if (Spark::SparkSettings::ghostEnabledFor(
++			static_cast<Spark::PeerId>(peer->id.value),
++			Spark::GhostSubMode::ReadReceipts)) {
++		return;
++	}
++// Spark END: views-schedule-increment-gate
+ 	auto i = _incremented.find(peer);
+ 	if (i != _incremented.cend()) {
+ 		if (i->second.contains(item->id)) {
+@@ -88,6 +99,14 @@ void ViewsManager::viewsIncrement() {
+ 			++i;
+ 			continue;
+ 		}
++// Spark BEGIN: views-increment-gate
++		if (Spark::SparkSettings::ghostEnabledFor(
++				static_cast<Spark::PeerId>(i->first->id.value),
++				Spark::GhostSubMode::ReadReceipts)) {
++			i = _toIncrement.erase(i);
++			continue;
++		}
++// Spark END: views-increment-gate
+ 
+ 		QVector<MTPint> ids;
+ 		ids.reserve(i->second.size());
 diff --git a/Telegram/SourceFiles/apiwrap.cpp b/Telegram/SourceFiles/apiwrap.cpp
-index 47a9222..47ceb32 100644
+index 47a9222..33f1a9f 100644
 --- a/Telegram/SourceFiles/apiwrap.cpp
 +++ b/Telegram/SourceFiles/apiwrap.cpp
 @@ -110,6 +110,12 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
@@ -232,7 +637,7 @@ index 47a9222..47ceb32 100644
  namespace {
  
  // Save draft to the cloud with 1 sec extra delay.
-@@ -129,6 +135,17 @@ using PhotoFileLocationId = Data::PhotoFileLocationId;
+@@ -129,6 +135,95 @@ using PhotoFileLocationId = Data::PhotoFileLocationId;
  using DocumentFileLocationId = Data::DocumentFileLocationId;
  using UpdatedFileReferences = Data::UpdatedFileReferences;
  
@@ -247,24 +652,100 @@ index 47a9222..47ceb32 100644
 +			Spark::GhostSubMode::ReadReceipts);
 +}
 +
++[[nodiscard]] Spark::MsgId ExtractSentSparkMsgId(
++		const MTPUpdates &result,
++		MsgId fallback = MsgId(0)) {
++	const auto fromMessage = [](const MTPMessage &msg) -> Spark::MsgId {
++		return msg.match([](const MTPDmessageEmpty &d) {
++			return static_cast<Spark::MsgId>(d.vid().v);
++		}, [](const auto &d) {
++			return static_cast<Spark::MsgId>(d.vid().v);
++		});
++	};
++	const auto fromList = [&](const QVector<MTPUpdate> &list) -> Spark::MsgId {
++		for (const auto &u : list) {
++			switch (u.type()) {
++			case mtpc_updateMessageID:
++				return static_cast<Spark::MsgId>(
++					u.c_updateMessageID().vid().v);
++			case mtpc_updateNewMessage:
++				if (const auto id = fromMessage(
++						u.c_updateNewMessage().vmessage())) {
++					return id;
++				}
++				break;
++			case mtpc_updateNewChannelMessage:
++				if (const auto id = fromMessage(
++						u.c_updateNewChannelMessage().vmessage())) {
++					return id;
++				}
++				break;
++			default:
++				break;
++			}
++		}
++		return 0;
++	};
++	switch (result.type()) {
++	case mtpc_updateShortSentMessage:
++		return static_cast<Spark::MsgId>(
++			result.c_updateShortSentMessage().vid().v);
++	case mtpc_updates:
++		if (const auto id = fromList(result.c_updates().vupdates().v)) {
++			return id;
++		}
++		break;
++	case mtpc_updatesCombined:
++		if (const auto id = fromList(result.c_updatesCombined().vupdates().v)) {
++			return id;
++		}
++		break;
++	default:
++		break;
++	}
++	return static_cast<Spark::MsgId>(fallback.bare);
++}
++
++void SparkNotifyOutgoingSent(
++		not_null<Main::Session*> session,
++		PeerId peerId,
++		MsgId topicRootId,
++		const MTPUpdates &result,
++		MsgId fallbackMsgId = MsgId(0),
++		bool realChatSend = true) {
++	const auto accountId = static_cast<Spark::AccountId>(
++		session->userId().bare);
++	const auto sparkPeerId = static_cast<Spark::PeerId>(peerId.value);
++	auto &ghost = Spark::GhostModeController::instance();
++	ghost.onMessageSent(accountId, sparkPeerId);
++	if (realChatSend) {
++		const auto sparkTopicId = topicRootId
++			? static_cast<Spark::TopicRootId>(topicRootId.bare)
++			: Spark::kNoTopic;
++		ghost.onOutgoingMessage(
++			accountId,
++			sparkPeerId,
++			sparkTopicId,
++			ExtractSentSparkMsgId(result, fallbackMsgId));
++	}
++}
++
  [[nodiscard]] bool ShouldSkipPlainDraftCloudSave(
  		not_null<Main::Session*> session,
  		not_null<Data::Thread*> thread) {
-@@ -1472,6 +1489,13 @@ void ApiWrap::markContentsRead(
+@@ -1471,6 +1566,11 @@ void ApiWrap::markContentsRead(
+ 		if (!item->markContentsRead(true) || !item->isRegular()) {
  			continue;
  		}
- 		if (const auto channel = item->history()->peer->asChannel()) {
 +// Spark BEGIN: apiwrap-contents-read-gate
-+			// Spark B.1b: with ReadReceipts ghosted the post-view receipt is
-+			// never sent. The local mark above already happened.
-+			if (SparkSuppressContentsRead(item)) {
-+				continue;
-+			}
++		if (SparkSuppressContentsRead(item)) {
++			continue;
++		}
 +// Spark END: apiwrap-contents-read-gate
+ 		if (const auto channel = item->history()->peer->asChannel()) {
  			channelMarkedIds[channel].push_back(MTP_int(item->id));
  		} else {
- 			markedIds.push_back(MTP_int(item->id));
-@@ -1496,6 +1520,13 @@ void ApiWrap::markContentsRead(not_null<HistoryItem*> item) {
+@@ -1496,6 +1596,13 @@ void ApiWrap::markContentsRead(not_null<HistoryItem*> item) {
  	if (!item->markContentsRead(true) || !item->isRegular()) {
  		return;
  	}
@@ -278,7 +759,47 @@ index 47a9222..47ceb32 100644
  	const auto ids = MTP_vector<MTPint>(1, MTP_int(item->id));
  	if (const auto channel = item->history()->peer->asChannel()) {
  		request(MTPchannels_ReadMessageContents(
-@@ -4790,10 +4821,17 @@ void ApiWrap::sendMessage(
+@@ -4103,6 +4210,13 @@ void ApiWrap::forwardMessages(
+ 			uint64(0),
+ 			std::move(buildMessage),
+ 			[=](const MTPUpdates &result, const MTP::Response &) {
++				SparkNotifyOutgoingSent(
++					_session,
++					peer->id,
++					topicRootId,
++					result,
++					MsgId(0),
++					!scheduled && !action.options.shortcutId);
+ 				if (!scheduled) {
+ 					_session->api().updates().checkForSentToScheduled(
+ 						result);
+@@ -4491,6 +4605,11 @@ void ApiWrap::sendShortcutMessages(
+ 		MTP_vector<MTPlong>(randomIds)
+ 	)).done([=](const MTPUpdates &result) {
+ 		applyUpdates(result);
++		SparkNotifyOutgoingSent(
++			_session,
++			peer->id,
++			MsgId(0),
++			result);
+ 	}).fail([=](const MTP::Error &error) {
+ 	}).send();
+ }
+@@ -4724,6 +4843,13 @@ void ApiWrap::sendRichMessage(
+ 				Api::SuggestToMTP(action.options.suggest),
+ 				std::move(currentRichMessage)),
+ 			[=](const MTPUpdates &result, const MTP::Response &response) {
++				SparkNotifyOutgoingSent(
++					_session,
++					peer->id,
++					draftTopicRootId,
++					result,
++					itemId.msg,
++					!action.options.scheduled && !action.options.shortcutId);
+ 				finishCloudDraft(response);
+ 			},
+ 			[=](const MTP::Error &error, const MTP::Response &response) {
+@@ -4790,10 +4916,17 @@ void ApiWrap::sendMessage(
  	local().saveRecentSentHashtags(textWithTags.text);
  
  	auto sending = TextWithEntities();
@@ -298,6 +819,109 @@ index 47a9222..47ceb32 100644
  	auto prepareFlags = Ui::ItemTextOptions(
  		history,
  		_session->user()).flags;
+@@ -4945,6 +5078,13 @@ void ApiWrap::sendMessage(
+ 		const auto done = [=](
+ 				const MTPUpdates &result,
+ 				const MTP::Response &response) {
++			SparkNotifyOutgoingSent(
++				_session,
++				peer->id,
++				draftTopicRootId,
++				result,
++				newId.msg,
++				!action.options.scheduled && !action.options.shortcutId);
+ 			if (clearCloudDraft) {
+ 				history->finishSavingCloudDraft(
+ 					draftTopicRootId,
+@@ -5091,6 +5231,7 @@ void ApiWrap::sendBotStart(
+ 	if (!chat) {
+ 		info->startToken = QString();
+ 	}
++	const auto targetPeerId = (chat ? chat : bot.get())->id;
+ 	request(MTPmessages_StartBot(
+ 		bot->inputUser(),
+ 		chat ? chat->input() : MTP_inputPeerEmpty(),
+@@ -5098,6 +5239,7 @@ void ApiWrap::sendBotStart(
+ 		MTP_string(token)
+ 	)).done([=](const MTPUpdates &result) {
+ 		applyUpdates(result);
++		SparkNotifyOutgoingSent(_session, targetPeerId, MsgId(0), result);
+ 	}).fail([=](const MTP::Error &error) {
+ 		if (chat) {
+ 			const auto type = error.type();
+@@ -5199,6 +5341,13 @@ void ApiWrap::sendInlineResult(
+ 			Data::ShortcutIdToMTP(_session, action.options.shortcutId),
+ 			MTP_long(starsPaid)
+ 		), [=](const MTPUpdates &result, const MTP::Response &response) {
++		SparkNotifyOutgoingSent(
++			_session,
++			peer->id,
++			topicRootId,
++			result,
++			newId.msg,
++			!action.options.scheduled && !action.options.shortcutId);
+ 		history->finishSavingCloudDraft(
+ 			topicRootId,
+ 			monoforumPeerId,
+@@ -5425,6 +5574,13 @@ void ApiWrap::sendMediaWithRandomId(
+ 			MTP_long(starsPaid),
+ 			Api::SuggestToMTP(options.suggest)
+ 		), [=](const MTPUpdates &result, const MTP::Response &response) {
++		SparkNotifyOutgoingSent(
++			_session,
++			peer->id,
++			replyTo.topicRootId,
++			result,
++			itemId.msg,
++			!options.scheduled && !options.shortcutId);
+ 		if (done) done(true);
+ 		if (updateRecentStickers) {
+ 			requestRecentStickers(std::nullopt, true);
+@@ -5487,6 +5643,7 @@ void ApiWrap::sendMultiPaidMedia(
+ 
+ 	auto &histories = history->owner().histories();
+ 	const auto itemId = item->fullId();
++	const auto realPaidSend = !options.scheduled && !options.shortcutId;
+ 	album->sent = true;
+ 	histories.sendPreparedMessage(
+ 		history,
+@@ -5513,6 +5670,13 @@ void ApiWrap::sendMultiPaidMedia(
+ 			MTP_long(starsPaid),
+ 			Api::SuggestToMTP(options.suggest)
+ 		), [=](const MTPUpdates &result, const MTP::Response &response) {
++		SparkNotifyOutgoingSent(
++			_session,
++			peer->id,
++			replyTo.topicRootId,
++			result,
++			itemId.msg,
++			realPaidSend);
+ 		if (const auto album = _sendingAlbums.take(groupId)) {
+ 			const auto copy = (*album)->items;
+ 			auto items = std::vector<not_null<HistoryItem*>>();
+@@ -5651,6 +5815,8 @@ void ApiWrap::sendAlbumIfReady(not_null<SendingAlbum*> album) {
+ 		| (starsPaid ? Flag::f_allow_paid_stars : Flag(0));
+ 	auto &histories = history->owner().histories();
+ 	const auto peer = history->peer;
++	const auto realAlbumSend = !album->options.scheduled
++		&& !album->options.shortcutId;
+ 	album->sent = true;
+ 	histories.sendPreparedMessage(
+ 		history,
+@@ -5669,6 +5835,13 @@ void ApiWrap::sendAlbumIfReady(not_null<SendingAlbum*> album) {
+ 			MTP_long(starsPaid)
+ 		), [=](const MTPUpdates &result, const MTP::Response &response) {
+ 		_sendingAlbums.remove(groupId);
++		SparkNotifyOutgoingSent(
++			_session,
++			peer->id,
++			replyTo.topicRootId,
++			result,
++			MsgId(0),
++			realAlbumSend);
+ 	}, [=](const MTP::Error &error, const MTP::Response &response) {
+ 		if (const auto album = _sendingAlbums.take(groupId)) {
+ 			for (const auto &item : (*album)->items) {
 diff --git a/Telegram/SourceFiles/boxes/about_box.cpp b/Telegram/SourceFiles/boxes/about_box.cpp
 index 31c60aa..af00506 100644
 --- a/Telegram/SourceFiles/boxes/about_box.cpp
@@ -311,6 +935,80 @@ index 31c60aa..af00506 100644
  
  	auto layout = box->verticalLayout();
  
+diff --git a/Telegram/SourceFiles/boxes/send_files_box.cpp b/Telegram/SourceFiles/boxes/send_files_box.cpp
+index 6a73b8c..bf4578e 100644
+--- a/Telegram/SourceFiles/boxes/send_files_box.cpp
++++ b/Telegram/SourceFiles/boxes/send_files_box.cpp
+@@ -53,6 +53,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
+ #include "ui/chat/attach/attach_single_file_preview.h"
+ #include "ui/chat/attach/attach_single_media_preview.h"
+ #include "ui/grouped_layout.h"
++#include "spark/spark_settings.h"
+ #include "ui/text/text_utilities.h"
+ #include "ui/toast/toast.h"
+ #include "ui/controls/compose_ai_button_factory.h"
+@@ -1529,6 +1530,11 @@ void SendFilesBox::initSendWay() {
+ 			}
+ 			return result;
+ 		}
++		if (Spark::SparkSettings::sendMediaUncompressedByDefault()
++			&& (!(_limits & SendFilesAllow::OnlyOne)
++				|| !_list.hasSticker())) {
++			result.setSendImagesAsPhotos(false);
++		}
+ 		const auto silent = true;
+ 		if (!checkWithWay(result, silent)) {
+ 			result.setSendImagesAsPhotos(!result.sendImagesAsPhotos());
+diff --git a/Telegram/SourceFiles/chat_helpers/emoji_interactions.cpp b/Telegram/SourceFiles/chat_helpers/emoji_interactions.cpp
+index df4816a..864b92e 100644
+--- a/Telegram/SourceFiles/chat_helpers/emoji_interactions.cpp
++++ b/Telegram/SourceFiles/chat_helpers/emoji_interactions.cpp
+@@ -22,6 +22,10 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
+ #include "base/random.h"
+ #include "apiwrap.h"
+ 
++// Spark includes
++#include "spark/features/ghost_mode_controller.h"
++#include "spark/spark_types.h"
++
+ #include <QtCore/QJsonDocument>
+ #include <QtCore/QJsonArray>
+ #include <QtCore/QJsonObject>
+@@ -320,6 +324,15 @@ void EmojiInteractions::sendAccumulatedOutgoing(
+ 	}
+ 	const auto peer = item->history()->peer;
+ 	const auto emoji = from->emoji;
++// Spark BEGIN: emoji-interactions-outgoing-gate
++	if (Spark::GhostModeController::instance().shouldSuppressTyping(
++			static_cast<Spark::AccountId>(_session->userId().bare),
++			static_cast<Spark::PeerId>(peer->id.value))
++			== Spark::GhostModeController::Suppress::Network) {
++		animations.erase(from, till);
++		return;
++	}
++// Spark END: emoji-interactions-outgoing-gate
+ 	const auto requestId = _session->api().request(MTPmessages_SetTyping(
+ 		MTP_flags(0),
+ 		peer->input(),
+@@ -477,6 +490,18 @@ void EmojiInteractions::playStarted(not_null<PeerData*> peer, QString emoji) {
+ 	if (i != end(map) && now - i->second < kAccumulateSeenRequests) {
+ 		return;
+ 	}
++// Spark BEGIN: emoji-interactions-seen-gate
++	if (Spark::GhostModeController::instance().shouldSuppressTyping(
++			static_cast<Spark::AccountId>(_session->userId().bare),
++			static_cast<Spark::PeerId>(peer->id.value))
++			== Spark::GhostModeController::Suppress::Network) {
++		map[emoji] = now;
++		if (!_checkTimer.isActive()) {
++			_checkTimer.callOnce(kAccumulateSeenRequests);
++		}
++		return;
++	}
++// Spark END: emoji-interactions-seen-gate
+ 	_session->api().request(MTPmessages_SetTyping(
+ 		MTP_flags(0),
+ 		peer->input(),
 diff --git a/Telegram/SourceFiles/core/application.cpp b/Telegram/SourceFiles/core/application.cpp
 index 0279ccc..20ec178 100644
 --- a/Telegram/SourceFiles/core/application.cpp
@@ -385,8 +1083,78 @@ index 4975f86..73b5678 100644
  constexpr auto AppVersion = 7004001;
  constexpr auto AppVersionStr = "7.4.1";
  constexpr auto AppBetaVersion = false;
+diff --git a/Telegram/SourceFiles/data/components/sponsored_messages.cpp b/Telegram/SourceFiles/data/components/sponsored_messages.cpp
+index ef97120..73d60d4 100644
+--- a/Telegram/SourceFiles/data/components/sponsored_messages.cpp
++++ b/Telegram/SourceFiles/data/components/sponsored_messages.cpp
+@@ -25,6 +25,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
+ #include "main/main_session.h"
+ #include "ui/chat/sponsored_message_bar.h"
+ #include "ui/text/text_utilities.h" // tr::rich.
++#include "spark/spark_settings.h"
+ 
+ namespace Data {
+ namespace {
+@@ -103,7 +104,7 @@ void SponsoredMessages::clearOldRequests() {
+ 
+ SponsoredMessages::AppendResult SponsoredMessages::append(
+ 		not_null<History*> history) {
+-	if (isTopBarFor(history)) {
++	if (Spark::SparkSettings::hideSponsoredMessages() || isTopBarFor(history)) {
+ 		return SponsoredMessages::AppendResult::None;
+ 	}
+ 	const auto it = _data.find(history);
+@@ -272,6 +273,9 @@ auto SponsoredMessages::injectState(not_null<History*> history)
+ HistoryItem *SponsoredMessages::injectItem(
+ 		not_null<History*> history,
+ 		not_null<HistoryItem*> after) {
++	if (!canHaveFor(history)) {
++		return nullptr;
++	}
+ 	const auto it = _data.find(history);
+ 	if (it == end(_data)) {
+ 		return nullptr;
+@@ -302,6 +306,9 @@ HistoryItem *SponsoredMessages::injectItem(
+ }
+ 
+ bool SponsoredMessages::canHaveFor(not_null<History*> history) const {
++	if (Spark::SparkSettings::hideSponsoredMessages()) {
++		return false;
++	}
+ 	if (history->peer->isChannel()) {
+ 		return true;
+ 	} else if (const auto user = history->peer->asUser()) {
+@@ -311,6 +318,9 @@ bool SponsoredMessages::canHaveFor(not_null<History*> history) const {
+ }
+ 
+ bool SponsoredMessages::canHaveFor(not_null<HistoryItem*> item) const {
++	if (Spark::SparkSettings::hideSponsoredMessages()) {
++		return false;
++	}
+ 	return item->history()->peer->isBroadcast()
+ 		&& item->isRegular();
+ }
+@@ -516,6 +526,9 @@ SponsoredForVideo SponsoredMessages::prepareForVideo(
+ FullMsgId SponsoredMessages::fillTopBar(
+ 		not_null<History*> history,
+ 		not_null<Ui::RpWidget*> widget) {
++	if (Spark::SparkSettings::hideSponsoredMessages()) {
++		return {};
++	}
+ 	const auto it = _data.find(history);
+ 	if (it != end(_data)) {
+ 		const auto &list = it->second;
+@@ -893,7 +906,7 @@ SponsoredMessages::State SponsoredMessages::state(
+ }
+ 
+ bool SponsoredMessages::hasUnshownFor(not_null<History*> history) const {
+-	if (isTopBarFor(history)) {
++	if (Spark::SparkSettings::hideSponsoredMessages() || isTopBarFor(history)) {
+ 		return false;
+ 	}
+ 	const auto it = _data.find(history);
 diff --git a/Telegram/SourceFiles/data/data_forum_topic.cpp b/Telegram/SourceFiles/data/data_forum_topic.cpp
-index d2ce2db..ec8e807 100644
+index d2ce2db..56d61bf 100644
 --- a/Telegram/SourceFiles/data/data_forum_topic.cpp
 +++ b/Telegram/SourceFiles/data/data_forum_topic.cpp
 @@ -37,6 +37,12 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
@@ -395,61 +1163,190 @@ index d2ce2db..ec8e807 100644
  
 +// Spark includes
 +#include "spark/features/anti_delete_controller.h"
-+#include "spark/spark_host.h"
++#include "spark/features/ghost_mode_controller.h"
 +#include "spark/spark_types.h"
 +
 +
  namespace Data {
  namespace {
  
-@@ -387,6 +393,20 @@ void ForumTopic::readTillEnd() {
+@@ -387,6 +393,24 @@ void ForumTopic::readTillEnd() {
  }
  
  void ForumTopic::applyTopic(const MTPDforumTopic &data) {
 +// Spark BEGIN: forum-topic-rehydrate
 +	// Spark A.1.3: rehydrate archived deletions whenever this topic is
 +	// (re)applied. The controller runs the SQLite range query off the GUI
-+	// thread and marshals item injection back through host().runOnMain().
++	// thread and marshals item injection back through host(accountId).runOnMain().
++	const auto sparkAccountId = static_cast<Spark::AccountId>(
++		session().userId().bare);
++	const auto sparkPeerId = static_cast<Spark::PeerId>(peer()->id.value);
++	const auto sparkTopicId = static_cast<Spark::TopicRootId>(_rootId.bare);
 +	Spark::MessageIdRange sparkRange;
-+	sparkRange.minId = 0;
++	sparkRange.minId = 1;
 +	sparkRange.maxId = 0x7FFFFFFF;
 +	Spark::AntiDeleteController::instance().rehydrateForumTopicSlice(
-+		Spark::host().activeAccountId(),
-+		static_cast<Spark::PeerId>(peer()->id.value),
-+		static_cast<Spark::TopicRootId>(_rootId.bare),
++		sparkAccountId,
++		sparkPeerId,
++		sparkTopicId,
 +		sparkRange);
 +// Spark END: forum-topic-rehydrate
 +
  	Expects(_rootId == data.vid().v);
  
  	const auto min = data.is_short();
+@@ -424,6 +448,11 @@ void ForumTopic::applyTopic(const MTPDforumTopic &data) {
+ 		_replies->setInboxReadTill(
+ 			data.vread_inbox_max_id().v,
+ 			data.vunread_count().v);
++		Spark::GhostModeController::instance().reconcileDialog(
++			sparkAccountId,
++			sparkPeerId,
++			sparkTopicId,
++			static_cast<Spark::MsgId>(data.vread_inbox_max_id().v));
+ 		_replies->setOutboxReadTill(data.vread_outbox_max_id().v);
+ 		applyTopicTopMessage(data.vtop_message().v);
+ 		unreadMentions().setCount(data.vunread_mentions_count().v);
 diff --git a/Telegram/SourceFiles/data/data_histories.cpp b/Telegram/SourceFiles/data/data_histories.cpp
-index b13e9ef..f2f289a 100644
+index b13e9ef..f49b933 100644
 --- a/Telegram/SourceFiles/data/data_histories.cpp
 +++ b/Telegram/SourceFiles/data/data_histories.cpp
-@@ -35,6 +35,12 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
+@@ -35,6 +35,14 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
  #include "core/application.h"
  #include "apiwrap.h"
  
 +// Spark includes
 +#include "spark/features/anti_delete_controller.h"
 +#include "spark/features/ghost_mode_controller.h"
++#include "spark/spark_host.h"
 +#include "spark/spark_settings.h"
 +#include "spark/spark_types.h"
++#include "spark/storage/spark_database.h"
 +
  namespace Data {
  namespace {
  
-@@ -752,6 +758,44 @@ void Histories::sendReadRequest(not_null<History*> history, State &state) {
+@@ -526,7 +534,58 @@ void Histories::applyPeerDialogs(const MTPmessages_PeerDialogs &dialogs) {
+ 	for (const auto &dialog : data.vdialogs().v) {
+ 		dialog.match([&](const MTPDdialog &data) {
+ 			if (const auto peerId = peerFromMTP(data.vpeer())) {
+-				_owner->history(peerId)->applyDialog(nullptr, data);
++				const auto history = _owner->history(peerId);
++				history->applyDialog(nullptr, data);
++// Spark BEGIN: histories-peer-dialogs-reconcile
++				const auto sparkAccountId = static_cast<Spark::AccountId>(
++					session().userId().bare);
++				const auto sparkPeerId = static_cast<Spark::PeerId>(
++					peerId.value);
++				const auto serverReadMax = static_cast<Spark::MsgId>(
++					data.vread_inbox_max_id().v);
++				const auto wasPending = _dialogRequestsPending.contains(
++					history);
++				Spark::GhostModeController::instance().reconcileDialog(
++					sparkAccountId,
++					sparkPeerId,
++					Spark::kNoTopic,
++					serverReadMax);
++				const auto localMax = Spark::Storage::getLocalReadMaxId(
++					sparkAccountId,
++					sparkPeerId,
++					Spark::kNoTopic);
++				if (localMax > serverReadMax) {
++					const auto localTill = MsgId(localMax);
++					const auto topMsgId = MsgId(data.vtop_message().v);
++					const auto stillUnread = [&] {
++						if (const auto local = history->countStillUnreadLocal(
++								localTill)) {
++							return *local;
++						} else if (topMsgId <= 0 || localTill >= topMsgId) {
++							return 0;
++						}
++						return std::clamp(
++							data.vunread_count().v,
++							0,
++							int(topMsgId.bare - localMax));
++					}();
++					history->setInboxReadTill(localTill);
++					if (history->folderKnown()) {
++						history->setUnreadCount(stillUnread);
++					}
++					if (!stillUnread && history->unreadMark()) {
++						history->setUnreadMark(false);
++					}
++					history->updateChatListEntry();
++					if (!wasPending) {
++						const auto it = _dialogRequestsPending.find(history);
++						if (it != end(_dialogRequestsPending)
++							&& it->second.empty()) {
++							_dialogRequestsPending.erase(it);
++						}
++					}
++				}
++// Spark END: histories-peer-dialogs-reconcile
+ 			}
+ 		}, [&](const MTPDdialogFolder &data) {
+ 			const auto folder = _owner->processFolder(data.vfolder());
+@@ -549,6 +608,15 @@ void Histories::changeDialogUnreadMark(
+ 		not_null<History*> history,
+ 		bool unread) {
+ 	history->setUnreadMark(unread);
++// Spark BEGIN: histories-unread-mark-gate
++	if (!unread
++		&& Spark::SparkSettings::ghostEnabledFor(
++			static_cast<Spark::PeerId>(history->peer->id.value),
++			Spark::GhostSubMode::ReadReceipts)) {
++		history->updateChatListEntry();
++		return;
++	}
++// Spark END: histories-unread-mark-gate
+ 
+ 	using Flag = MTPmessages_MarkDialogUnread::Flag;
+ 	session().api().request(MTPmessages_MarkDialogUnread(
+@@ -566,6 +634,19 @@ void Histories::changeSublistUnreadMark(
+ 		return;
+ 	}
+ 	sublist->setUnreadMark(unread);
++// Spark BEGIN: histories-sublist-unread-mark-gate
++	if (!unread
++		&& (Spark::SparkSettings::ghostEnabledFor(
++				static_cast<Spark::PeerId>(parent->id.value),
++				Spark::GhostSubMode::ReadReceipts)
++			|| Spark::SparkSettings::ghostEnabledFor(
++				static_cast<Spark::PeerId>(
++					sublist->sublistPeer()->id.value),
++				Spark::GhostSubMode::ReadReceipts))) {
++		sublist->updateChatListEntry();
++		return;
++	}
++// Spark END: histories-sublist-unread-mark-gate
+ 
+ 	using Flag = MTPmessages_MarkDialogUnread::Flag;
+ 	session().api().request(MTPmessages_MarkDialogUnread(
+@@ -742,6 +823,18 @@ void Histories::sendReadRequests() {
+ 	} else {
+ 		_readRequestsTimer.cancel();
+ 	}
++	for (auto i = begin(_states); i != end(_states);) {
++		const auto &s = i->second;
++		if (s.postponed.empty()
++			&& !s.postponedRequestEntry
++			&& s.sent.empty()
++			&& (s.willReadTill == 0)
++			&& (s.sentReadTill == 0)) {
++			i = _states.erase(i);
++		} else {
++			++i;
++		}
++	}
+ }
+ 
+ void Histories::sendReadRequest(not_null<History*> history, State &state) {
+@@ -752,6 +845,60 @@ void Histories::sendReadRequest(not_null<History*> history, State &state) {
  	state.sentReadDone = false;
  	DEBUG_LOG(("Reading: sending request now with till %1."
  		).arg(tillId.bare));
 +
 +// Spark BEGIN: histories-read-gate
-+	// Spark B.1: the ghost read gate sits exactly on the two real outbound read
-+	// call sites below. With ReadReceipts suppressed the receipt is never built,
-+	// the local watermark is persisted and the displayed unread is derived from
-+	// that same watermark.
 +	using Spark::GhostModeController;
 +	const auto sparkReadScope = Spark::ReadScope{
 +		.accountId = static_cast<Spark::AccountId>(session().userId().bare),
@@ -462,22 +1359,42 @@ index b13e9ef..f2f289a 100644
 +			== Spark::GhostModeController::Suppress::Network) {
 +		DEBUG_LOG(("Reading: suppressed by Spark ghost mode, till %1."
 +			).arg(tillId.bare));
-+		const auto suppressState = lookup(history);
-+		Assert(suppressState != nullptr);
-+
-+		if (suppressState->sentReadTill == tillId) {
-+			suppressState->sentReadDone = true;
-+			if (history->unreadCountRefreshNeeded(tillId)) {
-+				requestDialogEntry(history);
-+			} else {
-+				suppressState->sentReadTill = 0;
++		const auto stillUnread = history->countStillUnreadLocal(
++			tillId).value_or(0);
++		history->setInboxReadTill(tillId);
++		if (history->folderKnown()) {
++			history->setUnreadCount(stillUnread);
++		}
++		if (!stillUnread && history->unreadMark()) {
++			history->setUnreadMark(false);
++		}
++		history->updateChatListEntry();
++		Core::App().notifications().clearIncomingFromHistory(history);
++		if (history->isForum()) {
++			if (const auto last = history->lastMessage()) {
++				if (const auto topicId = last->topicRootId()) {
++					if (Spark::hasHost(sparkReadScope.accountId)) {
++						Spark::Storage::setLocalReadMaxId(
++							sparkReadScope.accountId,
++							sparkReadScope.peerId,
++							static_cast<Spark::TopicRootId>(topicId.bare),
++							static_cast<Spark::MsgId>(tillId.bare));
++						Spark::host(sparkReadScope.accountId)
++							.applyLocalGhostReadTill(
++								sparkReadScope.peerId,
++								static_cast<Spark::TopicRootId>(topicId.bare),
++								static_cast<Spark::MsgId>(tillId.bare));
++					}
++				}
 +			}
++		}
++		if (state.sentReadTill == tillId) {
++			state.sentReadTill = 0;
++			state.sentReadDone = true;
 +		} else {
-+			Assert(!suppressState->sentReadTill
-+				|| suppressState->sentReadTill > tillId);
++			Assert(!state.sentReadTill || state.sentReadTill > tillId);
 +		}
 +		history->validateMonoAndForumUnread(tillId);
-+		sendReadRequests();
 +		return;
 +	}
 +// Spark END: histories-read-gate
@@ -485,7 +1402,7 @@ index b13e9ef..f2f289a 100644
  	sendRequest(history, RequestType::ReadInbox, [=](Fn<void()> finish) {
  		DEBUG_LOG(("Reading: sending request invoked with till %1."
  			).arg(tillId.bare));
-@@ -777,13 +821,19 @@ void Histories::sendReadRequest(not_null<History*> history, State &state) {
+@@ -777,13 +924,19 @@ void Histories::sendReadRequest(not_null<History*> history, State &state) {
  			return session().api().request(MTPchannels_ReadHistory(
  				channel->inputChannel(),
  				MTP_int(tillId)
@@ -506,39 +1423,93 @@ index b13e9ef..f2f289a 100644
  				finished();
  			}).fail([=] {
  				finished();
-@@ -1025,6 +1075,32 @@ void Histories::deleteMessages(const MessageIdsList &ids, bool revoke) {
+@@ -975,6 +1128,7 @@ void Histories::deleteMessages(const MessageIdsList &ids, bool revoke) {
+ 	auto remove = std::vector<not_null<HistoryItem*>>();
+ 	remove.reserve(ids.size());
+ 	base::flat_map<not_null<History*>, QVector<MTPint>> idsByPeer;
++	base::flat_map<not_null<History*>, QVector<HistoryItem*>> keepAliveByPeer;
+ 	base::flat_map<not_null<PeerData*>, QVector<MTPint>> scheduledIdsByPeer;
+ 	base::flat_map<BusinessShortcutId, QVector<MTPint>> quickIdsByShortcut;
+ 	base::flat_set<not_null<DocumentData*>> savedMusic;
+@@ -1017,6 +1171,24 @@ void Histories::deleteMessages(const MessageIdsList &ids, bool revoke) {
+ 				_owner->session().ephemeralMessages().deleteMessage(item);
+ 				continue;
+ 			}
++// Spark BEGIN: histories-self-delete
++			if (item->isSparkDeleted()) {
++				remove.push_back(item);
++				continue;
++			}
++			if (!item->isSending()
++				&& !Spark::SparkSettings::streamerMode()
++				&& Spark::SparkSettings::saveSelfDeleted()) {
++				auto &sparkItems = keepAliveByPeer[history];
++				if (!sparkItems.contains(item)) {
++					sparkItems.push_back(item);
++				}
++				if (item->isRegular()) {
++					idsByPeer[history].push_back(MTP_int(itemId.msg));
++				}
++				continue;
++			}
++// Spark END: histories-self-delete
+ 			remove.push_back(item);
+ 			if (item->isRegular()) {
+ 				idsByPeer[history].push_back(MTP_int(itemId.msg));
+@@ -1024,6 +1196,53 @@ void Histories::deleteMessages(const MessageIdsList &ids, bool revoke) {
+ 		}
  	}
  
- 	for (const auto &[history, ids] : idsByPeer) {
-+// Spark BEGIN: histories-self-delete
-+		// Spark A.1.2c: the deletion of these ids leaves the client through the
-+		// request below. The entries of `remove` for this peer are the
-+		// yet-undestroyed items, so the archive is projected from them; the
-+		// controller honors the "save my own deletions" setting itself.
-+		if (revoke && Spark::SparkSettings::saveSelfDeleted()) {
-+			QVector<HistoryItem*> sparkItems;
-+			sparkItems.reserve(ids.size());
-+			for (const auto &sparkId : ids) {
-+				auto *sparkItem = _owner->message(
-+					history->peer,
-+					MsgId(sparkId.v));
-+				if (sparkItem && !sparkItems.contains(sparkItem)) {
-+					sparkItems.push_back(sparkItem);
-+				}
++// Spark BEGIN: histories-self-delete-archive
++	if (!keepAliveByPeer.empty()) {
++		const auto sparkAccountId = static_cast<Spark::AccountId>(
++			session().userId().bare);
++		const auto deletedAt = base::unixtime::now();
++		for (const auto &[history, sparkItems] : keepAliveByPeer) {
++			if (sparkItems.isEmpty()) {
++				continue;
 +			}
-+			if (!sparkItems.isEmpty()) {
-+				Spark::AntiDeleteController::instance().onItemsDeletion(
-+					static_cast<Spark::AccountId>(
-+						session().userId().bare),
-+					sparkItems,
-+					(history->peer->asChannel() != nullptr),
-+					true);
++			Spark::AntiDeleteController::instance().onItemsDeletion(
++				sparkAccountId,
++				sparkItems,
++				(history->peer->asChannel() != nullptr),
++				true);
++			auto historyChanged = false;
++			for (const auto sparkItem : sparkItems) {
++				const auto wasUnreadIncoming = sparkItem->isRegular()
++					&& !sparkItem->out()
++					&& sparkItem->unread(history);
++				if (sparkItem->isUnreadMedia()
++					|| sparkItem->isUnreadMention()) {
++					sparkItem->markMediaAndMentionRead();
++				}
++				if (sparkItem->hasUnreadReaction()) {
++					sparkItem->markReactionsRead();
++				}
++				if (sparkItem->hasUnreadPollVote()) {
++					sparkItem->markPollVotesRead();
++				}
++				Core::App().notifications().clearFromItem(sparkItem);
++				if (wasUnreadIncoming
++					&& history->folderKnown()
++					&& history->unreadCount() > 0) {
++					history->setUnreadCount(history->unreadCount() - 1);
++					historyChanged = true;
++				}
++				sparkItem->setSparkDeleted(true, deletedAt);
++				_owner->notifyItemDataChange(sparkItem);
++				_owner->requestItemResize(sparkItem);
++			}
++			if (historyChanged) {
++				history->updateChatListEntry();
 +			}
 +		}
-+// Spark END: histories-self-delete
++	}
++// Spark END: histories-self-delete-archive
++
+ 	for (const auto &[history, ids] : idsByPeer) {
  		history->owner().histories().deleteMessages(history, ids, revoke);
  	}
- 	for (const auto &[peer, ids] : scheduledIdsByPeer) {
 diff --git a/Telegram/SourceFiles/data/data_replies_list.cpp b/Telegram/SourceFiles/data/data_replies_list.cpp
 index 6d4de8b..c4fc8c8 100644
 --- a/Telegram/SourceFiles/data/data_replies_list.cpp
@@ -579,17 +1550,110 @@ index 6d4de8b..c4fc8c8 100644
  		_readRequestId = 0;
  		reloadUnreadCountIfNeeded();
  	})).send();
+diff --git a/Telegram/SourceFiles/data/data_saved_sublist.cpp b/Telegram/SourceFiles/data/data_saved_sublist.cpp
+index 13ed122..fe93453 100644
+--- a/Telegram/SourceFiles/data/data_saved_sublist.cpp
++++ b/Telegram/SourceFiles/data/data_saved_sublist.cpp
+@@ -27,6 +27,10 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
+ #include "main/main_session.h"
+ #include "window/notifications_manager.h"
+ 
++// Spark includes
++#include "spark/spark_settings.h"
++#include "spark/spark_types.h"
++
+ namespace Data {
+ namespace {
+ 
+@@ -657,6 +661,20 @@ void SavedSublist::sendReadTillRequest() {
+ 	api->request(base::take(_readRequestId)).cancel();
+ 
+ 	_sentReadTill = computeInboxReadTillFull();
++// Spark BEGIN: saved-sublist-read-gate
++	if (Spark::SparkSettings::ghostEnabled(Spark::GhostSubMode::ReadReceipts)
++		|| Spark::SparkSettings::ghostEnabledFor(
++			static_cast<Spark::PeerId>(parentChat->id.value),
++			Spark::GhostSubMode::ReadReceipts)
++		|| Spark::SparkSettings::ghostEnabledFor(
++			static_cast<Spark::PeerId>(sublistPeer()->id.value),
++			Spark::GhostSubMode::ReadReceipts)) {
++		if (!unreadCountKnown()) {
++			setInboxReadTill(_sentReadTill, 0);
++		}
++		return;
++	}
++// Spark END: saved-sublist-read-gate
+ 	_readRequestId = api->request(MTPmessages_ReadSavedHistory(
+ 		parentChat->input(),
+ 		sublistPeer()->input(),
+@@ -716,26 +734,39 @@ void SavedSublist::applyMonoforumDialog(
+ 		}
+ 	}
+ 
+-	setInboxReadTill(
+-		data.vread_inbox_max_id().v,
+-		data.vunread_count().v);
+-	if (!unreadCountKnown() && !_readRequestId) {
+-		// We got read_inbox_max_id < than our current inboxReadTillId,
+-		// we need either to send a read request with this new value,
+-		// or to downgrade inboxReadTillId locally.
+-		if (_sentReadTill < computeInboxReadTillFull()) {
+-			sendReadTillRequest();
+-		} else {
+-			// Just if nothing else helps.
+-			_inboxReadTillId = 0;
+-			setInboxReadTill(
+-				data.vread_inbox_max_id().v,
+-				data.vunread_count().v);
++	const auto sparkSuppressRead = Spark::SparkSettings::ghostEnabled(
++			Spark::GhostSubMode::ReadReceipts)
++		|| (parentChat()
++			&& Spark::SparkSettings::ghostEnabledFor(
++				static_cast<Spark::PeerId>(parentChat()->id.value),
++				Spark::GhostSubMode::ReadReceipts))
++		|| Spark::SparkSettings::ghostEnabledFor(
++			static_cast<Spark::PeerId>(sublistPeer()->id.value),
++			Spark::GhostSubMode::ReadReceipts);
++	if (sparkSuppressRead
++		&& _sentReadTill > MsgId(data.vread_inbox_max_id().v)) {
++		setInboxReadTill(_sentReadTill, 0);
++	} else {
++		setInboxReadTill(
++			data.vread_inbox_max_id().v,
++			data.vunread_count().v);
++		if (!unreadCountKnown() && !_readRequestId) {
++			if (_sentReadTill < computeInboxReadTillFull()) {
++				sendReadTillRequest();
++			} else {
++				_inboxReadTillId = 0;
++				setInboxReadTill(
++					data.vread_inbox_max_id().v,
++					data.vunread_count().v);
++			}
+ 		}
+ 	}
+ 	setOutboxReadTill(data.vread_outbox_max_id().v);
+ 	unreadReactions().setCount(data.vunread_reactions_count().v);
+-	setUnreadMark(data.is_unread_mark());
++	if (!sparkSuppressRead
++		|| _sentReadTill <= MsgId(data.vread_inbox_max_id().v)) {
++		setUnreadMark(data.is_unread_mark());
++	}
+ 	applyMaybeLast(topItem);
+ 
+ 	if (data.is_nopaid_messages_exception()) {
 diff --git a/Telegram/SourceFiles/data/data_session.cpp b/Telegram/SourceFiles/data/data_session.cpp
-index e1e0971..a4031e8 100644
+index e1e0971..00476cd 100644
 --- a/Telegram/SourceFiles/data/data_session.cpp
 +++ b/Telegram/SourceFiles/data/data_session.cpp
-@@ -96,6 +96,27 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
+@@ -96,6 +96,31 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
  #include "base/random.h"
  #include "spellcheck/spellcheck_highlight_syntax.h"
  
 +// Spark BEGIN: data_session-qt-includes
 +#include <QtCore/QJsonArray>
 +#include <QtCore/QJsonDocument>
++#include <QtCore/QJsonObject>
 +// Spark END: data_session-qt-includes
 +
 +// Spark includes
@@ -600,10 +1664,13 @@ index e1e0971..a4031e8 100644
 +#include "data/data_peer_id.h"
 +#include "data/data_session.h"
 +#include "dialogs/dialogs_entry.h"
++#include "history/history_unread_things.h"
 +#include "main/main_account.h"
++#include "main/main_domain.h"
 +#include "spark/features/anti_delete_controller.h"
 +#include "spark/features/ghost_mode_controller.h"
 +#include "spark/spark_host_adapter.h"
++#include "spark/spark_settings.h"
 +#include "spark/spark_types.h"
 +#include "ui/text/text_entity.h"
 +
@@ -611,28 +1678,21 @@ index e1e0971..a4031e8 100644
  namespace Data {
  namespace {
  
-@@ -2833,6 +2854,20 @@ void Session::applyDialogs(
- void Session::applyDialog(
- 		Data::Folder *requestFolder,
- 		const MTPDdialog &data) {
+@@ -2840,6 +2865,13 @@ void Session::applyDialog(
+ 
+ 	const auto history = this->history(peerId);
+ 	history->applyDialog(requestFolder, data);
 +// Spark BEGIN: data_session-dialog
-+	// Spark B.2 (AyuGramDesktop issue #134): the local ghost watermark wins
-+	// over the server's read_inbox_max_id after a client restart. The peer is
-+	// resolved here because applyDialog() declares its own `peerId` further
-+	// down, after this anchor.
-+	if (const auto sparkDialogPeerId = peerFromMTP(data.vpeer())) {
-+		Spark::GhostModeController::instance().reconcileDialog(
-+			static_cast<Spark::AccountId>(session().userId().bare),
-+			static_cast<Spark::PeerId>(sparkDialogPeerId.value),
-+			Spark::kNoTopic,
-+			static_cast<Spark::MsgId>(data.vread_inbox_max_id().v));
-+	}
++	Spark::GhostModeController::instance().reconcileDialog(
++		static_cast<Spark::AccountId>(session().userId().bare),
++		static_cast<Spark::PeerId>(peerId.value),
++		Spark::kNoTopic,
++		static_cast<Spark::MsgId>(data.vread_inbox_max_id().v));
 +// Spark END: data_session-dialog
-+
- 	const auto peerId = peerFromMTP(data.vpeer());
- 	if (!peerId) {
- 		return;
-@@ -3072,17 +3107,56 @@ void Session::updateEditedMessage(const MTPMessage &data) {
+ 	setPinnedFromEntryList(history, data.is_pinned());
+ 
+ 	if (const auto from = history->peer->migrateFrom()) {
+@@ -3072,17 +3104,56 @@ void Session::updateEditedMessage(const MTPMessage &data) {
  	if (existing->isLocalUpdateMedia() && data.type() == mtpc_message) {
  		updateExistingMessage(data.c_message());
  	}
@@ -689,7 +1749,7 @@ index e1e0971..a4031e8 100644
  	auto indices = base::flat_map<uint64, int>();
  	for (int i = 0, l = data.size(); i != l; ++i) {
  		const auto &message = data[i];
-@@ -3098,10 +3172,18 @@ void Session::processMessages(
+@@ -3098,10 +3169,18 @@ void Session::processMessages(
  		indices.emplace((uint64(uint32(id.bare)) << 32) | uint64(i), i);
  	}
  	for (const auto &[position, index] : indices) {
@@ -712,67 +1772,226 @@ index e1e0971..a4031e8 100644
  	}
  }
  
-@@ -3361,6 +3443,34 @@ void Session::processMessagesDeleted(
- 			affected->unknownMessageDeleted(messageId.v);
+@@ -3339,6 +3418,91 @@ void Session::checkFormattedDateUpdates() {
+ 	scheduleNextFormattedDateUpdate();
+ }
+ 
++namespace {
++
++[[nodiscard]] bool ShouldRetainSparkDeletedItem(
++		not_null<HistoryItem*> item,
++		TimeId now) {
++	if (Spark::SparkSettings::streamerMode()
++		|| item->isSending()
++		|| !IsServerMsgId(item->id)) {
++		return false;
++	}
++	const auto snapshot = Spark::snapshotFromItem(item);
++	if (!snapshot.valid()) {
++		return false;
++	}
++	if (Spark::AntiDeleteController::isTtlExpiration(
++			snapshot,
++			static_cast<Spark::TimeId>(now))
++		&& !Spark::SparkSettings::saveTtlExpiredMessages()) {
++		return false;
++	}
++	return true;
++}
++
++void MarkSparkRetainedDeleted(
++		not_null<Data::Session*> owner,
++		not_null<HistoryItem*> item,
++		TimeId deletedAt) {
++	const auto history = item->history();
++	const auto wasUnreadIncoming = !item->out()
++		&& item->isRegular()
++		&& item->unread(history);
++	const auto topic = item->topic();
++	const auto wasUnreadInTopic = topic
++		&& !item->out()
++		&& item->isRegular()
++		&& item->unread(topic);
++
++	item->markContentsRead(false);
++	history->unreadMentions().erase(item->id);
++	history->unreadReactions().erase(item->id);
++	history->unreadPollVotes().erase(item->id);
++	if (topic) {
++		topic->unreadMentions().erase(item->id);
++		topic->unreadReactions().erase(item->id);
++		topic->unreadPollVotes().erase(item->id);
++	}
++	if (const auto sublist = item->savedSublist()) {
++		sublist->unreadReactions().erase(item->id);
++	}
++	if (history->lastKeyboardId == item->id) {
++		history->clearLastKeyboard();
++	}
++	if (const auto thread = item->maybeNotificationThread()) {
++		thread->removeNotification(item);
++	}
++	Core::App().notifications().clearFromItem(item);
++	if (const auto ttlAt = item->ttlDestroyAt(); ttlAt > 0) {
++		owner->unregisterMessageTTL(ttlAt, item);
++	}
++	if (wasUnreadIncoming
++		&& history->folderKnown()
++		&& history->unreadCount() > 0) {
++		history->setUnreadCount(history->unreadCount() - 1);
++	}
++	if (wasUnreadInTopic) {
++		const auto replies = topic->replies();
++		if (replies->unreadCountKnown() && replies->unreadCountCurrent() > 0) {
++			replies->setInboxReadTill(
++				replies->inboxReadTillId(),
++				replies->unreadCountCurrent() - 1);
++		}
++	}
++
++	item->setSparkDeleted(true, deletedAt);
++	history->updateChatListEntry();
++	if (topic) {
++		topic->updateChatListEntry();
++	}
++	owner->notifyItemDataChange(item);
++	owner->requestItemResize(item);
++	owner->requestItemRepaint(item);
++}
++
++} // namespace
++
+ void Session::processMessagesDeleted(
+ 		PeerId peerId,
+ 		const QVector<MTPint> &data) {
+@@ -3349,18 +3513,65 @@ void Session::processMessagesDeleted(
+ 		return;
+ 	}
+ 
++	const auto sparkNow = base::unixtime::now();
++	const auto sparkAccountId = static_cast<Spark::AccountId>(
++		session().userId().bare);
+ 	auto toDestroy = std::vector<not_null<HistoryItem*>>();
++	auto sparkRetained = QVector<HistoryItem*>();
++	auto sparkDestroyArchive = QVector<HistoryItem*>();
++	auto sparkUnloadedIds = QVector<Spark::MsgId>();
+ 	auto historiesToCheck = base::flat_set<not_null<History*>>();
+ 	for (const auto &messageId : data) {
+ 		const auto i = list ? list->find(messageId.v) : Messages::iterator();
+ 		if (list && i != list->end()) {
+-			const auto history = i->second->history();
+-			toDestroy.push_back(i->second);
++			const auto item = i->second;
++			if (item->isSparkDeleted()) {
++				continue;
++			}
++			const auto history = item->history();
+ 			historiesToCheck.emplace(history);
+-		} else if (affected) {
+-			affected->unknownMessageDeleted(messageId.v);
++			if (ShouldRetainSparkDeletedItem(item, sparkNow)) {
++				sparkRetained.push_back(item);
++			} else {
++				sparkDestroyArchive.push_back(item.get());
++				toDestroy.push_back(item);
++			}
++		} else {
++			sparkUnloadedIds.push_back(
++				static_cast<Spark::MsgId>(messageId.v));
++			if (affected) {
++				affected->unknownMessageDeleted(messageId.v);
++			}
++		}
++	}
++// Spark BEGIN: data_session-delete-channel
++	if (!Spark::SparkSettings::streamerMode()) {
++		if (!sparkRetained.empty()) {
++			Spark::AntiDeleteController::instance().onItemsDeletion(
++				sparkAccountId,
++				sparkRetained,
++				peerIsChannel(peerId),
++				false);
++			for (auto *retained : sparkRetained) {
++				MarkSparkRetainedDeleted(this, retained, sparkNow);
++			}
++		}
++		if (!sparkDestroyArchive.empty()) {
++			Spark::AntiDeleteController::instance().onItemsDeletion(
++				sparkAccountId,
++				sparkDestroyArchive,
++				peerIsChannel(peerId),
++				false);
++		}
++		if (!sparkUnloadedIds.empty()) {
++			Spark::AntiDeleteController::instance().onRemoteDeletion(
++				sparkAccountId,
++				static_cast<Spark::PeerId>(peerId.value),
++				sparkUnloadedIds,
++				peerIsChannel(peerId));
  		}
  	}
-+// Spark BEGIN: data_session-delete-channel
-+	// Spark A.1.2b: channel deletions were not archived at all. The items are
-+	// still alive here, so each record comes from the live item; items that are
-+	// not loaded fall back to the L1 cache under the real (known) peer.
-+	if (!toDestroy.empty()) {
-+		QVector<HistoryItem*> sparkResolved;
-+		sparkResolved.reserve(toDestroy.size());
-+		for (const auto &sparkItem : toDestroy) {
-+			sparkResolved.push_back(sparkItem);
-+		}
-+		Spark::AntiDeleteController::instance().onItemsDeletion(
-+			static_cast<Spark::AccountId>(session().userId().bare),
-+			sparkResolved,
-+			true,
-+			false);
-+	} else {
-+		QVector<Spark::MsgId> sparkIds;
-+		sparkIds.reserve(data.size());
-+		for (const auto &sparkId : data) {
-+			sparkIds.push_back(static_cast<Spark::MsgId>(sparkId.v));
-+		}
-+		Spark::AntiDeleteController::instance().onRemoteDeletion(
-+			static_cast<Spark::AccountId>(session().userId().bare),
-+			static_cast<Spark::PeerId>(peerId.value),
-+			sparkIds,
-+			true);
-+	}
 +// Spark END: data_session-delete-channel
  	if (!toDestroy.empty()) {
  		notifyItemsAboutToBeDestroyed(toDestroy);
  		for (const auto &item : toDestroy) {
-@@ -3375,6 +3485,24 @@ void Session::processMessagesDeleted(
- }
+@@ -3376,15 +3587,55 @@ void Session::processMessagesDeleted(
  
  void Session::processNonChannelMessagesDeleted(const QVector<MTPint> &data) {
-+// Spark BEGIN: data_session-delete
-+	// Spark A.1.2: archive non-channel deletions BEFORE upstream destroys the
-+	// HistoryItem. This update carries message ids only, so each id is resolved
-+	// through the live non-channel index while the item is still alive: the
-+	// archive is then keyed by the real peer and topic instead of a placeholder.
-+	QVector<Spark::MsgId> sparkIds;
-+	sparkIds.reserve(data.size());
-+	for (const auto &sparkId : data) {
-+		sparkIds.push_back(static_cast<Spark::MsgId>(sparkId.v));
-+	}
-+	Spark::AntiDeleteController::instance().snapshotForDeletion(
-+		static_cast<Spark::AccountId>(session().userId().bare),
-+		sparkIds,
-+		[this](Spark::MsgId id) -> HistoryItem* {
-+			return nonChannelMessage(MsgId(static_cast<std::int64_t>(id)));
-+		});
-+// Spark END: data_session-delete
-+
  	Tgw::ClearNonChannelStorage(_session, data);
++	const auto sparkNow = base::unixtime::now();
++	const auto sparkAccountId = static_cast<Spark::AccountId>(
++		session().userId().bare);
  	auto toDestroy = std::vector<not_null<HistoryItem*>>();
++	auto sparkRetained = QVector<HistoryItem*>();
++	auto sparkDestroyIds = QVector<Spark::MsgId>();
  	auto historiesToCheck = base::flat_set<not_null<History*>>();
-@@ -3398,6 +3526,132 @@ void Session::processNonChannelMessagesDeleted(const QVector<MTPint> &data) {
+ 	for (const auto &messageId : data) {
+ 		if (const auto item = nonChannelMessage(messageId.v)) {
++			if (item->isSparkDeleted()) {
++				continue;
++			}
+ 			const auto history = item->history();
+-			toDestroy.push_back(item);
+ 			historiesToCheck.emplace(history);
++			if (ShouldRetainSparkDeletedItem(item, sparkNow)) {
++				sparkRetained.push_back(item);
++			} else {
++				sparkDestroyIds.push_back(
++					static_cast<Spark::MsgId>(messageId.v));
++				toDestroy.push_back(item);
++			}
++		} else {
++			sparkDestroyIds.push_back(
++				static_cast<Spark::MsgId>(messageId.v));
++		}
++	}
++// Spark BEGIN: data_session-delete
++	if (!Spark::SparkSettings::streamerMode()) {
++		if (!sparkRetained.empty()) {
++			Spark::AntiDeleteController::instance().onItemsDeletion(
++				sparkAccountId,
++				sparkRetained,
++				false,
++				false);
++			for (auto *retained : sparkRetained) {
++				MarkSparkRetainedDeleted(this, retained, sparkNow);
++			}
++		}
++		if (!sparkDestroyIds.empty()) {
++			Spark::AntiDeleteController::instance().snapshotForDeletion(
++				sparkAccountId,
++				sparkDestroyIds,
++				[this](Spark::MsgId id) -> HistoryItem* {
++					return nonChannelMessage(
++						MsgId(static_cast<std::int64_t>(id)));
++				});
+ 		}
+ 	}
++// Spark END: data_session-delete
+ 	if (!toDestroy.empty()) {
+ 		notifyItemsAboutToBeDestroyed(toDestroy);
+ 		for (const auto &item : toDestroy) {
+@@ -3398,6 +3649,226 @@ void Session::processNonChannelMessagesDeleted(const QVector<MTPint> &data) {
  	}
  }
  
@@ -786,41 +2005,116 @@ index e1e0971..a4031e8 100644
 +		Spark::PeerId sparkPeerId,
 +		Spark::TopicRootId sparkTopicRootId,
 +		const Spark::DeletedRecord &record) {
++	if (Spark::SparkSettings::streamerMode()) {
++		return nullptr;
++	}
 +	const auto &snapshot = record.snapshot;
-+	const auto peer = this->peer(PeerId(static_cast<std::uint64_t>(sparkPeerId)));
++	if (snapshot.msgId <= 0) {
++		return nullptr;
++	}
++	const auto peer = this->peer(
++		PeerId(static_cast<std::uint64_t>(sparkPeerId)));
++	const auto sparkHistory = history(peer);
++	if (auto *existing = message(
++			peer->id,
++			MsgId(static_cast<std::int64_t>(snapshot.msgId)))) {
++		existing->setSparkDeleted(true, record.deletedAt);
++		if (sparkTopicRootId != Spark::kNoTopic) {
++			if (const auto sparkForum = sparkHistory->asForum()) {
++				if (auto *sparkTopic = sparkForum->topicFor(
++						MsgId(static_cast<std::int64_t>(sparkTopicRootId)))) {
++					sparkTopic->applyItemAdded(existing);
++				}
++			}
++		}
++		sparkHistory->checkLocalMessages();
++		sparkHistory->updateChatListEntry();
++		notifyItemDataChange(existing);
++		requestItemResize(existing);
++		requestItemViewRefresh(existing);
++		return existing;
++	}
++
++	const auto sparkText = snapshot.textPlain.isEmpty()
++		? u"[Deleted media]"_q
++		: snapshot.textPlain;
 +	EntitiesInText sparkEntities;
-+	const auto sparkParsed = QJsonDocument::fromJson(snapshot.entitiesJson);
-+	if (sparkParsed.isArray()) {
-+		const auto sparkArray = sparkParsed.array();
-+		sparkEntities.reserve(sparkArray.size());
-+		for (const auto &sparkValue : sparkArray) {
-+			const auto sparkObject = sparkValue.toObject();
-+			sparkEntities.push_back(EntityInText(
-+				static_cast<EntityType>(sparkObject.value(
-+					QStringLiteral("type")).toInt()),
-+				sparkObject.value(QStringLiteral("offset")).toInt(),
-+				sparkObject.value(QStringLiteral("length")).toInt(),
-+				sparkObject.value(QStringLiteral("data")).toString()));
++	if (!snapshot.textPlain.isEmpty()) {
++		const auto sparkParsed = QJsonDocument::fromJson(snapshot.entitiesJson);
++		if (sparkParsed.isArray()) {
++			const auto sparkArray = sparkParsed.array();
++			sparkEntities.reserve(sparkArray.size());
++			for (const auto &sparkValue : sparkArray) {
++				const auto sparkObject = sparkValue.toObject();
++				sparkEntities.push_back(EntityInText(
++					static_cast<EntityType>(sparkObject.value(
++						u"type"_q).toInt()),
++					sparkObject.value(u"offset"_q).toInt(),
++					sparkObject.value(u"length"_q).toInt(),
++					sparkObject.value(u"data"_q).toString()));
++			}
 +		}
 +	}
 +	const auto sparkEntityVector = Api::EntitiesToMTP(
 +		&session(),
 +		sparkEntities,
 +		Api::ConvertOption::WithLocal);
-+	const auto sparkHasFrom = (snapshot.senderId != 0);
++	const auto sparkSenderPeerId = PeerId(
++		static_cast<std::uint64_t>(snapshot.senderId));
++	const auto sparkIsBroadcastPost = peer->isBroadcast()
++		&& (!snapshot.senderId || sparkSenderPeerId == peer->id);
++	const auto sparkHasFrom = (snapshot.senderId != 0) && !sparkIsBroadcastPost;
 +	const auto sparkFromId = sparkHasFrom
-+		? peerToMTP(PeerId(static_cast<std::uint64_t>(snapshot.senderId)))
++		? peerToMTP(sparkSenderPeerId)
 +		: MTPPeer();
++	const auto sparkIsOut = sparkHasFrom
++		&& ((snapshot.senderId
++				== static_cast<Spark::SenderId>(session().userId().bare))
++			|| (sparkSenderPeerId == session().userPeerId()));
 +	auto sparkFlags = MTPDmessage::Flags();
++	if (sparkIsOut) {
++		sparkFlags |= MTPDmessage::Flag::f_out;
++	}
++	if (sparkIsBroadcastPost) {
++		sparkFlags |= MTPDmessage::Flag::f_post;
++	}
 +	if (sparkHasFrom) {
 +		sparkFlags |= MTPDmessage::Flag::f_from_id;
 +	}
 +	if (!sparkEntities.isEmpty()) {
 +		sparkFlags |= MTPDmessage::Flag::f_entities;
 +	}
-+	if (snapshot.ttlPeriod > 0) {
-+		sparkFlags |= MTPDmessage::Flag::f_ttl_period;
++
++	auto sparkReplyHeader = MTPMessageReplyHeader();
++	if (snapshot.replyToMsgId > 0 || sparkTopicRootId != Spark::kNoTopic) {
++		auto replyFlags = MTPDmessageReplyHeader::Flags();
++		const auto replyMsgId = (snapshot.replyToMsgId > 0)
++			? static_cast<int>(snapshot.replyToMsgId)
++			: static_cast<int>(sparkTopicRootId);
++		replyFlags |= MTPDmessageReplyHeader::Flag::f_reply_to_msg_id;
++		if (sparkTopicRootId != Spark::kNoTopic) {
++			replyFlags |= MTPDmessageReplyHeader::Flag::f_forum_topic;
++			if (snapshot.replyToMsgId > 0
++				&& snapshot.replyToMsgId != sparkTopicRootId) {
++				replyFlags |= MTPDmessageReplyHeader::Flag::f_reply_to_top_id;
++			}
++		}
++		sparkFlags |= MTPDmessage::Flag::f_reply_to;
++		sparkReplyHeader = MTP_messageReplyHeader(
++			MTP_flags(replyFlags),
++			MTP_int(replyMsgId),
++			MTPPeer(),
++			MTPMessageFwdHeader(),
++			MTPMessageMedia(),
++			MTP_int(static_cast<int>(sparkTopicRootId)),
++			MTPstring(),
++			MTPVector<MTPMessageEntity>(),
++			MTPint(),
++			MTPint(),
++			MTPbytes(),
++			MTPVector<MTPRichText>());
 +	}
++
 +	// Generated from api.tl (35 constructor params).
 +	const MTPMessage sparkMessage = MTP_message(
 +		MTP_flags(sparkFlags), // 1. flags: #
@@ -834,9 +2128,9 @@ index e1e0971..a4031e8 100644
 +		MTPlong(), // 9. via_bot_id: long
 +		MTPlong(), // 10. via_business_bot_id: long
 +		MTPPeer(), // 11. guestchat_via_from: Peer
-+		MTPMessageReplyHeader(), // 12. reply_to: MessageReplyHeader
++		sparkReplyHeader, // 12. reply_to: MessageReplyHeader
 +		MTP_int(static_cast<int>(snapshot.date)), // 13. date: int
-+		MTP_string(snapshot.textPlain), // 14. message: string
++		MTP_string(sparkText), // 14. message: string
 +		MTPMessageMedia(), // 15. media: MessageMedia
 +		MTPReplyMarkup(), // 16. reply_markup: ReplyMarkup
 +		sparkEntityVector, // 17. entities: Vector<MessageEntity>
@@ -848,7 +2142,7 @@ index e1e0971..a4031e8 100644
 +		MTPlong(), // 23. grouped_id: long
 +		MTPMessageReactions(), // 24. reactions: MessageReactions
 +		MTPVector<MTPRestrictionReason>(), // 25. restriction_reason: Vector<RestrictionReason>
-+		MTP_int(static_cast<int>(snapshot.ttlPeriod)), // 26. ttl_period: int
++		MTPint(), // 26. ttl_period: int
 +		MTPint(), // 27. quick_reply_shortcut_id: int
 +		MTPlong(), // 28. effect: long
 +		MTPFactCheck(), // 29. factcheck: FactCheck
@@ -866,13 +2160,18 @@ index e1e0971..a4031e8 100644
 +	if (sparkItem) {
 +		sparkItem->setSparkDeleted(true, record.deletedAt);
 +		if (sparkTopicRootId != Spark::kNoTopic) {
-+			if (const auto sparkForum = history(peer)->asForum()) {
++			if (const auto sparkForum = sparkHistory->asForum()) {
 +				if (auto *sparkTopic = sparkForum->topicFor(
 +						MsgId(static_cast<std::int64_t>(sparkTopicRootId)))) {
 +					sparkTopic->applyItemAdded(sparkItem);
 +				}
 +			}
 +		}
++		sparkHistory->checkLocalMessages();
++		sparkHistory->updateChatListEntry();
++		notifyItemDataChange(sparkItem);
++		requestItemResize(sparkItem);
++		requestItemViewRefresh(sparkItem);
 +	}
 +	return sparkItem;
 +}
@@ -883,8 +2182,22 @@ index e1e0971..a4031e8 100644
 +		Spark::PeerId peerId,
 +		Spark::TopicRootId topicRootId,
 +		const Spark::DeletedRecord &record) {
-+	auto &sparkAccount = Core::App().activeAccount();
-+	auto *sparkSession = sparkAccount.maybeSession();
++	const auto targetAccountId = record.snapshot.accountId;
++	if (!targetAccountId
++		|| Spark::SparkSettings::streamerMode()
++		|| !Core::IsAppLaunched()) {
++		return false;
++	}
++	Main::Session *sparkSession = nullptr;
++	for (const auto &[index, account] : Core::App().domain().accounts()) {
++		if (auto *candidate = account->maybeSession()) {
++			if (static_cast<Spark::AccountId>(candidate->userId().bare)
++					== targetAccountId) {
++				sparkSession = candidate;
++				break;
++			}
++		}
++	}
 +	return sparkSession
 +		&& (sparkSession->data().addSparkDeletedMessage(
 +			peerId,
@@ -905,7 +2218,7 @@ index e1e0971..a4031e8 100644
  void Session::removeDependencyMessage(not_null<HistoryItem*> item) {
  	const auto i = _dependentMessages.find(item);
  	if (i != end(_dependentMessages)) {
-@@ -3633,6 +3887,9 @@ HistoryItem *Session::addNewMessage(
+@@ -3633,6 +4104,9 @@ HistoryItem *Session::addNewMessage(
  	if (type == NewMessageType::Unread) {
  		CheckForSwitchInlineButton(result);
  	}
@@ -945,7 +2258,7 @@ index 9bb5d92..0675110 100644
  		PeerId peerId,
  		MsgId itemId) const;
 diff --git a/Telegram/SourceFiles/data/data_stories.cpp b/Telegram/SourceFiles/data/data_stories.cpp
-index f86dda5..6515cf6 100644
+index f86dda5..b2f462f 100644
 --- a/Telegram/SourceFiles/data/data_stories.cpp
 +++ b/Telegram/SourceFiles/data/data_stories.cpp
 @@ -27,6 +27,10 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
@@ -981,7 +2294,7 @@ index f86dda5..6515cf6 100644
  	const auto peerId = peer->id;
  	_markReadRequests.emplace(peerId);
  	const auto finish = [=] {
-@@ -1453,7 +1472,22 @@ void Stories::sendIncrementViewsRequests() {
+@@ -1453,7 +1472,24 @@ void Stories::sendIncrementViewsRequests() {
  	}
  
  	const auto api = &_owner->session().api();
@@ -989,13 +2302,15 @@ index f86dda5..6515cf6 100644
 +		_owner->session().userId().bare);
  	for (auto &[peer, ids] : prepared) {
 +// Spark BEGIN: stories-view-increment-gate
-+		// Spark B.2b: the Stories ghost sub-mode covers view increments as well
-+		// as reads, so the account does not report that it watched a story. The
-+		// local "viewed" state was already applied by markAsRead()/bumpReadTill.
++		auto maxStoryId = StoryId(0);
++		for (const auto &id : ids) {
++			maxStoryId = std::max(maxStoryId, StoryId(id.v));
++		}
 +		const auto sparkSuppress = Spark::GhostModeController::instance()
 +			.shouldSuppressStoryViewIncrement(
 +				sparkAccount,
-+				static_cast<Spark::PeerId>(peer.value));
++				static_cast<Spark::PeerId>(peer.value),
++				static_cast<Spark::StoryId>(maxStoryId));
 +		if (sparkSuppress == Spark::GhostModeController::Suppress::Network) {
 +			_incrementViewsPending.remove(peer);
 +			continue;
@@ -1004,6 +2319,14 @@ index f86dda5..6515cf6 100644
  		_incrementViewsRequests.emplace(peer);
  		const auto finish = [=, peer = peer] {
  			_incrementViewsRequests.remove(peer);
+@@ -1469,6 +1505,7 @@ void Stories::sendIncrementViewsRequests() {
+ 		)).done(finish).fail(finish).send();
+ 		_incrementViewsPending.remove(peer);
+ 	}
++	checkQuitPreventFinished();
+ }
+ 
+ void Stories::loadViewsSlice(
 diff --git a/Telegram/SourceFiles/data/data_stories.h b/Telegram/SourceFiles/data/data_stories.h
 index f384c2d..c8f10c5 100644
 --- a/Telegram/SourceFiles/data/data_stories.h
@@ -1036,56 +2359,294 @@ index f384c2d..c8f10c5 100644
  	explicit Stories(not_null<Session*> owner);
  	~Stories();
  
+diff --git a/Telegram/SourceFiles/dialogs/dialogs_widget.cpp b/Telegram/SourceFiles/dialogs/dialogs_widget.cpp
+index 4529103..4a7aa65 100644
+--- a/Telegram/SourceFiles/dialogs/dialogs_widget.cpp
++++ b/Telegram/SourceFiles/dialogs/dialogs_widget.cpp
+@@ -95,6 +95,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
+ #include "info/profile/info_profile_values.h"
+ #include "info/info_memento.h"
+ #include "inline_bots/bot_attach_web_view.h"
++#include "spark/spark_settings.h"
+ #include "styles/style_dialogs.h"
+ #include "styles/style_chat.h"
+ #include "styles/style_chat_helpers.h"
+@@ -1864,6 +1865,15 @@ void Widget::setupStories() {
+ 		updateStoriesVisibility();
+ 	}, lifetime());
+ 
++	Spark::SparkSettings::changes(
++	) | rpl::filter([](const QString &key) {
++		return (key == u"hideStoriesShelf"_q);
++	}) | rpl::on_next([=] {
++		crl::on_main(this, [=] {
++			updateStoriesVisibility();
++		});
++	}, lifetime());
++
+ 	_stories->widthValue() | rpl::on_next([=] {
+ 		updateLockUnlockPosition();
+ 	}, lifetime());
+@@ -2946,7 +2956,8 @@ void Widget::updateStoriesVisibility() {
+ 		|| (widthAnimation && !suggestionsAnimation)
+ 		|| _childList
+ 		|| _stories->empty()
+-		|| (pulledDown && hiddenAnimated);
++		|| (pulledDown && hiddenAnimated)
++		|| Spark::SparkSettings::hideStoriesShelf();
+ 	const auto hidden = hiddenInstant || hiddenAnimated;
+ 	const auto changed = (_stories->toggledHidden() != hidden);
+ 	if (changed
+diff --git a/Telegram/SourceFiles/history/history.cpp b/Telegram/SourceFiles/history/history.cpp
+index 32d668f..cb07c15 100644
+--- a/Telegram/SourceFiles/history/history.cpp
++++ b/Telegram/SourceFiles/history/history.cpp
+@@ -85,6 +85,10 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
+ #include "base/qt/qt_common_adapters.h"
+ #include "styles/style_dialogs.h"
+ 
++#include "spark/features/anti_delete_controller.h"
++#include "spark/spark_settings.h"
++#include "spark/spark_types.h"
++
+ namespace {
+ 
+ constexpr auto kNewBlockEachMessage = 50;
+@@ -1901,9 +1905,24 @@ void History::addEdgesToSharedMedia() {
+ }
+ 
+ void History::addOlderSlice(const QVector<MTPMessage> &slice) {
++	const auto sparkAccountId = static_cast<Spark::AccountId>(
++		session().userId().bare);
++	const auto sparkPeerId = static_cast<Spark::PeerId>(peer->id.value);
++	const auto sparkPrevMin = minMsgId();
+ 	if (slice.isEmpty()) {
+ 		_loadedAtTop = true;
+ 		checkLocalMessages();
++		if (!isForum()) {
++			Spark::MessageIdRange sparkRange;
++			sparkRange.minId = 1;
++			sparkRange.maxId = (!isEmpty() && !loadedAtBottom() && sparkPrevMin > 0)
++				? static_cast<Spark::MsgId>(sparkPrevMin.bare)
++				: Spark::MsgId(0x7FFFFFFF);
++			Spark::AntiDeleteController::instance().rehydrateHistorySlice(
++				sparkAccountId,
++				sparkPeerId,
++				sparkRange);
++		}
+ 		return;
+ 	}
+ 	if (const auto newest = maxMsgId()) {
+@@ -1917,7 +1936,25 @@ void History::addOlderSlice(const QVector<MTPMessage> &slice) {
+ 		}
+ 	}
+ 
++	auto sparkSliceMin = Spark::MsgId(0x7FFFFFFF);
++	auto sparkSliceMax = Spark::MsgId(0);
++	for (const auto &message : slice) {
++		const auto id = IdFromMessage(message);
++		if (IsServerMsgId(id)) {
++			const auto rawId = static_cast<Spark::MsgId>(id.bare);
++			sparkSliceMin = std::min(sparkSliceMin, rawId);
++			sparkSliceMax = std::max(sparkSliceMax, rawId);
++		}
++	}
+ 	if (const auto added = createItems(slice); !added.empty()) {
++		for (const auto &item : added) {
++			Spark::AntiDeleteController::instance().onItemReceived(item);
++			if (IsServerMsgId(item->id)) {
++				const auto rawId = static_cast<Spark::MsgId>(item->id.bare);
++				sparkSliceMin = std::min(sparkSliceMin, rawId);
++				sparkSliceMax = std::max(sparkSliceMax, rawId);
++			}
++		}
+ 		addCreatedOlderSlice(added);
+ 	} else {
+ 		// If no items were added it means we've loaded everything old.
+@@ -1926,6 +1963,23 @@ void History::addOlderSlice(const QVector<MTPMessage> &slice) {
+ 	}
+ 	checkLocalMessages();
+ 	checkLastMessage();
++	if (!isForum()) {
++		Spark::MessageIdRange sparkRange;
++		sparkRange.minId = loadedAtTop()
++			? Spark::MsgId(1)
++			: ((sparkSliceMin <= sparkSliceMax) ? sparkSliceMin : Spark::MsgId(1));
++		sparkRange.maxId = (loadedAtBottom() && sparkPrevMin == 0)
++			? Spark::MsgId(0x7FFFFFFF)
++			: ((sparkPrevMin > 0)
++				? std::max(
++					sparkSliceMax,
++					static_cast<Spark::MsgId>(sparkPrevMin.bare))
++				: std::max(sparkSliceMax, Spark::MsgId(1)));
++		Spark::AntiDeleteController::instance().rehydrateHistorySlice(
++			sparkAccountId,
++			sparkPeerId,
++			sparkRange);
++	}
+ }
+ 
+ void History::addCreatedOlderSlice(
+@@ -1951,6 +2005,10 @@ void History::addCreatedOlderSlice(
+ 
+ void History::addNewerSlice(const QVector<MTPMessage> &slice) {
+ 	bool wasLoadedAtBottom = loadedAtBottom();
++	const auto sparkAccountId = static_cast<Spark::AccountId>(
++		session().userId().bare);
++	const auto sparkPeerId = static_cast<Spark::PeerId>(peer->id.value);
++	const auto sparkPrevMax = maxMsgId();
+ 
+ 	if (slice.isEmpty()) {
+ 		_loadedAtBottom = true;
+@@ -1959,10 +2017,27 @@ void History::addNewerSlice(const QVector<MTPMessage> &slice) {
+ 		}
+ 	}
+ 
++	auto sparkSliceMin = Spark::MsgId(0x7FFFFFFF);
++	auto sparkSliceMax = Spark::MsgId(0);
++	for (const auto &message : slice) {
++		const auto id = IdFromMessage(message);
++		if (IsServerMsgId(id)) {
++			const auto rawId = static_cast<Spark::MsgId>(id.bare);
++			sparkSliceMin = std::min(sparkSliceMin, rawId);
++			sparkSliceMax = std::max(sparkSliceMax, rawId);
++		}
++	}
++
+ 	if (const auto added = createItems(slice); !added.empty()) {
+ 		Assert(!isBuildingFrontBlock());
+ 
+ 		for (const auto &item : added) {
++			Spark::AntiDeleteController::instance().onItemReceived(item);
++			if (IsServerMsgId(item->id)) {
++				const auto rawId = static_cast<Spark::MsgId>(item->id.bare);
++				sparkSliceMin = std::min(sparkSliceMin, rawId);
++				sparkSliceMax = std::max(sparkSliceMax, rawId);
++			}
+ 			addItemToBlock(item);
+ 		}
+ 
+@@ -1979,6 +2054,25 @@ void History::addNewerSlice(const QVector<MTPMessage> &slice) {
+ 
+ 	checkLocalMessages();
+ 	checkLastMessage();
++	if (!isForum()) {
++		Spark::MessageIdRange sparkRange;
++		sparkRange.minId = (sparkPrevMax > 0)
++			? std::min(
++				(sparkSliceMin <= sparkSliceMax)
++					? sparkSliceMin
++					: static_cast<Spark::MsgId>(sparkPrevMax.bare),
++				static_cast<Spark::MsgId>(sparkPrevMax.bare))
++			: ((loadedAtTop() || sparkSliceMin > sparkSliceMax)
++				? Spark::MsgId(1)
++				: sparkSliceMin);
++		sparkRange.maxId = loadedAtBottom()
++			? Spark::MsgId(0x7FFFFFFF)
++			: std::max(sparkSliceMax, sparkRange.minId);
++		Spark::AntiDeleteController::instance().rehydrateHistorySlice(
++			sparkAccountId,
++			sparkPeerId,
++			sparkRange);
++	}
+ }
+ 
+ void History::checkLastMessage() {
+@@ -4108,6 +4202,9 @@ Data::HistoryMessages *History::maybeMessages() {
+ }
+ 
+ HistoryItem *History::insertJoinedMessage() {
++	if (!_joinedMessage && Spark::SparkSettings::hideSimilarChannels()) {
++		return nullptr;
++	}
+ 	const auto channel = peer->asChannel();
+ 	if (!channel
+ 		|| channel->isMonoforum()
+@@ -4229,6 +4326,14 @@ void History::insertMessageToBlocks(not_null<HistoryItem*> item) {
+ 		return;
+ 	}
+ 
++	const auto registerInMessages = [&] {
++		if (item->isRegular() && _messages) {
++			const auto from = loadedAtTop() ? 0 : minMsgId();
++			const auto till = loadedAtBottom() ? ServerMaxMsgId : maxMsgId();
++			_messages->addExisting(item->id, { from, till });
++		}
++	};
++
+ 	const auto itemDate = item->date();
+ 	for (auto blockIndex = blocks.size(); blockIndex > 0;) {
+ 		const auto &block = blocks[--blockIndex];
+@@ -4236,6 +4341,7 @@ void History::insertMessageToBlocks(not_null<HistoryItem*> item) {
+ 			if (block->messages[--itemIndex]->data()->date() <= itemDate) {
+ 				++itemIndex;
+ 				addNewInTheMiddle(item, blockIndex, itemIndex);
++				registerInMessages();
+ 				const auto lastDate = chatListTimeId();
+ 				if (!lastDate || itemDate >= lastDate) {
+ 					setLastMessage(item);
+@@ -4249,9 +4355,38 @@ void History::insertMessageToBlocks(not_null<HistoryItem*> item) {
+ 	startBuildingFrontBlock();
+ 	addItemToBlock(item);
+ 	finishBuildingFrontBlock();
++	registerInMessages();
+ }
+ 
+ void History::checkLocalMessages() {
++	if (!isForum() && (!isEmpty() || loadedAtTop() || loadedAtBottom())) {
++		const auto wasEmpty = isEmpty();
++		const auto sparkFirstDate = (wasEmpty || loadedAtTop())
++			? TimeId(0)
++			: blocks.front()->messages.front()->data()->date();
++		const auto sparkLastDate = (wasEmpty || loadedAtBottom())
++			? std::numeric_limits<TimeId>::max()
++			: blocks.back()->messages.back()->data()->date();
++		auto insertedAny = false;
++		for (const auto &raw : _items) {
++			const auto item = raw.get();
++			if (item->isSparkDeleted()
++				&& !item->mainView()
++				&& item->isHistoryEntry()
++				&& item->date() >= sparkFirstDate
++				&& item->date() <= sparkLastDate) {
++				insertMessageToBlocks(item);
++				insertedAny = true;
++			}
++		}
++		if (insertedAny) {
++			if (wasEmpty) {
++				checkLastMessage();
++			}
++			owner().notifyHistoryChangeDelayed(this);
++			updateChatListEntry();
++		}
++	}
+ 	if (isEmpty() && (!loadedAtTop() || !loadedAtBottom())) {
+ 		return;
+ 	}
 diff --git a/Telegram/SourceFiles/history/history_inner_widget.cpp b/Telegram/SourceFiles/history/history_inner_widget.cpp
-index 78c2bf8..919eed6 100644
+index 78c2bf8..84ee14e 100644
 --- a/Telegram/SourceFiles/history/history_inner_widget.cpp
 +++ b/Telegram/SourceFiles/history/history_inner_widget.cpp
-@@ -7,6 +7,11 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
+@@ -7,6 +7,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
  */
  #include "history/history_inner_widget.h"
  
-+#include "spark/spark_host.h"
-+#include "spark/spark_settings.h"
 +#include "spark/ui/command_palette_box.h"
-+#include "spark/plugins/spark_plugin_engine.h"
 +
  #include "api/api_polls.h"
  #include "chat_helpers/stickers_emoji_pack.h"
  #include "core/application.h"
-@@ -3907,6 +3912,37 @@ void HistoryInner::showContextMenu(QContextMenuEvent *e, bool showFromTouch) {
+@@ -3907,6 +3909,13 @@ void HistoryInner::showContextMenu(QContextMenuEvent *e, bool showFromTouch) {
  			_controller);
  	}
  
-+	if (leaderOrSelf && !Spark::SparkSettings::streamerMode()) {
-+		const auto accountId = static_cast<Spark::AccountId>(leaderOrSelf->history()->session().userId().bare);
-+		const auto peerId = static_cast<Spark::PeerId>(leaderOrSelf->history()->peer->id.value);
-+		const auto msgId = static_cast<Spark::MsgId>(leaderOrSelf->id.bare);
-+		QJsonObject pluginContext;
-+		pluginContext.insert(QStringLiteral("account_id"), QString::number(accountId));
-+		pluginContext.insert(QStringLiteral("peer_id"), QString::number(peerId));
-+		pluginContext.insert(QStringLiteral("msg_id"), QString::number(msgId));
-+		for (const auto &action : Spark::Plugins::PythonEngine::instance().cachedMenuItems(accountId)) {
-+			if (action.menuType == QStringLiteral("MESSAGE_CONTEXT_MENU")) {
-+				_menu->addAction(action.text, crl::guard(this, [action, pluginContext] {
-+					Spark::Plugins::PythonEngine::instance().requestMenu(action, pluginContext);
-+				}));
-+			}
-+		}
-+		_menu->addAction(QStringLiteral("View Edit && Delete History"),
-+			crl::guard(this, [accountId, peerId, msgId] {
-+				Spark::host(accountId).showRevisionsBox(peerId, msgId);
-+			}));
-+		const auto media = leaderOrSelf->media();
-+		const auto document = media ? media->document() : nullptr;
-+		if (document && document->isVoiceMessage()) {
-+			const auto path = document->filepath(true);
-+			if (!path.isEmpty()) {
-+				_menu->addAction(QStringLiteral("Transcribe locally with Whisper"),
-+					crl::guard(this, [this, accountId, path] {
-+						Spark::Ui::ShowLocalTranscription(window(), accountId, path);
-+					}));
-+			}
-+		}
++	if (const auto sparkTarget = _dragStateItem ? _dragStateItem : leaderOrSelf
++		; sparkTarget && !selectedState.count) {
++		Spark::Ui::AddSparkMessageContextActions(
++			_menu,
++			_controller,
++			sparkTarget);
 +	}
  	if (!_menu->empty() && rateTranscriptionItem) {
  		_menu->insertAction(0, base::make_unique_q<Menu::RateTranscribe>(
@@ -1117,19 +2678,20 @@ index 95220ab..f074686 100644
  	[[nodiscard]] static std::unique_ptr<Data::Media> CreateMedia(
  		not_null<HistoryItem*> item,
 diff --git a/Telegram/SourceFiles/history/history_widget.cpp b/Telegram/SourceFiles/history/history_widget.cpp
-index a269716..a3f6d5a 100644
+index a269716..1f146d1 100644
 --- a/Telegram/SourceFiles/history/history_widget.cpp
 +++ b/Telegram/SourceFiles/history/history_widget.cpp
-@@ -211,6 +211,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
+@@ -211,6 +211,9 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
  #include "support/support_autocomplete.h"
  #include "support/support_helper.h"
  #include "support/support_preload.h"
 +#include "spark/spark_host_adapter.h"
++#include "spark/spark_settings.h"
 +#include "spark/ui/command_palette_box.h"
  #include "tgw/tgw_scroll.h"
  #include "dialogs/dialogs_key.h"
  #include "calls/calls_instance.h"
-@@ -379,6 +381,15 @@ HistoryWidget::HistoryWidget(
+@@ -379,6 +382,23 @@ HistoryWidget::HistoryWidget(
  		return _list && _list->itemTop(view) >= 0;
  	}))
  , _topShadow(this) {
@@ -1141,11 +2703,151 @@ index a269716..a3f6d5a 100644
 +	// The Spark shortcuts must be reachable from the window that hosts them;
 +	// the call is idempotent per window.
 +	Spark::Ui::registerSparkHotkeys(controller->widget());
++	Spark::SparkSettings::changes(
++	) | rpl::filter([](const QString &key) {
++		return key == u"streamerMode"_q;
++	}) | rpl::on_next([=] {
++		crl::on_main(this, [=] {
++			updateAiButtonVisibility();
++		});
++	}, lifetime());
 +
  	setAcceptDrops(true);
  	setVisualTabOrder(true);
  
-@@ -6868,6 +6879,25 @@ void HistoryWidget::insertTextAtCursor(const QString &text) {
+@@ -2552,9 +2572,9 @@ void HistoryWidget::migrateFieldToRichEditor() {
+ }
+ 
+ void HistoryWidget::fileChosen(ChatHelpers::FileChosen &&data) {
+-	controller()->hideLayer(anim::type::normal);
+ 	if (const auto info = data.document->sticker()
+ 		; info && info->setType == Data::StickersType::Emoji) {
++		controller()->hideLayer(anim::type::normal);
+ 		if (data.document->isPremiumEmoji()
+ 			&& !session().premium()
+ 			&& (!_peer
+@@ -2567,6 +2587,7 @@ void HistoryWidget::fileChosen(ChatHelpers::FileChosen &&data) {
+ 		}
+ 	} else if (_history) {
+ 		if (data.needsCaption) {
++			controller()->hideLayer(anim::type::normal);
+ 			const auto document = data.document;
+ 			const auto from = data.messageSendingFrom;
+ 			Ui::SendGifWithCaption(
+@@ -2596,6 +2617,40 @@ void HistoryWidget::fileChosen(ChatHelpers::FileChosen &&data) {
+ 				}));
+ 			return;
+ 		}
++		if (Spark::SparkSettings::confirmStickerGifSend()
++			&& (data.document->sticker()
++				|| data.document->isAnimation()
++				|| data.document->isGifv())) {
++			const auto isSticker = (data.document->sticker() != nullptr);
++			const auto document = data.document;
++			const auto options = data.options;
++			const auto from = data.messageSendingFrom;
++			auto caption = base::take(data.caption);
++			controller()->show(Ui::MakeConfirmBox({
++				.text = isSticker
++					? u"Send this sticker?"_q
++					: u"Send this GIF?"_q,
++				.confirmed = crl::guard(
++					this,
++					[=, caption = std::move(caption)](Fn<void()> close) {
++						close();
++						if (!_history) {
++							return;
++						}
++						controller()->sendingAnimation().appendSending(from);
++						auto messageToSend = Api::MessageToSend(
++							prepareSendAction(options));
++						messageToSend.textWithTags = caption;
++						sendExistingDocument(
++							document,
++							std::move(messageToSend),
++							from.localId);
++					}),
++				.confirmText = u"Send"_q,
++			}), Ui::LayerOption::CloseOther);
++			return;
++		}
++		controller()->hideLayer(anim::type::normal);
+ 		controller()->sendingAnimation().appendSending(
+ 			data.messageSendingFrom);
+ 		const auto localId = data.messageSendingFrom.localId;
+@@ -2606,6 +2661,8 @@ void HistoryWidget::fileChosen(ChatHelpers::FileChosen &&data) {
+ 			data.document,
+ 			std::move(messageToSend),
+ 			localId);
++	} else {
++		controller()->hideLayer(anim::type::normal);
+ 	}
+ }
+ 
+@@ -5592,46 +5649,25 @@ void HistoryWidget::setupSendMenu(
+ }
+ 
+ void HistoryWidget::showAiComposeBox() {
+-	const auto text = prepareTextForEditMsg();
+-	if (text.text.isEmpty()) {
++	if (!_history) {
+ 		return;
+ 	}
+-	auto send = Fn<void(TextWithEntities &&, Api::SendOptions, Fn<void()>)>(
+-		nullptr);
+-	auto setupMenu = Fn<void(
+-		not_null<Ui::RpWidget*>,
+-		Fn<void(Api::SendOptions)>)>(nullptr);
+-	if (_list && canSendAiComposeDirect()) {
+-		send = crl::guard(_list, [=](
+-				TextWithEntities result,
+-				Api::SendOptions options,
+-				Fn<void()> done) {
+-			sendWithTextOverride(std::move(result), options, std::move(done));
+-		});
+-		setupMenu = crl::guard(_list, [=](
+-				not_null<Ui::RpWidget*> button,
+-				Fn<void(Api::SendOptions)> sendCallback) {
+-			setupSendMenu(
+-				button,
+-				SendMenu::DefaultCallback(
+-					controller()->uiShow(),
+-					sendCallback));
+-		});
+-	}
+-	HistoryView::Controls::ShowComposeAiBox(controller()->uiShow(), {
+-		.session = &session(),
+-		.text = text,
+-		.chatStyle = _fieldChatStyle,
+-		.apply = crl::guard(this, [=](const TextWithEntities &result) {
+-			const auto action = Ui::InputField::HistoryAction::NewEntry;
+-			setFieldText({
+-				result.text,
+-				TextUtilities::ConvertEntitiesToTextTags(result.entities),
+-			}, TextUpdateEvent::SaveDraft, action);
++	const auto peerId = static_cast<Spark::PeerId>(_history->peer->id.value);
++	Spark::Ui::ShowSparkComposerAiMenu(
++		controller(),
++		_aiButton,
++		crl::guard(this, [this] {
++			return _field->getLastText();
+ 		}),
+-		.send = std::move(send),
+-		.setupMenu = std::move(setupMenu),
+-	});
++		crl::guard(this, [this](QString text) {
++			setFieldText(
++				{ std::move(text), TextWithTags::Tags() },
++				TextUpdateEvent::SaveDraft,
++				Ui::InputField::HistoryAction::NewEntry);
++			_field->setFocusFast();
++		}),
++		peerId,
++		Spark::kNoTopic);
+ }
+ 
+ void HistoryWidget::triggerAiApplyInPlace() {
+@@ -6868,6 +6904,25 @@ void HistoryWidget::insertTextAtCursor(const QString &text) {
  	Menu::InsertTextAtCursor(_field, text);
  }
  
@@ -1171,7 +2873,61 @@ index a269716..a3f6d5a 100644
  bool HistoryWidget::eventFilter(QObject *obj, QEvent *e) {
  	if (e->type() == QEvent::KeyPress) {
  		const auto k = static_cast<QKeyEvent*>(e);
-@@ -11865,6 +11895,11 @@ void HistoryWidget::synteticScrollToY(int y) {
+@@ -7501,7 +7556,8 @@ bool HistoryWidget::hideExtraButtons() const {
+ bool HistoryWidget::hasEnoughLinesForAi() const {
+ 	return _history
+ 		&& !_voiceRecordBar->isActive()
+-		&& Ui::HasEnoughLinesForAi(&session(), _field);
++		&& !Spark::SparkSettings::streamerMode()
++		&& !_field->getLastText().trimmed().isEmpty();
+ }
+ 
+ bool HistoryWidget::hasEnoughLinesForExpand() const {
+@@ -7526,8 +7582,9 @@ void HistoryWidget::updateAiButtonVisibility() {
+ 	}
+ 	const auto shown = !hidden;
+ 	_aiButton->setVisible(shown);
++	updateFieldSize();
+ 	if (shown) {
+-		updateAiButtonGeometry();
++		_aiButton->raise();
+ 	}
+ 	if (_aiTooltipManager) {
+ 		_aiTooltipManager->updateVisibility(shown);
+@@ -7620,9 +7677,6 @@ void HistoryWidget::updateAiButtonGeometry() {
+ 	if (_aiButton->isHidden()) {
+ 		return;
+ 	}
+-	const auto x = _attachToggle->x() - st::historyAiComposeButtonPosition.x();
+-	const auto y = _field->y() + st::historyAiComposeButtonPosition.y();
+-	_aiButton->move(x, y);
+ 	if (_aiTooltipManager) {
+ 		_aiTooltipManager->updateGeometry();
+ 	}
+@@ -7702,6 +7756,12 @@ void HistoryWidget::moveFieldControls() {
+ 	_tabbedSelectorToggle->moveToRight(right, buttonsBottom);
+ 	_botKeyboardHide->moveToRight(right, buttonsBottom);
+ 	right += _botKeyboardHide->width();
++	if (!_aiButton->isHidden()) {
++		const auto aiTop = buttonsBottom
++			+ (_attachToggle->height() - _aiButton->height()) / 2;
++		_aiButton->moveToRight(right, aiTop);
++		right += _aiButton->width();
++	}
+ 	_botKeyboardShow->moveToRight(right, buttonsBottom);
+ 	_botCommandStart->moveToRight(right, buttonsBottom);
+ 	if (_silent) {
+@@ -7795,6 +7855,9 @@ void HistoryWidget::updateFieldSize() {
+ 	if (_ttlInfo && _ttlInfo->isVisible()) {
+ 		fieldWidth -= _ttlInfo->width();
+ 	}
++	if (!_aiButton->isHidden()) {
++		fieldWidth -= _aiButton->width();
++	}
+ 
+ 	if (_fieldDisabled) {
+ 		_fieldDisabled->resize(width(), st::historySendSize.height());
+@@ -11865,6 +11928,11 @@ void HistoryWidget::synteticScrollToY(int y) {
  }
  
  HistoryWidget::~HistoryWidget() {
@@ -1200,19 +2956,22 @@ index e192086..eb9a46c 100644
  	bool eventFilter(QObject *obj, QEvent *e) override;
  
 diff --git a/Telegram/SourceFiles/history/view/controls/history_view_compose_controls.cpp b/Telegram/SourceFiles/history/view/controls/history_view_compose_controls.cpp
-index c2b3044..edd0cc0 100644
+index c2b3044..595358f 100644
 --- a/Telegram/SourceFiles/history/view/controls/history_view_compose_controls.cpp
 +++ b/Telegram/SourceFiles/history/view/controls/history_view_compose_controls.cpp
-@@ -7,6 +7,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
+@@ -7,6 +7,11 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
  */
  #include "history/view/controls/history_view_compose_controls.h"
  
 +#include "spark/spark_host_adapter.h"
++#include "spark/spark_settings.h"
++#include "spark/ui/command_palette_box.h"
++#include "window/window_controller.h"
 +
  #include "history/view/controls/history_view_bot_menu_button.h"
  
  #include "base/call_delayed.h"
-@@ -1438,6 +1440,13 @@ ComposeControls::ComposeControls(
+@@ -1438,6 +1443,21 @@ ComposeControls::ComposeControls(
  		}, _wrap->lifetime());
  	}
  	init();
@@ -1223,10 +2982,18 @@ index c2b3044..edd0cc0 100644
 +			saveFieldToHistoryLocalDraft();
 +		}));
 +	}
++	Spark::SparkSettings::changes(
++	) | rpl::filter([](const QString &key) {
++		return key == u"streamerMode"_q;
++	}) | rpl::on_next([=] {
++		crl::on_main(_wrap.get(), [=] {
++			updateAiButtonVisibility();
++		});
++	}, _wrap->lifetime());
  
  	session().data().botCommandsChanges(
  	) | rpl::filter([=](not_null<PeerData*> peer) {
-@@ -1463,6 +1472,7 @@ rpl::producer<> ComposeControls::botKeyboardToggleClicks() const {
+@@ -1463,6 +1483,7 @@ rpl::producer<> ComposeControls::botKeyboardToggleClicks() const {
  }
  
  ComposeControls::~ComposeControls() {
@@ -1234,8 +3001,249 @@ index c2b3044..edd0cc0 100644
  	saveFieldToHistoryLocalDraft();
  	unregisterDraftSources();
  	setTabbedPanel(nullptr);
+@@ -4074,6 +4095,23 @@ void ComposeControls::initTabbedSelector() {
+ 						.caption = std::move(caption),
+ 					});
+ 				}));
++		} else if (Spark::SparkSettings::confirmStickerGifSend()
++			&& (data.document->sticker()
++				|| data.document->isAnimation()
++				|| data.document->isGifv())) {
++			const auto isSticker = (data.document->sticker() != nullptr);
++			_show->show(Ui::MakeConfirmBox({
++				.text = isSticker
++					? u"Send this sticker?"_q
++					: u"Send this GIF?"_q,
++				.confirmed = crl::guard(
++					_wrap.get(),
++					[this, chosen = std::move(data)](Fn<void()> close) mutable {
++						close();
++						_fileChosen.fire(std::move(chosen));
++					}),
++				.confirmText = u"Send"_q,
++			}));
+ 		} else {
+ 			_fileChosen.fire(std::move(data));
+ 		}
+@@ -5067,6 +5105,7 @@ void ComposeControls::updateControlsGeometry(QSize size) {
+ 		- (_tabbedSelectorToggle->isHidden()
+ 			? 0
+ 			: _tabbedSelectorToggle->width())
++		- (_aiButton->isHidden() ? 0 : _aiButton->width())
+ 		- (_likeShown ? _like->width() : 0)
+ 		- (_botCommandShown ? _botCommandStart->width() : 0)
+ 		- ((_silent && !_silent->isHidden()) ? _silent->width() : 0)
+@@ -5155,6 +5194,12 @@ void ComposeControls::updateControlsGeometry(QSize size) {
+ 	if (!_tabbedSelectorToggle->isHidden()) {
+ 		right += _tabbedSelectorToggle->width();
+ 	}
++	if (!_aiButton->isHidden()) {
++		const auto aiTop = buttonsTop
++			+ (_st.attach.height - _aiButton->height()) / 2;
++		_aiButton->moveToRight(right, aiTop);
++		right += _aiButton->width();
++	}
+ 	if (_like) {
+ 		using Type = Controls::WriteRestrictionType;
+ 		if (_writeRestriction.current().type == Type::PremiumRequired) {
+@@ -5279,8 +5324,9 @@ void ComposeControls::updateAiButtonVisibility() {
+ 	}
+ 	const auto shown = !hidden;
+ 	_aiButton->setVisible(shown);
++	updateControlsGeometry(_wrap->size());
+ 	if (shown) {
+-		updateAiButtonGeometry();
++		_aiButton->raise();
+ 	}
+ 	if (_aiTooltipManager) {
+ 		_aiTooltipManager->updateVisibility(shown);
+@@ -5359,10 +5405,6 @@ void ComposeControls::updateAiButtonGeometry() {
+ 	if (_aiButton->isHidden()) {
+ 		return;
+ 	}
+-	const auto anchorLeft = _attachToggle ? _attachToggle->x() : _field->x();
+-	const auto x = anchorLeft - st::historyAiComposeButtonPosition.x();
+-	const auto y = _field->y() + st::historyAiComposeButtonPosition.y();
+-	_aiButton->move(x, y);
+ 	if (_aiTooltipManager) {
+ 		_aiTooltipManager->updateGeometry();
+ 	}
+@@ -5412,41 +5454,37 @@ bool ComposeControls::updateLikeShown() {
+ }
+ 
+ void ComposeControls::showAiComposeBox() {
+-	const auto text = prepareTextForEditMsg();
+-	if (text.text.isEmpty()) {
++	if (!_history) {
+ 		return;
+ 	}
+-	auto send = Fn<void(TextWithEntities, Api::SendOptions, Fn<void()>)>();
+-	auto setupMenu = Fn<void(
+-		not_null<Ui::RpWidget*>,
+-		Fn<void(Api::SendOptions)>)>();
+-	if (canSendAiComposeDirect() && _sendWithText) {
+-		send = crl::guard(_wrap.get(), [=](
+-				TextWithEntities result,
+-				Api::SendOptions options,
+-				Fn<void()> done) {
+-			_sendWithText(std::move(result), options, std::move(done));
+-		});
+-		setupMenu = crl::guard(_wrap.get(), [=](
+-				not_null<Ui::RpWidget*> button,
+-				Fn<void(Api::SendOptions)> sendCallback) {
+-			setupSendMenu(button, sendCallback);
+-		});
++	const auto controller = _regularWindow
++		? _regularWindow
++		: (Core::App().findWindow(_wrap.get())
++			? Core::App().findWindow(_wrap.get())->sessionController()
++			: nullptr);
++	if (!controller) {
++		return;
+ 	}
+-	Controls::ShowComposeAiBox(_show, {
+-		.session = _session,
+-		.text = text,
+-		.chatStyle = _chatStyle,
+-		.apply = crl::guard(_wrap.get(), [=](TextWithEntities result) {
+-			const auto action = Ui::InputField::HistoryAction::NewEntry;
+-			setFieldText({
+-				result.text,
+-				TextUtilities::ConvertEntitiesToTextTags(result.entities),
+-			}, TextUpdateEvent::SaveDraft, action);
++	const auto peerId = static_cast<Spark::PeerId>(_history->peer->id.value);
++	const auto topicRootId = _topicRootId
++		? static_cast<Spark::TopicRootId>(_topicRootId.bare)
++		: Spark::kNoTopic;
++	Spark::Ui::ShowSparkComposerAiMenu(
++		controller,
++		_aiButton,
++		crl::guard(_wrap.get(), [this] {
++			return _field->getLastText();
+ 		}),
+-		.send = std::move(send),
+-		.setupMenu = std::move(setupMenu),
+-	});
++		crl::guard(_wrap.get(), [this](QString text) {
++			setFieldText(
++				{ std::move(text), TextWithTags::Tags() },
++				TextUpdateEvent::SaveDraft,
++				Ui::InputField::HistoryAction::NewEntry);
++			saveFieldToHistoryLocalDraft();
++			_field->setFocusFast();
++		}),
++		peerId,
++		topicRootId);
+ }
+ 
+ void ComposeControls::triggerAiApplyInPlace() {
+@@ -5479,9 +5517,14 @@ bool ComposeControls::canSendAiComposeDirect() const {
+ }
+ 
+ bool ComposeControls::hasEnoughLinesForAi() const {
++	const auto hasController = _regularWindow
++		|| (Core::App().findWindow(_wrap.get())
++			&& Core::App().findWindow(_wrap.get())->sessionController());
+ 	return _history
++		&& hasController
+ 		&& !_recording.current()
+-		&& Ui::HasEnoughLinesForAi(&session(), _field);
++		&& !Spark::SparkSettings::streamerMode()
++		&& !_field->getLastText().trimmed().isEmpty();
+ }
+ 
+ bool ComposeControls::hasEnoughLinesForExpand() const {
+diff --git a/Telegram/SourceFiles/history/view/history_view_bottom_info.cpp b/Telegram/SourceFiles/history/view/history_view_bottom_info.cpp
+index 76ba89e..195d1d2 100644
+--- a/Telegram/SourceFiles/history/view/history_view_bottom_info.cpp
++++ b/Telegram/SourceFiles/history/view/history_view_bottom_info.cpp
+@@ -36,9 +36,14 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
+ #include "styles/style_chat.h"
+ #include "styles/style_credits.h"
+ 
++#include "spark/spark_settings.h"
++#include "spark/spark_types.h"
++
+ namespace HistoryView {
+ namespace {
+ 
++constexpr auto kSparkDeletedFlag = static_cast<BottomInfo::Data::Flag>(0x8000);
++
+ [[nodiscard]] QString SchedulePeriodText(TimeId period) {
+ 	struct Entry {
+ 		TimeId period = 0;
+@@ -152,6 +157,7 @@ int BottomInfo::firstLineWidth() const {
+ 
+ bool BottomInfo::isWide() const {
+ 	return (_data.flags & Data::Flag::Edited)
++		|| (_data.flags & kSparkDeletedFlag)
+ 		|| _data.scheduleRepeatPeriod
+ 		|| !_data.author.isEmpty()
+ 		|| !_views.isEmpty()
+@@ -505,12 +511,18 @@ void BottomInfo::layoutDateText() {
+ 		: QString();
+ 	const auto author = _data.author;
+ 	const auto prefix = !author.isEmpty() ? u", "_q : QString();
+-	const auto date = editedPrimary
++	const auto baseDate = editedPrimary
+ 		? FormatEditedDate(_data.date, _data.editedDate)
+ 		: edited + ((_data.flags
+ 			& (Data::Flag::ForwardedDate | Data::Flag::FullDate))
+ 		? Ui::FormatDateTimeSavedFrom(_data.date)
+ 		: QLocale().toString(_data.date.time(), QLocale::ShortFormat));
++	const auto sparkDeletedPrefix = (_data.flags & kSparkDeletedFlag)
++		? ((editedPrimary || !edited.isEmpty())
++			? u"deleted · "_q
++			: u"deleted "_q)
++		: QString();
++	const auto date = sparkDeletedPrefix + baseDate;
+ 	const auto afterAuthor = prefix + date;
+ 	const auto afterAuthorWidth = st::msgDateFont->width(afterAuthor);
+ 	const auto authorWidth = st::msgDateFont->width(author);
+@@ -679,6 +691,12 @@ BottomInfo::Data BottomInfoDataFromMessage(not_null<Message*> message) {
+ 	if (item->isSponsored()) {
+ 		result.flags |= Flag::Sponsored;
+ 	}
++	if (item->isSparkDeleted()
++		&& !Spark::SparkSettings::streamerMode()
++		&& (Spark::SparkSettings::deletedIndicator()
++			!= Spark::DeletedIndicator::DimmedBubble)) {
++		result.flags |= kSparkDeletedFlag;
++	}
+ 	if (item->isPinned() && message->context() != Context::Pinned) {
+ 		result.flags |= Flag::Pinned;
+ 	}
+diff --git a/Telegram/SourceFiles/history/view/history_view_context_menu.cpp b/Telegram/SourceFiles/history/view/history_view_context_menu.cpp
+index 5e6d2e1..923924f 100644
+--- a/Telegram/SourceFiles/history/view/history_view_context_menu.cpp
++++ b/Telegram/SourceFiles/history/view/history_view_context_menu.cpp
+@@ -114,6 +114,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
+ #include "spellcheck/spellcheck_types.h"
+ #include "tgw/tgw_log_box.h"
+ #include "tgw/tgw_selection.h"
++#include "spark/ui/command_palette_box.h"
+ #include "apiwrap.h"
+ #include "styles/style_chat.h"
+ #include "styles/style_chat_helpers.h"
+@@ -1960,6 +1961,16 @@ void FillContextMenuItems(
+ 				item,
+ 				list->controller());
+ 		}
++		if (item
++			&& !request.overSelection
++			&& request.selectedItems.empty()) {
++			if (const auto controller = list->controllerOrNull()) {
++				Spark::Ui::AddSparkMessageContextActions(
++					result,
++					controller,
++					item);
++			}
++		}
+ 	}
+ }
+ 
 diff --git a/Telegram/SourceFiles/history/view/history_view_element.cpp b/Telegram/SourceFiles/history/view/history_view_element.cpp
-index c708665..960e844 100644
+index c708665..e846e14 100644
 --- a/Telegram/SourceFiles/history/view/history_view_element.cpp
 +++ b/Telegram/SourceFiles/history/view/history_view_element.cpp
 @@ -79,6 +79,11 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
@@ -1250,55 +3258,22 @@ index c708665..960e844 100644
  namespace HistoryView {
  namespace {
  
-@@ -1431,6 +1436,28 @@ void Element::paintHighlight(
- 		Painter &p,
- 		const PaintContext &context,
- 		int geometryHeight) const {
-+// Spark BEGIN: element-deleted-indicator
-+	// Spark A.2: trash badge + dimmed bubble for locally deleted messages.
-+	if (const auto sparkItem = data(); sparkItem && sparkItem->isSparkDeleted()) {
-+		const auto indicator = Spark::SparkSettings::deletedIndicator();
-+		const auto opacity = Spark::SparkSettings::deletedBubbleOpacity();
-+		p.save();
-+		if (indicator != Spark::DeletedIndicator::TrashBadge) {
-+			p.setOpacity(opacity);
-+		}
-+		if (indicator != Spark::DeletedIndicator::DimmedBubble) {
-+			p.setOpacity(1.0);
-+			p.setBrush(QColor(0, 0, 0, 170));
-+			p.setPen(Qt::NoPen);
-+			const QRect badge(width() - 20, 4, 16, 16);
-+			p.drawRoundedRect(badge, 3, 3);
-+			p.setPen(QColor(255, 255, 255));
-+			p.drawText(badge, Qt::AlignCenter, QStringLiteral("×"));
-+		}
-+		p.restore();
+@@ -2986,6 +2991,10 @@ void Element::setupReactions(Element *replacing) {
+ }
+ 
+ void Element::refreshReactions() {
++	if (Spark::SparkSettings::hideMessageReactions()) {
++		setReactions(nullptr);
++		return;
 +	}
-+// Spark END: element-deleted-indicator
-+
- 	if (context.highlight.opacity == 0.) {
- 		return;
- 	}
+ 	using namespace Reactions;
+ 	auto reactionsData = InlineListDataFromMessage(this);
+ 	if (reactionsData.reactions.empty()
 diff --git a/Telegram/SourceFiles/history/view/history_view_list_widget.cpp b/Telegram/SourceFiles/history/view/history_view_list_widget.cpp
-index c0e8d04..898ad73 100644
+index c0e8d04..72fe6dc 100644
 --- a/Telegram/SourceFiles/history/view/history_view_list_widget.cpp
 +++ b/Telegram/SourceFiles/history/view/history_view_list_widget.cpp
-@@ -110,6 +110,14 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
- #include <QtWidgets/QApplication>
- #include <QtCore/QMimeData>
- 
-+// Spark includes
-+#include "spark/spark_host.h"
-+#include "spark/spark_types.h"
-+#include "spark/spark_settings.h"
-+#include "spark/ui/command_palette_box.h"
-+#include "spark/plugins/spark_plugin_engine.h"
-+
-+
- namespace HistoryView {
- namespace {
- 
-@@ -4455,6 +4463,7 @@ void ListWidget::contextMenuEvent(QContextMenuEvent *e) {
+@@ -4455,6 +4455,7 @@ void ListWidget::contextMenuEvent(QContextMenuEvent *e) {
  }
  
  void ListWidget::showContextMenu(QContextMenuEvent *e, bool showFromTouch) {
@@ -1306,50 +3281,744 @@ index c0e8d04..898ad73 100644
  	if (!controllerOrNull()) {
  		// Every entry of this menu needs a window, like in the chat preview.
  		return;
-@@ -4604,6 +4613,43 @@ void ListWidget::showContextMenu(QContextMenuEvent *e, bool showFromTouch) {
+@@ -4604,6 +4605,7 @@ void ListWidget::showContextMenu(QContextMenuEvent *e, bool showFromTouch) {
  				_overState));
  
  	_menu = FillContextMenu(this, request);
-+// Spark BEGIN: list-widget-context-menu
-+	// Spark A.2: expose the archived edit/delete history for the message
-+	// under the cursor. `overItem` is the item showContextMenu() already
-+	// resolved; ListWidget has no `_element` member in this revision.
-+	if (overItem && !Spark::SparkSettings::streamerMode()) {
-+		const auto accountId = static_cast<Spark::AccountId>(overItem->history()->session().userId().bare);
-+		const auto peerId = static_cast<Spark::PeerId>(overItem->history()->peer->id.value);
-+		const auto msgId = static_cast<Spark::MsgId>(overItem->id.bare);
-+		QJsonObject pluginContext;
-+		pluginContext.insert(QStringLiteral("account_id"), QString::number(accountId));
-+		pluginContext.insert(QStringLiteral("peer_id"), QString::number(peerId));
-+		pluginContext.insert(QStringLiteral("msg_id"), QString::number(msgId));
-+		for (const auto &action : Spark::Plugins::PythonEngine::instance().cachedMenuItems(accountId)) {
-+			if (action.menuType == QStringLiteral("MESSAGE_CONTEXT_MENU")) {
-+				_menu->addAction(action.text, crl::guard(this, [action, pluginContext] {
-+					Spark::Plugins::PythonEngine::instance().requestMenu(action, pluginContext);
-+				}));
-+			}
-+		}
-+		_menu->addAction(QStringLiteral("View Edit && Delete History"),
-+			crl::guard(this, [accountId, peerId, msgId] {
-+				Spark::host(accountId).showRevisionsBox(peerId, msgId);
-+			}));
-+		const auto media = overItem->media();
-+		const auto document = media ? media->document() : nullptr;
-+		if (document && document->isVoiceMessage()) {
-+			const auto path = document->filepath(true);
-+			if (!path.isEmpty()) {
-+				_menu->addAction(QStringLiteral("Transcribe locally with Whisper"),
-+					crl::guard(this, [this, accountId, path] {
-+						Spark::Ui::ShowLocalTranscription(window(), accountId, path);
-+					}));
-+			}
-+		}
-+	}
-+// Spark END: list-widget-context-menu
 +
  	if (_menu->empty()) {
  		_menu = nullptr;
  		return;
+diff --git a/Telegram/SourceFiles/history/view/history_view_message.cpp b/Telegram/SourceFiles/history/view/history_view_message.cpp
+index 712d82a..60ac87c 100644
+--- a/Telegram/SourceFiles/history/view/history_view_message.cpp
++++ b/Telegram/SourceFiles/history/view/history_view_message.cpp
+@@ -72,6 +72,9 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
+ #include "styles/style_iv.h"
+ #include "styles/style_polls.h"
+ 
++#include "spark/spark_settings.h"
++#include "spark/spark_types.h"
++
+ namespace HistoryView {
+ namespace {
+ 
+@@ -1845,6 +1848,17 @@ void Message::draw(Painter &p, const PaintContext &context) const {
+ 		return;
+ 	}
+ 
++	const auto sparkDimDeleted = item
++		&& item->isSparkDeleted()
++		&& !Spark::SparkSettings::streamerMode()
++		&& (Spark::SparkSettings::deletedIndicator()
++			!= Spark::DeletedIndicator::TrashBadge);
++	const auto sparkSavedOpacity = p.opacity();
++	if (sparkDimDeleted) {
++		p.setOpacity(sparkSavedOpacity
++			* Spark::SparkSettings::deletedBubbleOpacity());
++	}
++
+ 	const auto entry = logEntryOriginal();
+ 	const auto check = factcheckBlock();
+ 	auto mediaDisplayed = media && media->isDisplayed();
+@@ -2307,6 +2321,9 @@ void Message::draw(Painter &p, const PaintContext &context) const {
+ 			}
+ 		}
+ 	}
++	if (sparkDimDeleted) {
++		p.setOpacity(sparkSavedOpacity);
++	}
+ 	if (gestureShift) {
+ 		p.translate(-gestureShift, 0);
+ 		if (context.reactionInfo && context.reactionInfo->effectPaint) {
+@@ -2395,7 +2412,8 @@ void Message::paintCommentsButton(
+ 	auto width = g.width();
+ 
+ 	if (_comments->ripple) {
+-		p.setOpacity(st::historyPollRippleOpacity);
++		const auto o = p.opacity();
++		p.setOpacity(o * st::historyPollRippleOpacity);
+ 		const auto colorOverride = &stm->msgWaveformInactive->c;
+ 		_comments->ripple->paint(
+ 			p,
+@@ -2406,7 +2424,7 @@ void Message::paintCommentsButton(
+ 		if (_comments->ripple->empty()) {
+ 			_comments->ripple.reset();
+ 		}
+-		p.setOpacity(1.);
++		p.setOpacity(o);
+ 	}
+ 
+ 	left += st::historyCommentsSkipLeft;
+diff --git a/Telegram/SourceFiles/history/view/history_view_top_bar_widget.cpp b/Telegram/SourceFiles/history/view/history_view_top_bar_widget.cpp
+index 3ce5d33..7b7ebc1 100644
+--- a/Telegram/SourceFiles/history/view/history_view_top_bar_widget.cpp
++++ b/Telegram/SourceFiles/history/view/history_view_top_bar_widget.cpp
+@@ -34,9 +34,11 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
+ #include "ui/effects/radial_animation.h"
+ #include "ui/boxes/report_box_graphics.h" // Ui::ReportReason
+ #include "ui/text/text.h"
++#include "ui/text/text_custom_emoji.h"
+ #include "ui/text/text_options.h"
+ #include "ui/painter.h"
+ #include "ui/unread_badge.h"
++#include "ui/unread_badge_paint.h"
+ #include "ui/unread_counter_format.h"
+ #include "ui/controls/button_context_menu.h"
+ #include "ui/ui_utility.h"
+@@ -66,6 +68,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
+ #include "support/support_helper.h"
+ #include "apiwrap.h"
+ #include "api/api_chat_participants.h"
++#include "spark/spark_settings.h"
+ #include "styles/style_window.h"
+ #include "styles/style_dialogs.h"
+ #include "styles/style_chat.h"
+@@ -84,6 +87,44 @@ constexpr auto kEmojiInteractionSeenDuration = 3 * crl::time(1000);
+ 		&& peer->canManageGroupCall();
+ }
+ 
++[[nodiscard]] int EstimateTitleBadgeWidth(not_null<PeerData*> peer) {
++	if (peer->isScam()) {
++		return st::dialogsScamSkip
++			+ Ui::TextBadgeSize(Ui::TextBadgeType::Scam).width();
++	} else if (peer->isFake()) {
++		return st::dialogsScamSkip
++			+ Ui::TextBadgeSize(Ui::TextBadgeType::Fake).width();
++	} else if (peer->isMonoforum()) {
++		return st::dialogsScamSkip
++			+ Ui::TextBadgeSize(Ui::TextBadgeType::Direct).width();
++	}
++	const auto verifyCheck = peer->isVerified();
++	const auto premiumMark = peer->session().premiumBadgesShown();
++	const auto emojiStatus = premiumMark
++		&& peer->emojiStatusId()
++		&& (peer->isPremium() || peer->isChannel())
++		&& !peer->hideEmojiStatus();
++	const auto premiumStar = premiumMark
++		&& !emojiStatus
++		&& peer->isPremium();
++	const auto paintVerify = verifyCheck;
++	const auto paintEmoji = emojiStatus;
++	const auto paintStar = premiumStar && !paintVerify;
++	auto result = 0;
++	if (paintEmoji) {
++		const auto size = st::emojiSize;
++		const auto emoji = Ui::Text::AdjustCustomEmojiSize(size);
++		const auto skip = (size - emoji) / 2;
++		result += st::dialogsPremiumIcon.icon.width() - 4 * skip;
++	}
++	if (paintVerify) {
++		result += st::dialogsVerifiedIcon.width();
++	} else if (paintStar) {
++		result += st::dialogsPremiumIcon.icon.width();
++	}
++	return result;
++}
++
+ QString TopBarNameText(
+ 		not_null<PeerData*> peer,
+ 		const Dialogs::EntryState &state) {
+@@ -143,6 +184,16 @@ TopBarWidget::TopBarWidget(
+ 		refreshLang();
+ 	}, lifetime());
+ 
++	Spark::SparkSettings::changes(
++	) | rpl::filter([](const QString &key) {
++		return (key == u"centerChatTitle"_q);
++	}) | rpl::on_next([=] {
++		crl::on_main(this, [=] {
++			updateMembersShowArea();
++			update();
++		});
++	}, lifetime());
++
+ 	_forward->setClickedCallback([=] { _forwardSelection.fire({}); });
+ 	_forward->setWidthChangedCallback([=] { updateControlsGeometry(); });
+ 	_sendNow->setClickedCallback([=] { _sendNowSelection.fire({}); });
+@@ -573,6 +624,7 @@ void TopBarWidget::paintTopBar(Painter &p) {
+ 		return;
+ 	}
+ 
++	const auto centerTitle = Spark::SparkSettings::centerChatTitle();
+ 	const auto now = crl::now();
+ 	const auto peer = _activeChat.key.owningHistory()
+ 		? _activeChat.key.owningHistory()->peer.get()
+@@ -582,9 +634,15 @@ void TopBarWidget::paintTopBar(Painter &p) {
+ 	const auto namePeer = titleNamePeer();
+ 	if (topic && _activeChat.section == Section::Replies) {
+ 		p.setPen(st::dialogsNameFg);
++		const auto titleWidth = std::min(
++			topic->chatListNameText().maxWidth(),
++			namewidth);
++		const auto titleLeft = centerTitle
++			? (nameleft + std::max(0, (namewidth - titleWidth) / 2))
++			: nameleft;
+ 		topic->chatListNameText().drawElided(
+ 			p,
+-			nameleft,
++			titleLeft,
+ 			nametop,
+ 			namewidth);
+ 
+@@ -599,7 +657,17 @@ void TopBarWidget::paintTopBar(Painter &p) {
+ 				st::historyStatusFgTyping,
+ 				now)) {
+ 			p.setPen(st::historyStatusFg);
+-			p.drawTextLeft(nameleft, statustop, width(), _customTitleText);
++			const auto subWidth = st::dialogsTextFont->width(_customTitleText);
++			const auto subLeft = centerTitle
++				? (nameleft + std::max(0, (namewidth - std::min(subWidth, namewidth)) / 2))
++				: nameleft;
++			p.drawTextLeft(
++				subLeft,
++				statustop,
++				width(),
++				(subWidth > namewidth)
++					? st::dialogsTextFont->elided(_customTitleText, namewidth)
++					: _customTitleText);
+ 		}
+ 	} else if (folder
+ 		|| (peer
+@@ -632,11 +700,14 @@ void TopBarWidget::paintTopBar(Painter &p) {
+ 			if (namewidth < textWidth) {
+ 				text = st::historySavedFont->elided(text, namewidth);
+ 			}
++			const auto titleLeft = centerTitle
++				? (nameleft + std::max(0, (namewidth - std::min(textWidth, namewidth)) / 2))
++				: nameleft;
+ 			p.setOpacity(opacity);
+ 			p.setPen(st::dialogsNameFg);
+ 			p.setFont(st::historySavedFont);
+ 			p.drawTextLeft(
+-				nameleft,
++				titleLeft,
+ 				(height() - st::historySavedFont->height) / 2,
+ 				width(),
+ 				text);
+@@ -645,11 +716,18 @@ void TopBarWidget::paintTopBar(Painter &p) {
+ 	} else if (_activeChat.section == Section::Replies) {
+ 		p.setPen(st::dialogsNameFg);
+ 		p.setFont(st::semiboldFont);
++		const auto text = tr::lng_manage_discussion_group(tr::now);
++		const auto textWidth = st::semiboldFont->width(text);
++		const auto titleLeft = centerTitle
++			? (nameleft + std::max(0, (namewidth - std::min(textWidth, namewidth)) / 2))
++			: nameleft;
+ 		p.drawTextLeft(
+-			nameleft,
++			titleLeft,
+ 			nametop,
+ 			width(),
+-			tr::lng_manage_discussion_group(tr::now));
++			(textWidth > namewidth)
++				? st::semiboldFont->elided(text, namewidth)
++				: text);
+ 
+ 		p.setFont(st::dialogsTextFont);
+ 		if (!paintConnectingState(p, statusleft, statustop, width())
+@@ -671,14 +749,26 @@ void TopBarWidget::paintTopBar(Painter &p) {
+ 				TopBarNameText(namePeer, _activeChat),
+ 				Ui::NameTextOptions());
+ 		}
+-		if (const auto info = namePeer->botVerifyDetails()) {
+-			if (!_titleBadge.ready(info)) {
+-				_titleBadge.set(
+-					info,
+-					namePeer->owner().customEmojiManager().factory(
+-						Data::CustomEmojiSizeTag::Isolated),
+-					[=] { update(); });
+-			}
++		const auto info = namePeer->botVerifyDetails();
++		if (info && !_titleBadge.ready(info)) {
++			_titleBadge.set(
++				info,
++				namePeer->owner().customEmojiManager().factory(
++					Data::CustomEmojiSizeTag::Isolated),
++				[=] { update(); });
++		}
++		if (centerTitle) {
++			const auto botVerifySkip = (info && info->iconId)
++				? (st::emojiSize + st::dialogsChatTypeSkip)
++				: 0;
++			const auto totalWidth = botVerifySkip
++				+ _title.maxWidth()
++				+ EstimateTitleBadgeWidth(namePeer);
++			const auto shift = std::max(0, (namewidth - totalWidth) / 2);
++			nameleft += shift;
++			namewidth -= shift;
++		}
++		if (info) {
+ 			const auto position = QPoint{ nameleft, nametop };
+ 			const auto skip = _titleBadge.drawVerified(p, position, st::dialogsVerifiedColors);
+ 			nameleft += skip + st::dialogsChatTypeSkip;
+@@ -806,16 +896,31 @@ void TopBarWidget::paintStatus(
+ 		int outerWidth) {
+ 	using Section = Dialogs::EntryState::Section;
+ 	const auto section = _activeChat.section;
++	const auto center = Spark::SparkSettings::centerChatTitle();
+ 	if (section == Section::Replies || section == Section::SavedSublist) {
+ 		p.setPen(st::historyStatusFg);
+-		p.drawTextLeft(left, top, outerWidth, _customTitleText);
++		const auto textWidth = st::dialogsTextFont->width(_customTitleText);
++		const auto drawLeft = center
++			? (left + std::max(0, (availableWidth - std::min(textWidth, availableWidth)) / 2))
++			: left;
++		p.drawTextLeft(
++			drawLeft,
++			top,
++			outerWidth,
++			(textWidth > availableWidth)
++				? st::dialogsTextFont->elided(_customTitleText, availableWidth)
++				: _customTitleText);
+ 	} else {
+ 		p.setPen(_titlePeerTextOnline
+ 			? st::historyStatusFgActive
+ 			: st::historyStatusFg);
++		const auto textWidth = std::min(_titlePeerText.maxWidth(), availableWidth);
++		const auto drawLeft = center
++			? (left + std::max(0, (availableWidth - textWidth) / 2))
++			: left;
+ 		_titlePeerText.drawLeftElided(
+ 			p,
+-			left,
++			drawLeft,
+ 			top,
+ 			availableWidth,
+ 			outerWidth);
+@@ -827,6 +932,13 @@ QRect TopBarWidget::getMembersShowAreaGeometry() const {
+ 	int membersTextTop = st::topBarHeight - st::topBarArrowPadding.bottom() - st::dialogsTextFont->height;
+ 	int membersTextWidth = _titlePeerText.maxWidth();
+ 	int membersTextHeight = st::topBarHeight - membersTextTop;
++	if (Spark::SparkSettings::centerChatTitle()) {
++		const auto available = std::max(
++			0,
++			width() - _rightTaken - _leftTaken - st::topBarNameRightPadding);
++		membersTextWidth = std::min(membersTextWidth, available);
++		membersTextLeft += std::max(0, (available - membersTextWidth) / 2);
++	}
+ 
+ 	return myrtlrect(membersTextLeft, membersTextTop, membersTextWidth, membersTextHeight);
+ }
+diff --git a/Telegram/SourceFiles/history/view/media/history_view_similar_channels.cpp b/Telegram/SourceFiles/history/view/media/history_view_similar_channels.cpp
+index 3fd0843..25dd114 100644
+--- a/Telegram/SourceFiles/history/view/media/history_view_similar_channels.cpp
++++ b/Telegram/SourceFiles/history/view/media/history_view_similar_channels.cpp
+@@ -32,6 +32,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
+ #include "ui/dynamic_thumbnails.h"
+ #include "ui/painter.h"
+ #include "window/window_session_controller.h"
++#include "spark/spark_settings.h"
+ #include "styles/style_chat.h"
+ #include "styles/style_chat_style.h"
+ #include "styles/style_polls.h"
+@@ -136,7 +137,7 @@ void SimilarChannels::clickHandlerPressedChanged(
+ }
+ 
+ void SimilarChannels::draw(Painter &p, const PaintContext &context) const {
+-	if (!_toggled) {
++	if (!_toggled || Spark::SparkSettings::hideSimilarChannels()) {
+ 		return;
+ 	}
+ 	const auto large = Ui::BubbleCornerRounding::Large;
+@@ -484,6 +485,9 @@ TextState SimilarChannels::textState(
+ 		QPoint point,
+ 		StateRequest request) const {
+ 	auto result = TextState();
++	if (Spark::SparkSettings::hideSimilarChannels()) {
++		return result;
++	}
+ 	if (point.y() < 0 && !_empty) {
+ 		result.link = ensureToggleLink();
+ 		return result;
+@@ -520,6 +524,12 @@ QSize SimilarChannels::countOptimalSize() {
+ 
+ 	_channels.clear();
+ 	_moreThumbnails = {};
++	if (Spark::SparkSettings::hideSimilarChannels()) {
++		_empty = 1;
++		_moreThumbnailsValid = 0;
++		_toggled = 0;
++		return {};
++	}
+ 	const auto api = &channel->session().api();
+ 	api->chatParticipants().loadSimilarPeers(channel);
+ 	const auto premium = channel->session().premium();
+@@ -606,7 +616,7 @@ QSize SimilarChannels::countOptimalSize() {
+ }
+ 
+ QSize SimilarChannels::countCurrentSize(int newWidth) {
+-	if (!_toggled) {
++	if (!_toggled || Spark::SparkSettings::hideSimilarChannels()) {
+ 		return {};
+ 	}
+ 	_scrollMax = std::max(int(_fullWidth) - newWidth, 0);
+diff --git a/Telegram/SourceFiles/info/profile/info_profile_actions.cpp b/Telegram/SourceFiles/info/profile/info_profile_actions.cpp
+index 533ddfa..f27de08 100644
+--- a/Telegram/SourceFiles/info/profile/info_profile_actions.cpp
++++ b/Telegram/SourceFiles/info/profile/info_profile_actions.cpp
+@@ -82,6 +82,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
+ #include "ui/controls/userpic_button.h"
+ #include "ui/effects/credits_graphics.h"
+ #include "ui/effects/toggle_arrow.h"
++#include "ui/image/image_location.h"
+ #include "ui/painter.h"
+ #include "ui/rect.h"
+ #include "ui/ui_utility.h"
+@@ -105,6 +106,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
+ #include "window/window_peer_menu.h"
+ #include "window/window_separate_id.h"
+ #include "window/window_session_controller.h"
++#include "spark/spark_settings.h"
+ #include "styles/style_boxes.h"
+ #include "styles/style_channel_earn.h" // st::channelEarnCurrencyCommonMargins
+ #include "styles/style_chat_helpers.h"
+@@ -118,6 +120,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
+ #include <QtGui/QGuiApplication>
+ #include <QtGui/QClipboard>
+ 
++#include <atomic>
++
+ namespace Info {
+ namespace Profile {
+ namespace {
+@@ -125,6 +129,87 @@ namespace {
+ constexpr auto kDay = Data::WorkingInterval::kDay;
+ constexpr auto kPeerIdLinkIndex = uint16(1);
+ 
++[[nodiscard]] rpl::producer<std::pair<bool, bool>> SparkProfileFlagsValue() {
++	return rpl::producer<std::pair<bool, bool>>([](auto consumer) {
++		const auto current = [] {
++			return std::make_pair(
++				Spark::SparkSettings::showProfilePeerIdAndDc(),
++				Spark::SparkSettings::streamerMode());
++		};
++		consumer.put_next(current());
++		const auto alive = std::make_shared<std::atomic<bool>>(true);
++		auto lifetime = rpl::lifetime([alive] {
++			alive->store(false, std::memory_order_release);
++		});
++		Spark::SparkSettings::changes(
++		) | rpl::filter([](const QString &key) {
++			return (key == u"showProfilePeerIdAndDc"_q)
++				|| (key == u"streamerMode"_q);
++		}) | rpl::on_next([consumer, alive, current] {
++			crl::on_main([consumer, alive, current] {
++				if (alive->load(std::memory_order_acquire)) {
++					consumer.put_next(current());
++				}
++			});
++		}, lifetime);
++		return lifetime;
++	});
++}
++
++[[nodiscard]] QString DatacenterLabel(not_null<PeerData*> peer) {
++	const auto location = peer->userpicLocation();
++	const auto storage = std::get_if<StorageFileLocation>(
++		&location.file().data);
++	const auto dcId = (storage && storage->valid()) ? storage->dcId() : 0;
++	if (dcId <= 0) {
++		return QString();
++	}
++	switch (dcId) {
++	case 1: return u"DC1 (Miami)"_q;
++	case 2: return u"DC2 (Amsterdam)"_q;
++	case 3: return u"DC3 (Miami)"_q;
++	case 4: return u"DC4 (Amsterdam)"_q;
++	case 5: return u"DC5 (Singapore)"_q;
++	default: return u"DC%1"_q.arg(dcId);
++	}
++}
++
++[[nodiscard]] QString EstimateUserRegistrationDate(uint64 userId) {
++	struct IdMilestone {
++		uint64 maxId = 0;
++		const char *date = nullptr;
++	};
++	constexpr IdMilestone kMilestones[] = {
++		{ 1000000ULL, "~Aug 2013" },
++		{ 15000000ULL, "~Dec 2013" },
++		{ 35000000ULL, "~Mar 2014" },
++		{ 70000000ULL, "~Oct 2014" },
++		{ 120000000ULL, "~Apr 2015" },
++		{ 180000000ULL, "~Nov 2015" },
++		{ 250000000ULL, "~Jun 2016" },
++		{ 340000000ULL, "~Jan 2017" },
++		{ 450000000ULL, "~Sep 2017" },
++		{ 580000000ULL, "~Apr 2018" },
++		{ 750000000ULL, "~Nov 2018" },
++		{ 950000000ULL, "~Jun 2019" },
++		{ 1150000000ULL, "~Feb 2020" },
++		{ 1450000000ULL, "~Oct 2020" },
++		{ 1800000000ULL, "~May 2021" },
++		{ 2147483647ULL, "~Nov 2021" },
++		{ 5200000000ULL, "~Feb 2022" },
++		{ 5700000000ULL, "~Oct 2022" },
++		{ 6200000000ULL, "~May 2023" },
++		{ 6800000000ULL, "~Jan 2024" },
++		{ 7500000000ULL, "~Oct 2024" },
++	};
++	for (const auto &m : kMilestones) {
++		if (userId <= m.maxId) {
++			return QString::fromLatin1(m.date);
++		}
++	}
++	return u"~2025+"_q;
++}
++
+ class DraggableUrlClickHandler final : public UrlClickHandler {
+ public:
+ 	DraggableUrlClickHandler(const QString &url, QString drag)
+@@ -1899,6 +1984,102 @@ Section DetailsFiller::makeInfo() {
+ 			SetupAboutPeerIdDrag(about.text, _peer);
+ 		}
+ 	}
++	{
++		QString bareId;
++		QString botApiId;
++		if (peerIsUser(_peer->id)) {
++			bareId = QString::number(peerToUser(_peer->id).bare);
++		} else if (peerIsChat(_peer->id)) {
++			bareId = QString::number(peerToChat(_peer->id).bare);
++			botApiId = u"-"_q + bareId;
++		} else if (peerIsChannel(_peer->id)) {
++			bareId = QString::number(peerToChannel(_peer->id).bare);
++			botApiId = u"-100"_q + bareId;
++		} else {
++			bareId = QString::number(_peer->id.value);
++		}
++		const auto idDisplay = botApiId.isEmpty()
++			? bareId
++			: u"%1 (Bot API: %2)"_q.arg(bareId, botApiId);
++		const auto idLine = addInfoOneLine(
++			u"ID"_q,
++			SparkProfileFlagsValue() | rpl::map([=](std::pair<bool, bool> flags) {
++				if (!flags.first) {
++					return TextWithEntities();
++				} else if (flags.second) {
++					return tr::marked(u"••••••••"_q);
++				}
++				return tr::link(idDisplay, u"internal:spark_copy_peer_id"_q);
++			}),
++			u"Copy ID"_q,
++			st::infoProfileLabeledPadding,
++			st::popupMenuWithIcons);
++		idLine.text->overrideLinkClickHandler([=] {
++			if (Spark::SparkSettings::streamerMode()) {
++				return;
++			}
++			TextUtilities::SetClipboardText({ bareId });
++			if (const auto strong = weak.get()) {
++				strong->showToast(u"ID copied to clipboard"_q);
++			}
++		});
++		idLine.text->setContextMenuHook([=](
++				Ui::FlatLabel::ContextMenuRequest request) {
++			if (Spark::SparkSettings::streamerMode()) {
++				return;
++			}
++			request.menu->addAction(u"Copy ID"_q, [=] {
++				TextUtilities::SetClipboardText({ bareId });
++				if (const auto strong = weak.get()) {
++					strong->showToast(u"ID copied to clipboard"_q);
++				}
++			}, &st::menuIconCopy);
++			if (!botApiId.isEmpty()) {
++				request.menu->addAction(u"Copy Bot API ID"_q, [=] {
++					TextUtilities::SetClipboardText({ botApiId });
++					if (const auto strong = weak.get()) {
++						strong->showToast(u"Bot API ID copied to clipboard"_q);
++					}
++				}, &st::menuIconCopy);
++			}
++		});
++
++		const auto peer = _peer;
++		addInfoOneLine(
++			u"Datacenter"_q,
++			rpl::combine(
++				peer->session().changes().peerFlagsValue(
++					peer,
++					Data::PeerUpdate::Flag::Photo),
++				SparkProfileFlagsValue()
++			) | rpl::map([=](auto, std::pair<bool, bool> flags) {
++				if (!flags.first) {
++					return TextWithEntities();
++				}
++				const auto label = DatacenterLabel(peer);
++				return label.isEmpty()
++					? TextWithEntities()
++					: tr::marked(label);
++			}),
++			QString());
++
++		if (const auto user = _peer->asUser(); user && !user->isBot()) {
++			const auto estimated = EstimateUserRegistrationDate(
++				peerToUser(user->id).bare);
++			addInfoOneLine(
++				u"Est. Registered"_q,
++				SparkProfileFlagsValue() | rpl::map([=](
++						std::pair<bool, bool> flags) {
++					if (!flags.first) {
++						return TextWithEntities();
++					} else if (flags.second) {
++						return tr::marked(u"••••••••"_q);
++					}
++					return tr::marked(estimated);
++				}),
++				QString());
++		}
++	}
+ 	raw->toggleOn(tracker.atLeastOneShownValue());
+ 	raw->finishAnimating();
+ 
+diff --git a/Telegram/SourceFiles/info/profile/info_profile_values.cpp b/Telegram/SourceFiles/info/profile/info_profile_values.cpp
+index b5ce177..1c903b9 100644
+--- a/Telegram/SourceFiles/info/profile/info_profile_values.cpp
++++ b/Telegram/SourceFiles/info/profile/info_profile_values.cpp
+@@ -37,6 +37,9 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
+ #include "data/data_premium_limits.h"
+ #include "boxes/peers/edit_peer_permissions_box.h"
+ #include "base/unixtime.h"
++#include "spark/spark_settings.h"
++
++#include <atomic>
+ 
+ namespace Info {
+ namespace Profile {
+@@ -44,6 +47,27 @@ namespace {
+ 
+ using UpdateFlag = Data::PeerUpdate::Flag;
+ 
++[[nodiscard]] rpl::producer<bool> StreamerModeValue() {
++	return rpl::producer<bool>([](auto consumer) {
++		consumer.put_next(Spark::SparkSettings::streamerMode());
++		const auto alive = std::make_shared<std::atomic<bool>>(true);
++		auto lifetime = rpl::lifetime([alive] {
++			alive->store(false, std::memory_order_release);
++		});
++		Spark::SparkSettings::changes(
++		) | rpl::filter([](const QString &key) {
++			return (key == u"streamerMode"_q);
++		}) | rpl::on_next([consumer, alive] {
++			crl::on_main([consumer, alive] {
++				if (alive->load(std::memory_order_acquire)) {
++					consumer.put_next(Spark::SparkSettings::streamerMode());
++				}
++			});
++		}, lifetime);
++		return lifetime;
++	});
++}
++
+ auto PlainAboutValue(not_null<PeerData*> peer) {
+ 	return peer->session().changes().peerFlagsValue(
+ 		peer,
+@@ -128,13 +152,19 @@ rpl::producer<int32> ColorIdValue(not_null<Data::ForumTopic*> topic) {
+ }
+ 
+ rpl::producer<TextWithEntities> PhoneValue(not_null<UserData*> user) {
+-	return rpl::merge(
+-		Countries::Instance().updated(),
+-		user->session().changes().peerFlagsValue(
+-			user,
+-			UpdateFlag::PhoneNumber) | rpl::to_empty
+-	) | rpl::map([=] {
+-		return tr::marked(Ui::FormatPhone(user->phone()));
++	return rpl::combine(
++		rpl::merge(
++			Countries::Instance().updated(),
++			user->session().changes().peerFlagsValue(
++				user,
++				UpdateFlag::PhoneNumber) | rpl::to_empty),
++		StreamerModeValue()
++	) | rpl::map([=](auto, bool streamer) {
++		const auto phone = user->phone();
++		if (streamer && !phone.isEmpty()) {
++			return tr::marked(u"+••• ••• ••••"_q);
++		}
++		return tr::marked(Ui::FormatPhone(phone));
+ 	});
+ }
+ 
+@@ -155,7 +185,8 @@ rpl::producer<TextWithEntities> PhoneOrHiddenValue(not_null<UserData*> user) {
+ 			const QString &hidden) {
+ 		if (phone.text.isEmpty() && username.isEmpty() && about.isEmpty()) {
+ 			return tr::marked(hidden);
+-		} else if (IsCollectiblePhone(user)) {
++		} else if (IsCollectiblePhone(user)
++			&& !Spark::SparkSettings::streamerMode()) {
+ 			return tr::link(phone, u"internal:collectible_phone/"_q
+ 				+ user->phone() + '@' + QString::number(user->id.value));
+ 		} else {
+@@ -181,6 +212,9 @@ rpl::producer<TextWithEntities> PhoneWithSpoilerValue(
+ }
+ 
+ void CopyPhoneToClipboard(rpl::producer<TextWithEntities> phone) {
++	if (Spark::SparkSettings::streamerMode()) {
++		return;
++	}
+ 	auto text = rpl::variable<TextWithEntities>(
+ 		std::move(phone)).current().text;
+ 	text.replace(' ', QString()).replace('-', QString());
+diff --git a/Telegram/SourceFiles/info/profile/tabs/adapters/info_profile_tab_peer_lists.cpp b/Telegram/SourceFiles/info/profile/tabs/adapters/info_profile_tab_peer_lists.cpp
+index 6d4c457..3344efa 100644
+--- a/Telegram/SourceFiles/info/profile/tabs/adapters/info_profile_tab_peer_lists.cpp
++++ b/Telegram/SourceFiles/info/profile/tabs/adapters/info_profile_tab_peer_lists.cpp
+@@ -23,6 +23,9 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
+ #include "ui/text/text_utilities.h"
+ #include "ui/widgets/menu/menu_add_action_callback.h"
+ #include "ui/rp_widget.h"
++#include "spark/spark_settings.h"
++
++#include <atomic>
+ 
+ namespace Info::Profile {
+ namespace {
+@@ -97,6 +100,28 @@ MediaTabDescriptor MakeCommonGroupsTabDescriptor(
+ 	};
+ }
+ 
++[[nodiscard]] rpl::producer<bool> HideSimilarChannelsValue() {
++	return rpl::producer<bool>([](auto consumer) {
++		consumer.put_next(Spark::SparkSettings::hideSimilarChannels());
++		const auto alive = std::make_shared<std::atomic<bool>>(true);
++		auto lifetime = rpl::lifetime([alive] {
++			alive->store(false, std::memory_order_release);
++		});
++		Spark::SparkSettings::changes(
++		) | rpl::filter([](const QString &key) {
++			return (key == u"hideSimilarChannels"_q);
++		}) | rpl::on_next([consumer, alive] {
++			crl::on_main([consumer, alive] {
++				if (alive->load(std::memory_order_acquire)) {
++					consumer.put_next(
++						Spark::SparkSettings::hideSimilarChannels());
++				}
++			});
++		}, lifetime);
++		return lifetime;
++	});
++}
++
+ MediaTabDescriptor MakeSimilarPeersTabDescriptor(
+ 		not_null<PeerData*> peer) {
+ 	using namespace rpl::mappers;
+@@ -104,7 +129,12 @@ MediaTabDescriptor MakeSimilarPeersTabDescriptor(
+ 	return {
+ 		.id = u"similar"_q,
+ 		.title = tr::lng_media_type_similar(tr::marked),
+-		.shown = SimilarPeersCountValue(peer) | rpl::map(_1 > 0),
++		.shown = rpl::combine(
++			SimilarPeersCountValue(peer),
++			HideSimilarChannelsValue()
++		) | rpl::map([](int count, bool hidden) {
++			return !hidden && (count > 0);
++		}),
+ 		.factory = [=](MediaTabContext context) {
+ 			auto content = SimilarPeers::MakeSimilarPeersInner(
+ 				context.parent,
 diff --git a/Telegram/SourceFiles/intro/intro_qr.cpp b/Telegram/SourceFiles/intro/intro_qr.cpp
 index f5b68e7..ba1c9b1 100644
 --- a/Telegram/SourceFiles/intro/intro_qr.cpp
@@ -1368,7 +4037,7 @@ index f5b68e7..ba1c9b1 100644
  	return result;
  }
 diff --git a/Telegram/SourceFiles/intro/intro_start.cpp b/Telegram/SourceFiles/intro/intro_start.cpp
-index d1b835a..925b8e1 100644
+index d1b835a..0a472a9 100644
 --- a/Telegram/SourceFiles/intro/intro_start.cpp
 +++ b/Telegram/SourceFiles/intro/intro_start.cpp
 @@ -7,6 +7,9 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
@@ -1395,7 +4064,7 @@ index d1b835a..925b8e1 100644
 +	setDescriptionText(rpl::single(u"Your desktop messenger.\nPrivate local tools, your interface."_q));
 +	_sparkSettings->setObjectName(u"sparkSettingsEntry"_q);
 +	_sparkSettings->setClickedCallback([=] {
-+		Spark::Ui::SparkSettingsBox::Show(window());
++		Spark::Ui::ShowSparkSettingsPreLogin(this);
 +	});
  	show();
  }
@@ -1623,6 +4292,153 @@ index 3d051f4..f6180d4 100644
  		if (validateShortcutAt(path)) {
  			return true;
  		}
+diff --git a/Telegram/SourceFiles/settings/sections/settings_information.cpp b/Telegram/SourceFiles/settings/sections/settings_information.cpp
+index 8982b51..5a98276 100644
+--- a/Telegram/SourceFiles/settings/sections/settings_information.cpp
++++ b/Telegram/SourceFiles/settings/sections/settings_information.cpp
+@@ -66,6 +66,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
+ #include "base/options.h"
+ #include "base/unixtime.h"
+ #include "base/random.h"
++#include "spark/spark_settings.h"
+ #include "styles/style_chat.h" // popupMenuExpandedSeparator
+ #include "styles/style_layers.h"
+ #include "styles/style_settings.h"
+@@ -903,10 +904,12 @@ void SetupAccountsWrap(
+ 			Window::AddSeparatorAndShiftUp(addAction);
+ 		}
+ 
+-		addAction(tr::lng_profile_copy_phone(tr::now), [=] {
+-			Info::Profile::CopyPhoneToClipboard(
+-				Info::Profile::PhoneValue(session->user()));
+-		}, &st::menuIconCopy);
++		if (!Spark::SparkSettings::streamerMode()) {
++			addAction(tr::lng_profile_copy_phone(tr::now), [=] {
++				Info::Profile::CopyPhoneToClipboard(
++					Info::Profile::PhoneValue(session->user()));
++			}, &st::menuIconCopy);
++		}
+ 
+ 		if (!locked) {
+ 			if (!isActive) {
+diff --git a/Telegram/SourceFiles/settings/sections/settings_main.cpp b/Telegram/SourceFiles/settings/sections/settings_main.cpp
+index b452a17..fcdf54e 100644
+--- a/Telegram/SourceFiles/settings/sections/settings_main.cpp
++++ b/Telegram/SourceFiles/settings/sections/settings_main.cpp
+@@ -7,6 +7,9 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
+ */
+ #include "settings/sections/settings_main.h"
+ 
++#include "spark/spark_settings.h"
++#include "spark/ui/spark_settings_box.h"
++
+ #include "settings/settings_common_session.h"
+ 
+ #include "api/api_cloud_password.h"
+@@ -178,6 +181,9 @@ Cover::Cover(
+ 	_phone->setSelectable(true);
+ 	_phone->setContextCopyText(tr::lng_profile_copy_phone(tr::now));
+ 	const auto hook = [=](Ui::FlatLabel::ContextMenuRequest request) {
++		if (Spark::SparkSettings::streamerMode()) {
++			return;
++		}
+ 		if (request.selection.empty()) {
+ 			const auto callback = [=] {
+ 				Info::Profile::CopyPhoneToClipboard(
+@@ -273,6 +279,16 @@ void Cover::initViewers() {
+ 		updatePhoneText();
+ 	}, lifetime());
+ 
++	const auto weak = base::make_weak(this);
++	Spark::SparkSettings::changes(
++	) | rpl::filter([](const QString &key) {
++		return key == u"streamerMode"_q;
++	}) | rpl::on_next([weak] {
++		crl::on_main(weak, [weak] {
++			weak->updatePhoneText();
++		});
++	}, lifetime());
++
+ 	Info::Profile::UsernameValue(
+ 		_user
+ 	) | rpl::on_next([=](const TextWithEntities &value) {
+@@ -323,7 +339,11 @@ void Cover::refreshNameGeometry(int newWidth) {
+ }
+ 
+ void Cover::updatePhoneText() {
+-	if (_user->session().settings().phoneNumberHidden()) {
++	const auto streamer = Spark::SparkSettings::streamerMode();
++	_phone->setSelectable(!streamer);
++	if (streamer) {
++		_phone->setText(u"+••• ••• ••••"_q);
++	} else if (_user->session().settings().phoneNumberHidden()) {
+ 		_phone->setMarkedText(
+ 			Ui::Text::Wrapped({ _phoneText }, EntityType::Spoiler));
+ 	} else {
+@@ -366,6 +386,26 @@ void BuildSectionButtons(SectionBuilder &builder) {
+ 	const auto controller = builder.controller();
+ 	const auto showOther = builder.showOther();
+ 
++	if (const auto sparkButton = builder.addButton({
++		.id = u"main/spark"_q,
++		.title = rpl::single(u"Spark Settings"_q),
++		.onClick = [=] { showOther(Spark::Ui::SparkSettingsId()); },
++		.keywords = {
++			u"spark"_q,
++			u"ghost"_q,
++			u"stealth"_q,
++			u"anti-delete"_q,
++			u"deleted"_q,
++			u"ai"_q,
++			u"whisper"_q,
++			u"llm"_q,
++			u"plugins"_q,
++			u"streamer"_q,
++		},
++	})) {
++		Spark::Ui::AddSparkStarIcon(sparkButton);
++	}
++
+ 	if (!session->supportMode()) {
+ 		builder.addButton({
+ 			.title = tr::lng_settings_my_account(),
+@@ -876,12 +916,34 @@ void SetupValidatePhoneNumberSuggestion(
+ 			container,
+ 			object_ptr<Ui::VerticalLayout>(container)));
+ 	const auto content = mainWrap->entity();
++	const auto formattedPhone = Ui::FormatPhone(
++		controller->session().user()->phone());
++	const auto streamerUpdates = content->lifetime().make_state<
++		rpl::event_stream<>
++	>();
++	const auto weakContent = base::make_weak(content);
++	Spark::SparkSettings::changes(
++	) | rpl::filter([](const QString &key) {
++		return key == u"streamerMode"_q;
++	}) | rpl::on_next([weakContent, streamerUpdates] {
++		crl::on_main(weakContent, [streamerUpdates] {
++			streamerUpdates->fire({});
++		});
++	}, content->lifetime());
++	auto phoneTextProducer = rpl::single(
++		rpl::empty
++	) | rpl::then(
++		streamerUpdates->events()
++	) | rpl::map([=] {
++		return Spark::SparkSettings::streamerMode()
++			? u"+••• ••• ••••"_q
++			: formattedPhone;
++	});
+ 	Ui::AddSubsectionTitle(
+ 		content,
+ 		tr::lng_settings_suggestion_phone_number_title(
+ 			lt_phone,
+-			rpl::single(
+-				Ui::FormatPhone(controller->session().user()->phone()))),
++			std::move(phoneTextProducer)),
+ 		QMargins(
+ 			st::boxRowPadding.left()
+ 				- st::defaultSubsectionTitlePadding.left(),
 diff --git a/Telegram/SourceFiles/settings/sections/settings_notifications.cpp b/Telegram/SourceFiles/settings/sections/settings_notifications.cpp
 index a16c3ee..6751fce 100644
 --- a/Telegram/SourceFiles/settings/sections/settings_notifications.cpp
@@ -1636,6 +4452,136 @@ index a16c3ee..6751fce 100644
  		p.drawText(rectForName.left(), rectForName.top() + st::msgNameFont->ascent, notifyTitle);
  
  		st::notifyClose.icon.paint(p, w - st::notifyClosePos.x() - st::notifyClose.width + st::notifyClose.iconPosition.x(), st::notifyClosePos.y() + st::notifyClose.iconPosition.y(), w);
+diff --git a/Telegram/SourceFiles/ui/chat/chat_style.cpp b/Telegram/SourceFiles/ui/chat/chat_style.cpp
+index dd7e681..93ffb2f 100644
+--- a/Telegram/SourceFiles/ui/chat/chat_style.cpp
++++ b/Telegram/SourceFiles/ui/chat/chat_style.cpp
+@@ -13,7 +13,9 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
+ #include "ui/text/text_custom_emoji.h"
+ #include "ui/color_contrast.h"
+ #include "ui/painter.h"
++#include "ui/style/style_core.h"
+ #include "ui/ui_utility.h"
++#include "spark/spark_settings.h"
+ #include "wallet/wallet_card_angle.h"
+ #include "styles/style_chat.h"
+ #include "styles/style_chat_style.h"
+@@ -21,6 +23,9 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
+ #include "styles/style_polls.h"
+ #include "styles/style_widgets.h"
+ 
++#include <QtCore/QCoreApplication>
++#include <QtCore/QThread>
++
+ namespace Ui {
+ namespace {
+ 
+@@ -213,6 +218,45 @@ ChatStyle::ChatStyle(rpl::producer<ColorIndicesCompressed> colorIndices) {
+ 			_colorIndices = std::move(indices);
+ 		});
+ 	}
++	if (QCoreApplication::instance()
++		&& (QThread::currentThread() == QCoreApplication::instance()->thread())) {
++		Spark::SparkSettings::changes(
++		) | rpl::filter([](const QString &key) {
++			return (key == u"bubbleCornerRadius"_q);
++		}) | rpl::on_next([=] {
++			crl::on_main(this, [=] {
++				for (auto &style : _messageStyles) {
++					style.msgBgCornersSmall = {};
++					style.msgBgCornersLarge = {};
++				}
++				for (auto &style : _imageStyles) {
++					style.msgServiceBgCornersSmall = {};
++					style.msgServiceBgCornersLarge = {};
++					style.msgShadowCornersSmall = {};
++					style.msgShadowCornersLarge = {};
++				}
++				_serviceBgCornersNormal = {};
++				_serviceBgCornersInverted = {};
++				_msgBotKbOverBgAddCornersSmall = {};
++				_msgBotKbOverBgAddCornersLarge = {};
++				for (auto &corners : _msgSelectOverlayCorners) {
++					corners = {};
++				}
++				for (const auto radius : {
++					CachedCornerRadius::ThumbSmall,
++					CachedCornerRadius::ThumbLarge,
++					CachedCornerRadius::BubbleSmall,
++					CachedCornerRadius::BubbleLarge,
++				}) {
++					const_cast<std::array<QImage, 4>&>(
++						CachedCornersMasks(radius)) = {};
++				}
++				++_paletteVersion;
++				_paletteChanged.fire({});
++				style::NotifyPaletteChanged();
++			});
++		}, _colorIndicesLifetime);
++	}
+ 
+ 	finalize();
+ 	make(_historyPsaForwardPalette, st::historyPsaForwardPalette);
+diff --git a/Telegram/SourceFiles/ui/chat/chat_style_radius.cpp b/Telegram/SourceFiles/ui/chat/chat_style_radius.cpp
+index c397627..4c9a64e 100644
+--- a/Telegram/SourceFiles/ui/chat/chat_style_radius.cpp
++++ b/Telegram/SourceFiles/ui/chat/chat_style_radius.cpp
+@@ -12,6 +12,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
+ #include "ui/chat/chat_theme.h"
+ #include "ui/painter.h"
+ #include "ui/ui_utility.h"
++#include "spark/spark_settings.h"
+ #include "styles/style_chat.h"
+ 
+ namespace Ui {
+@@ -29,18 +30,16 @@ base::options::toggle UseSmallMsgBubbleRadius({
+ const char kOptionUseSmallMsgBubbleRadius[] = "use-small-msg-bubble-radius";
+ 
+ int BubbleRadiusSmall() {
+-	return st::bubbleRadiusSmall;
++	return std::min(st::bubbleRadiusSmall, BubbleRadiusLarge());
+ }
+ 
+ int BubbleRadiusLarge() {
+-	static const auto result = [] {
+-		if (UseSmallMsgBubbleRadius.value()) {
+-			return st::bubbleRadiusSmall;
+-		} else {
+-			return st::bubbleRadiusLarge;
+-		}
+-	}();
+-	return result;
++	if (UseSmallMsgBubbleRadius.value()) {
++		return st::bubbleRadiusSmall;
++	}
++	return std::max(
++		1,
++		style::ConvertScale(Spark::SparkSettings::bubbleCornerRadius()));
+ }
+ 
+ int BubbleCornerRadius(BubbleCornerRounding corner) {
+@@ -58,14 +57,13 @@ int MsgFileThumbRadiusSmall() {
+ }
+ 
+ int MsgFileThumbRadiusLarge() {
+-	static const auto result = [] {
+-		if (UseSmallMsgBubbleRadius.value()) {
+-			return st::msgFileThumbRadiusSmall;
+-		} else {
+-			return st::msgFileThumbRadiusLarge;
+-		}
+-	}();
+-	return result;
++	if (UseSmallMsgBubbleRadius.value()) {
++		return st::msgFileThumbRadiusSmall;
++	}
++	const auto large = BubbleRadiusLarge();
++	return std::min(
++		large,
++		std::max(st::msgFileThumbRadiusSmall, large - style::ConvertScale(4)));
+ }
+ 
+ }
 diff --git a/Telegram/SourceFiles/ui/controls/round_video_recorder.cpp b/Telegram/SourceFiles/ui/controls/round_video_recorder.cpp
 index b52b73b..1401b2e 100644
 --- a/Telegram/SourceFiles/ui/controls/round_video_recorder.cpp
@@ -1649,6 +4595,283 @@ index b52b73b..1401b2e 100644
  		kSide,
  		kSide,
  		kCircularTextRadius,
+diff --git a/Telegram/SourceFiles/ui/widgets/chat_filters_tabs_strip.cpp b/Telegram/SourceFiles/ui/widgets/chat_filters_tabs_strip.cpp
+index 30081d6..8c7948f 100644
+--- a/Telegram/SourceFiles/ui/widgets/chat_filters_tabs_strip.cpp
++++ b/Telegram/SourceFiles/ui/widgets/chat_filters_tabs_strip.cpp
+@@ -36,6 +36,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
+ #include "window/window_controller.h"
+ #include "window/window_peer_menu.h"
+ #include "window/window_session_controller.h"
++#include "spark/spark_settings.h"
+ #include "styles/style_dialogs.h" // dialogsSearchTabs
+ #include "styles/style_media_player.h" // mediaPlayerMenuCheck
+ #include "styles/style_menu_icons.h"
+@@ -60,6 +61,24 @@ struct State final {
+ 	bool ignoreActivation = false;
+ };
+ 
++[[nodiscard]] std::vector<int> VisibleFilterIndices(
++		const std::vector<Data::ChatFilter> &list) {
++	const auto hideAll = Spark::SparkSettings::hideAllChatsTab()
++		&& (list.size() > 1);
++	auto result = std::vector<int>();
++	result.reserve(list.size());
++	for (auto i = 0; i < int(list.size()); ++i) {
++		if (hideAll && !list[i].id()) {
++			continue;
++		}
++		result.push_back(i);
++	}
++	if (result.empty() && !list.empty()) {
++		result.push_back(0);
++	}
++	return result;
++}
++
+ void ShowMenu(
+ 		not_null<Ui::RpWidget*> parent,
+ 		not_null<Window::SessionController*> controller,
+@@ -70,10 +89,11 @@ void ShowMenu(
+ 	auto id = FilterId(0);
+ 	{
+ 		const auto &list = session->data().chatsFilters().list();
+-		if (index < 0 || index >= list.size()) {
++		const auto visible = VisibleFilterIndices(list);
++		if (index < 0 || index >= int(visible.size())) {
+ 			return;
+ 		}
+-		id = list[index].id();
++		id = list[visible[index]].id();
+ 	}
+ 	state->menu = base::make_unique_q<Ui::PopupMenu>(
+ 		parent,
+@@ -151,8 +171,10 @@ void ShowFiltersListMenu(
+ 		+ Data::PremiumLimits(session).dialogFiltersCurrent();
+ 	const auto premiumFrom = (reorderAll ? 0 : 1) + maxLimit;
+ 
+-	for (auto i = 0; i < list.size(); ++i) {
+-		const auto title = list[i].title();
++	const auto visible = VisibleFilterIndices(list);
++	for (auto i = 0; i < int(visible.size()); ++i) {
++		const auto listIndex = visible[i];
++		const auto title = list[listIndex].title();
+ 		const auto text = title.text.empty()
+ 			? tr::lng_filters_all_short(tr::now)
+ 			: title.text.text;
+@@ -174,7 +196,7 @@ void ShowFiltersListMenu(
+ 			action,
+ 			icon,
+ 			icon);
+-		action->setEnabled(i < premiumFrom);
++		action->setEnabled(listIndex < premiumFrom);
+ 		if (!title.text.empty()) {
+ 			const auto context = Core::TextContext({
+ 				.session = session,
+@@ -232,10 +254,12 @@ not_null<Ui::RpWidget*> AddChatFiltersTabsStrip(
+ 	const auto reassignUnreadValue = [=] {
+ 		state->reorderLifetime.destroy();
+ 		const auto &list = session->data().chatsFilters().list();
++		const auto visible = VisibleFilterIndices(list);
++		const auto hideBadges = Spark::SparkSettings::hideFolderUnreadBadges();
+ 		auto includeMuted = Data::IncludeMutedCounterFoldersValue();
+-		for (auto i = 0; i < list.size(); i++) {
++		for (auto i = 0; i < int(visible.size()); i++) {
+ 			rpl::combine(
+-				Data::UnreadStateValue(session, list[i].id()),
++				Data::UnreadStateValue(session, list[visible[i]].id()),
+ 				rpl::duplicate(includeMuted)
+ 			) | rpl::on_next([=](
+ 					const Dialogs::UnreadState &state,
+@@ -243,9 +267,13 @@ not_null<Ui::RpWidget*> AddChatFiltersTabsStrip(
+ 				const auto chats = state.chats;
+ 				const auto chatsMuted = state.chatsMuted;
+ 				const auto muted = (chatsMuted + state.marksMuted);
+-				const auto count = (chats + state.marks)
+-					- (includeMuted ? 0 : muted);
+-				const auto isMuted = includeMuted && (count == muted);
++				const auto count = hideBadges
++					? 0
++					: ((chats + state.marks)
++						- (includeMuted ? 0 : muted));
++				const auto isMuted = !hideBadges
++					&& includeMuted
++					&& (count == muted);
+ 				slider->setUnreadCount(i, count, isMuted);
+ 				slider->fitWidthToSections();
+ 			}, state->reorderLifetime);
+@@ -268,15 +296,16 @@ not_null<Ui::RpWidget*> AddChatFiltersTabsStrip(
+ 					filters->moveAllToFront();
+ 				}
+ 			}
+-			Assert(oldPosition >= 0 && oldPosition < list.size());
+-			Assert(newPosition >= 0 && newPosition < list.size());
++			const auto visible = VisibleFilterIndices(list);
++			Assert(oldPosition >= 0 && oldPosition < int(visible.size()));
++			Assert(newPosition >= 0 && newPosition < int(visible.size()));
+ 
+ 			auto order = ranges::views::all(
+ 				list
+ 			) | ranges::views::transform(
+ 				&Data::ChatFilter::id
+ 			) | ranges::to_vector;
+-			base::reorder(order, oldPosition, newPosition);
++			base::reorder(order, visible[oldPosition], visible[newPosition]);
+ 
+ 			state->ignoreRefresh = true;
+ 			filters->saveOrder(order);
+@@ -313,8 +342,9 @@ not_null<Ui::RpWidget*> AddChatFiltersTabsStrip(
+ 					if (x >= left && x < right) {
+ 						const auto &list
+ 							= session->data().chatsFilters().list();
+-						return (i < list.size())
+-							? list[i].id()
++						const auto visible = VisibleFilterIndices(list);
++						return (i < int(visible.size()))
++							? list[visible[i]].id()
+ 							: FilterId();
+ 					}
+ 				}
+@@ -323,8 +353,9 @@ not_null<Ui::RpWidget*> AddChatFiltersTabsStrip(
+ 			[=] { return state->lastFilterId.value_or(FilterId()); },
+ 			[=](FilterId id) {
+ 				const auto &list = session->data().chatsFilters().list();
+-				for (auto i = 0; i < list.size(); i++) {
+-					if (list[i].id() == id) {
++				const auto visible = VisibleFilterIndices(list);
++				for (auto i = 0; i < int(visible.size()); i++) {
++					if (list[visible[i]].id() == id) {
+ 						slider->selectSection(i);
+ 						return;
+ 					}
+@@ -371,8 +402,9 @@ not_null<Ui::RpWidget*> AddChatFiltersTabsStrip(
+ 
+ 	const auto filterByIndex = [=](int index) -> const Data::ChatFilter& {
+ 		const auto &list = session->data().chatsFilters().list();
+-		Assert(index >= 0 && index < list.size());
+-		return list[index];
++		const auto visible = VisibleFilterIndices(list);
++		Assert(index >= 0 && index < int(visible.size()));
++		return list[visible[index]];
+ 	};
+ 
+ 	const auto rebuild = [=] {
+@@ -380,6 +412,7 @@ not_null<Ui::RpWidget*> AddChatFiltersTabsStrip(
+ 		if ((list.size() <= 1 && !slider->width()) || state->ignoreRefresh) {
+ 			return;
+ 		}
++		const auto visible = VisibleFilterIndices(list);
+ 		const auto context = Core::TextContext({ .session = session });
+ 		const auto paused = [=] {
+ 			return On(PowerSaving::kEmojiChat)
+@@ -387,9 +420,9 @@ not_null<Ui::RpWidget*> AddChatFiltersTabsStrip(
+ 		};
+ 		const auto sectionsChanged = slider->setSectionsAndCheckChanged(
+ 			ranges::views::all(
+-				list
+-			) | ranges::views::transform([](const Data::ChatFilter &filter) {
+-				auto title = filter.title();
++				visible
++			) | ranges::views::transform([&](int index) {
++				auto title = list[index].title();
+ 				return title.text.empty()
+ 					? TextWithEntities{ tr::lng_filters_all_short(tr::now) }
+ 					: title.isStatic
+@@ -397,8 +430,9 @@ not_null<Ui::RpWidget*> AddChatFiltersTabsStrip(
+ 					: title.text;
+ 			}) | ranges::to_vector, context, paused);
+ 		slider->setSectionIcons(ranges::views::all(
+-			list
+-		) | ranges::views::transform([](const Data::ChatFilter &filter) {
++			visible
++		) | ranges::views::transform([&](int index) {
++			const auto &filter = list[index];
+ 			return LookupFilterIcon(filter.id()
+ 				? ComputeFilterIcon(filter)
+ 				: FilterIcon::All).tabs.get();
+@@ -413,20 +447,24 @@ not_null<Ui::RpWidget*> AddChatFiltersTabsStrip(
+ 			const auto maxLimit = (reorderAll ? 1 : 0)
+ 				+ Data::PremiumLimits(session).dialogFiltersCurrent();
+ 			const auto premiumFrom = (reorderAll ? 0 : 1) + maxLimit;
+-			slider->setLockedFrom((premiumFrom >= list.size())
++			const auto hideAll = (visible.size() < list.size());
++			const auto visiblePremiumFrom = std::max(
++				0,
++				premiumFrom - (hideAll ? 1 : 0));
++			slider->setLockedFrom((visiblePremiumFrom >= int(visible.size()))
+ 				? 0
+-				: premiumFrom);
++				: visiblePremiumFrom);
+ 			slider->lockedClicked() | rpl::on_next([=] {
+ 				controller->show(Box(FiltersLimitBox, session, std::nullopt));
+ 			}, state->rebuildLifetime);
+ 			if (state->reorder) {
+ 				state->reorder->cancel();
+ 				state->reorder->clearPinnedIntervals();
+-				if (!reorderAll) {
++				if (!reorderAll && !hideAll) {
+ 					state->reorder->addPinnedInterval(0, 1);
+ 				}
+ 				state->reorder->addPinnedInterval(
+-					premiumFrom,
++					visiblePremiumFrom,
+ 					std::max(1, int(list.size()) - maxLimit));
+ 			}
+ 		}
+@@ -437,9 +475,9 @@ not_null<Ui::RpWidget*> AddChatFiltersTabsStrip(
+ 			const auto lookingId = state->lastFilterId.value_or(
+ 				trackActiveFilterAndUnreadAndReorder
+ 					? controller->activeChatsFilterCurrent()
+-					: list[0].id());
+-			for (auto i = 0; i < list.size(); i++) {
+-				const auto &filter = list[i];
++					: list[visible[0]].id());
++			for (auto i = 0; i < int(visible.size()); i++) {
++				const auto &filter = list[visible[i]];
+ 				if (filter.id() == lookingId) {
+ 					const auto wasLast = !!state->lastFilterId;
+ 					state->lastFilterId = filter.id();
+@@ -453,7 +491,7 @@ not_null<Ui::RpWidget*> AddChatFiltersTabsStrip(
+ 					return;
+ 				}
+ 			}
+-			if (list.size()) {
++			if (!visible.empty()) {
+ 				const auto index = 0;
+ 				const auto &filter = filterByIndex(index);
+ 				state->lastFilterId = filter.id();
+@@ -466,8 +504,9 @@ not_null<Ui::RpWidget*> AddChatFiltersTabsStrip(
+ 			controller->activeChatsFilter(
+ 			) | rpl::on_next([=](FilterId id) {
+ 				const auto &list = session->data().chatsFilters().list();
+-				for (auto i = 0; i < list.size(); ++i) {
+-					if (list[i].id() == id) {
++				const auto visible = VisibleFilterIndices(list);
++				for (auto i = 0; i < int(visible.size()); ++i) {
++					if (list[visible[i]].id() == id) {
+ 						state->ignoreActivation = true;
+ 						slider->setActiveSection(i);
+ 						state->ignoreActivation = false;
+@@ -516,6 +555,19 @@ not_null<Ui::RpWidget*> AddChatFiltersTabsStrip(
+ 		session->data().chatsFilters().changed(),
+ 		Data::AmPremiumValue(session) | rpl::to_empty
+ 	) | rpl::on_next(rebuild, wrap->lifetime());
++	Spark::SparkSettings::changes(
++	) | rpl::filter([](const QString &key) {
++		return (key == u"hideFolderUnreadBadges"_q)
++			|| (key == u"hideAllChatsTab"_q);
++	}) | rpl::on_next([=](const QString &key) {
++		crl::on_main(wrap, [=] {
++			if (key == u"hideAllChatsTab"_q) {
++				rebuild();
++			} else if (trackActiveFilterAndUnreadAndReorder) {
++				reassignUnreadValue();
++			}
++		});
++	}, wrap->lifetime());
+ 	Core::App().settings().chatFiltersTabsModeValue(
+ 	) | rpl::on_next([=](ChatsFiltersTabsMode mode) {
+ 		slider->setTabsMode(HorizontalChatsFiltersTabsMode(mode));
 diff --git a/Telegram/SourceFiles/window/main_window.cpp b/Telegram/SourceFiles/window/main_window.cpp
 index 5af2ccf..4a60e12 100644
 --- a/Telegram/SourceFiles/window/main_window.cpp
@@ -1712,20 +4935,150 @@ index e50548f..c6465fb 100644
  			: reminder
  			? tr::lng_notification_reminder(tr::now, tr::marked)
  			: topicWithChat();
+diff --git a/Telegram/SourceFiles/window/window_filters_menu.cpp b/Telegram/SourceFiles/window/window_filters_menu.cpp
+index 8e75059..1a69b4f 100644
+--- a/Telegram/SourceFiles/window/window_filters_menu.cpp
++++ b/Telegram/SourceFiles/window/window_filters_menu.cpp
+@@ -44,6 +44,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
+ #include "storage/storage_media_prepare.h"
+ #include "api/api_chat_filters.h"
+ #include "apiwrap.h"
++#include "spark/spark_settings.h"
+ #include "styles/style_widgets.h"
+ #include "styles/style_window.h"
+ #include "styles/style_menu_icons.h"
+@@ -162,6 +163,16 @@ void FiltersMenu::setup() {
+ 		refresh();
+ 	}, _outer.lifetime());
+ 
++	Spark::SparkSettings::changes(
++	) | rpl::filter([](const QString &key) {
++		return (key == u"hideFolderUnreadBadges"_q)
++			|| (key == u"hideAllChatsTab"_q);
++	}) | rpl::on_next([=] {
++		crl::on_main(&_outer, [=] {
++			refresh();
++		});
++	}, _outer.lifetime());
++
+ 	_activeFilterId = _session->activeChatsFilterCurrent();
+ 	_session->activeChatsFilter(
+ 	) | rpl::filter([=](FilterId id) {
+@@ -357,16 +368,31 @@ void FiltersMenu::refresh() {
+ 	}
+ 	_reorder->cancel();
+ 
++	const auto &list = filters->list();
++	const auto hideAllChats = Spark::SparkSettings::hideAllChatsTab()
++		&& (list.size() > 1);
++	const auto firstVisibleFilterId = [&] {
++		for (const auto &filter : list) {
++			if (!hideAllChats || filter.id()) {
++				return filter.id();
++			}
++		}
++		return FilterId(0);
++	}();
++
+ 	_reorder->clearPinnedIntervals();
+ 	const auto maxLimit = (reorderAll ? 1 : 0)
+ 		+ Data::PremiumLimits(&_session->session()).dialogFiltersCurrent();
+ 	const auto premiumFrom = (reorderAll ? 0 : 1) + maxLimit;
+-	if (!reorderAll) {
++	if (!reorderAll && !hideAllChats) {
+ 		_reorder->addPinnedInterval(0, 1);
+ 	}
++	const auto visiblePremiumFrom = std::max(
++		0,
++		premiumFrom - (hideAllChats ? 1 : 0));
+ 	_reorder->addPinnedInterval(
+-		premiumFrom,
+-		std::max(1, int(filters->list().size()) - maxLimit));
++		visiblePremiumFrom,
++		std::max(1, int(list.size()) - maxLimit));
+ 
+ 	// Remember which folder holds keyboard focus so the roving Tab-stop can be
+ 	// re-established on its replacement after the rebuild: the new buttons are
+@@ -382,10 +408,17 @@ void FiltersMenu::refresh() {
+ 
+ 	auto now = base::flat_map<int, base::unique_qptr<Ui::SideBarButton>>();
+ 	const auto &currentFilter = _session->activeChatsFilterCurrent();
+-	for (const auto &filter : filters->list()) {
+-		const auto nextIsLocked = (now.size() >= premiumFrom);
++	if (hideAllChats && !currentFilter && firstVisibleFilterId) {
++		_session->setActiveChatsFilter(firstVisibleFilterId);
++	}
++	for (auto i = 0; i != int(list.size()); ++i) {
++		const auto &filter = list[i];
++		if (hideAllChats && !filter.id()) {
++			continue;
++		}
++		const auto nextIsLocked = (i >= premiumFrom);
+ 		if (nextIsLocked && (currentFilter == filter.id())) {
+-			_session->setActiveChatsFilter(FilterId(0));
++			_session->setActiveChatsFilter(firstVisibleFilterId);
+ 		}
+ 		auto button = prepareButton(
+ 			_list,
+@@ -605,7 +638,8 @@ base::unique_qptr<Ui::SideBarButton> FiltersMenu::prepareButton(
+ 			const auto muted = (chatsMuted + state.marksMuted);
+ 			const auto count = (chats + state.marks)
+ 				- (includeMuted ? 0 : muted);
+-			const auto string = !count
++			const auto hideBadge = Spark::SparkSettings::hideFolderUnreadBadges();
++			const auto string = (hideBadge || !count)
+ 				? QString()
+ 				: (count > 999)
+ 				? "99+"
+@@ -803,9 +837,21 @@ void FiltersMenu::applyReorder(
+ 			filters->moveAllToFront();
+ 		}
+ 	}
+-	Assert(oldPosition >= 0 && oldPosition < list.size());
+-	Assert(newPosition >= 0 && newPosition < list.size());
+-	const auto id = list[oldPosition].id();
++	const auto hideAllChats = Spark::SparkSettings::hideAllChatsTab()
++		&& (list.size() > 1);
++	auto visibleIndices = std::vector<int>();
++	visibleIndices.reserve(list.size());
++	for (auto idx = 0; idx != int(list.size()); ++idx) {
++		if (hideAllChats && !list[idx].id()) {
++			continue;
++		}
++		visibleIndices.push_back(idx);
++	}
++	Assert(oldPosition >= 0 && oldPosition < int(visibleIndices.size()));
++	Assert(newPosition >= 0 && newPosition < int(visibleIndices.size()));
++	const auto realOld = visibleIndices[oldPosition];
++	const auto realNew = visibleIndices[newPosition];
++	const auto id = list[realOld].id();
+ 	const auto i = _filters.find(id);
+ 	Assert(i != end(_filters));
+ 	Assert(i->second == widget);
+@@ -815,7 +861,7 @@ void FiltersMenu::applyReorder(
+ 	) | ranges::views::transform(
+ 		&Data::ChatFilter::id
+ 	) | ranges::to_vector;
+-	base::reorder(order, oldPosition, newPosition);
++	base::reorder(order, realOld, realNew);
+ 
+ 	_ignoreRefresh = true;
+ 	filters->saveOrder(order);
 diff --git a/Telegram/SourceFiles/window/window_main_menu.cpp b/Telegram/SourceFiles/window/window_main_menu.cpp
-index db8dcec..20a4d13 100644
+index db8dcec..648785d 100644
 --- a/Telegram/SourceFiles/window/window_main_menu.cpp
 +++ b/Telegram/SourceFiles/window/window_main_menu.cpp
-@@ -7,6 +7,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
+@@ -7,6 +7,9 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
  */
  #include "window/window_main_menu.h"
  
++#include "spark/ui/command_palette_box.h"
 +#include "spark/ui/spark_settings_box.h"
 +
  #include "apiwrap.h"
  #include "base/event_filter.h"
  #include "base/qt_signal_producer.h"
-@@ -388,8 +390,8 @@ MainMenu::MainMenu(
+@@ -388,8 +391,8 @@ MainMenu::MainMenu(
  	parentResized();
  
  	_telegram->setMarkedText(tr::link(
@@ -1736,20 +5089,61 @@ index db8dcec..20a4d13 100644
  	_telegram->setLinksTrusted();
  	// The canary version is too long for the "Version {version}" form.
  	_version->setMarkedText(
-@@ -767,6 +769,13 @@ void MainMenu::setupMenu() {
+@@ -767,6 +770,19 @@ void MainMenu::setupMenu() {
  			_controller->session().supportTemplates().reload();
  		});
  	}
-+	addAction(
++	const auto sparkBtn = addAction(
 +		rpl::single(u"Spark Settings"_q),
-+		{ &st::menuIconSettings }
++		{});
++	Spark::Ui::AddSparkStarIcon(sparkBtn, true);
++	sparkBtn->setClickedCallback([=] {
++		controller->showSettings(Spark::Ui::SparkSettingsId());
++	});
++	addAction(
++		rpl::single(u"Spark AI & Search"_q),
++		{ &st::menuIconSearch }
 +	)->setClickedCallback([=] {
-+		Spark::Ui::SparkSettingsBox::Show(controller->widget().get(),
-+			static_cast<Spark::AccountId>(controller->session().userId().bare));
++		Spark::Ui::CommandPaletteBox::Show(controller->widget().get());
 +	});
  	addAction(
  		tr::lng_menu_settings(),
  		{ &st::menuIconSettings }
+diff --git a/Telegram/SourceFiles/window/window_peer_menu.cpp b/Telegram/SourceFiles/window/window_peer_menu.cpp
+index 25a3d52..a315d2c 100644
+--- a/Telegram/SourceFiles/window/window_peer_menu.cpp
++++ b/Telegram/SourceFiles/window/window_peer_menu.cpp
+@@ -1938,6 +1938,30 @@ void Filler::fillHistoryActions() {
+ 	addToggleMuteSubmenu(true);
+ 	addCreateTopic();
+ 	addInfo();
++	if (_thread || _peer) {
++		const auto controller = _controller;
++		const auto thread = _thread;
++		const auto topic = _topic;
++		const auto peer = _peer;
++		_addAction(u"Jump to First Message"_q, [=] {
++			if (topic) {
++				controller->showTopic(
++					topic,
++					topic->rootId(),
++					Window::SectionShow::Way::ClearStack);
++			} else if (thread) {
++				controller->showThread(
++					thread,
++					MsgId(1),
++					Window::SectionShow::Way::ClearStack);
++			} else if (peer) {
++				controller->showPeerHistory(
++					peer,
++					Window::SectionShow::Way::ClearStack,
++					MsgId(1));
++			}
++		}, &st::menuIconAbove);
++	}
+ 	addViewAsTopics();
+ 	addManageChat();
+ 	addStoryArchive();
 diff --git a/Telegram/SourceFiles/window/window_restore_shell.cpp b/Telegram/SourceFiles/window/window_restore_shell.cpp
 index 3e49f93..567d617 100644
 --- a/Telegram/SourceFiles/window/window_restore_shell.cpp

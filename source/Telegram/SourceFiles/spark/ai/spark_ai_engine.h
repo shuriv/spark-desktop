@@ -3,6 +3,7 @@
 #include "spark/spark_async.h"
 #include "spark/spark_types.h"
 
+#include <QtCore/QByteArray>
 #include <QtCore/QString>
 #include <QtCore/QVector>
 
@@ -36,12 +37,19 @@ public:
 		AccountId accountId, QString text, QString targetLanguage,
 		TextDone done, TokenDone token = {});
 	[[nodiscard]] RequestHandle requestRewrite(
-		AccountId accountId, QString text, QString tone, TextDone done);
+		AccountId accountId, QString text, QString tone,
+		TextDone done, TokenDone token = {});
 	[[nodiscard]] RequestHandle requestDigest(
 		AccountId accountId, QVector<MessageSnapshot> unread, int maxMessages,
-		TextDone done);
+		TextDone done, TokenDone token = {});
+	[[nodiscard]] RequestHandle requestPrompt(
+		AccountId accountId, QString systemPrompt, QString userPrompt,
+		TextDone done, TokenDone token = {});
 	[[nodiscard]] RequestHandle requestTranscription(
 		AccountId accountId, QString mediaPath, TextDone done);
+	[[nodiscard]] RequestHandle requestTranscriptionBytes(
+		AccountId accountId, QByteArray audioBytes, QString extensionHint,
+		TextDone done);
 	[[nodiscard]] RequestHandle requestSearch(
 		AccountId accountId, QString query, int limit, PeerId peerFilter,
 		SearchDone done);

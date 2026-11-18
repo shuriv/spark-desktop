@@ -285,11 +285,23 @@ public:
 		AccountId accountId,
 		PeerId peerId,
 		TopicRootId topicRootId = kNoTopic);
+	[[nodiscard]] static std::vector<ReadState> allReadStates(
+		AccountId accountId);
+	[[nodiscard]] static std::vector<StoryRead> allStoryReads(
+		AccountId accountId);
 
+	[[nodiscard]] static std::optional<DeletedRecord> deletedMessage(
+		AccountId accountId,
+		PeerId peerId,
+		MsgId msgId);
 	[[nodiscard]] static std::vector<DeletedRecord> deletedInRange(
 		AccountId accountId,
 		PeerId peerId,
 		TopicRootId topicRootId,
+		MessageIdRange range);
+	[[nodiscard]] static std::vector<DeletedRecord> deletedInPeerRange(
+		AccountId accountId,
+		PeerId peerId,
 		MessageIdRange range);
 	[[nodiscard]] static std::vector<EditedRevision> revisionsFor(
 		AccountId accountId,

@@ -81,7 +81,9 @@ GhostModeController::Suppress GhostModeController::shouldSuppressStoryRead(
 	// Persist the local story watermark and mark viewed locally; no MTP request.
 	StorageQueue::instance().enqueueStoryRead(
 		StoryRead{ accountId, peerId, maxStoryId });
-	host(accountId).setStoryViewed(peerId, maxStoryId);
+	if (hasHost(accountId)) {
+		host(accountId).setStoryViewed(peerId, maxStoryId);
+	}
 	fire(QStringLiteral("story-read-suppressed:%1:%2")
 		.arg(static_cast<qlonglong>(peerId))
 		.arg(static_cast<qlonglong>(maxStoryId)));
@@ -90,11 +92,19 @@ GhostModeController::Suppress GhostModeController::shouldSuppressStoryRead(
 
 GhostModeController::Suppress GhostModeController::shouldSuppressStoryViewIncrement(
 		AccountId accountId,
-		PeerId peerId) {
+		PeerId peerId,
+		StoryId maxStoryId) {
 	if (!accountId
 		|| !peerId
 		|| !SparkSettings::ghostEnabledFor(peerId, GhostSubMode::Stories)) {
 		return Suppress::Send;
+	}
+	if (maxStoryId > 0) {
+		StorageQueue::instance().enqueueStoryRead(
+			StoryRead{ accountId, peerId, maxStoryId });
+		if (hasHost(accountId)) {
+			host(accountId).setStoryViewed(peerId, maxStoryId);
+		}
 	}
 	fire(QStringLiteral("story-view-suppressed:%1")
 		.arg(static_cast<qlonglong>(peerId)));
@@ -132,14 +142,22 @@ bool GhostModeController::forceOfflineStatus() {
 void GhostModeController::onMessageSent(
 		AccountId accountId,
 		PeerId peerId) {
-	if (!accountId || !SparkSettings::ghostEnabled(GhostSubMode::OnlineStatus)) {
+	if (!accountId
+		|| !hasHost(accountId)
+		|| !SparkSettings::ghostEnabled(GhostSubMode::OnlineStatus)) {
 		return;
 	}
 	// Detached-but-managed worker: 250ms after a send, force the account
 	// offline again. The UI/MTP dispatch is marshalled back via runOnMain().
 	_statusQueue.post([this, accountId, peerId] {
 		std::this_thread::sleep_for(std::chrono::milliseconds{ 250 });
+		if (!hasHost(accountId)) {
+			return;
+		}
 		host(accountId).runOnMain([this, accountId, peerId] {
+			if (!hasHost(accountId)) {
+				return;
+			}
 			// Re-check at dispatch time; the user may have toggled the setting.
 			if (SparkSettings::ghostEnabled(GhostSubMode::OnlineStatus)) {
 				// MTPaccount_UpdateStatus(MTP_bool(true)) == offline.
@@ -174,8 +192,21 @@ void GhostModeController::reconcileDialog(
 		topicRootId);
 	const auto effective = (std::max)(serverReadInboxMaxId, localMax);
 
-	auto &adapter = host(accountId);
-	adapter.applyLocalGhostReadTill(peerId, topicRootId, effective);
+#if defined(SPARK_DESKTOP_BUILD)
+	if (localMax > serverReadInboxMaxId && hasHost(accountId)) {
+		host(accountId).applyLocalGhostReadTill(
+			peerId,
+			topicRootId,
+			effective);
+	}
+#else
+	if (hasHost(accountId)) {
+		host(accountId).applyLocalGhostReadTill(
+			peerId,
+			topicRootId,
+			effective);
+	}
+#endif
 	fire(QStringLiteral("dialog-reconciled:%1")
 		.arg(static_cast<qlonglong>(effective)));
 }
@@ -184,7 +215,10 @@ void GhostModeController::flushRealReads(
 		AccountId accountId,
 		PeerId peerId,
 		TopicRootId topicRootId) {
-	if (!accountId || !peerId || !SparkSettings::sendReadOnOutgoing()) {
+	if (!accountId
+		|| !peerId
+		|| !hasHost(accountId)
+		|| !SparkSettings::sendReadOnOutgoing()) {
 		return;
 	}
 	StorageQueue::instance().flush();

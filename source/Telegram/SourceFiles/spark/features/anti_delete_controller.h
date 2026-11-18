@@ -88,9 +88,13 @@ public:
 		const QString &oldMediaPath,
 		TimeId editDate);
 
-	// d) Forum-topic slice rehydration. Flushes StorageQueue, runs
-	//    Storage::deletedInRange() off the GUI thread on _rehydrateQueue, and
-	//    marshals each injectDeletedItem() back via host().runOnMain().
+	// d) History & forum-topic slice rehydration. Flushes StorageQueue, runs
+	//    Storage queries off the GUI thread on _rehydrateQueue, and marshals
+	//    each injectDeletedItem() back via host(accountId).runOnMain().
+	void rehydrateHistorySlice(
+		AccountId accountId,
+		PeerId peerId,
+		MessageIdRange range);
 	void rehydrateForumTopicSlice(
 		AccountId accountId,
 		PeerId peerId,

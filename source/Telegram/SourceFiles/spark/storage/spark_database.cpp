@@ -100,9 +100,22 @@ INSERT INTO spark_msg_fts(rowid, text_plain, peer_id, msg_id)
 VALUES(?,?,?,?);
 )sql";
 
+constexpr std::string_view kDeleteVecRow = R"sql(
+DELETE FROM spark_msg_vec_accounts WHERE msg_rowid = ?1;
+)sql";
+
 constexpr std::string_view kInsertVec = R"sql(
-INSERT OR REPLACE INTO spark_msg_vec_accounts(msg_rowid, account_id, peer_id, embedding)
-VALUES(?,?,?,vec_int8(?));
+INSERT INTO spark_msg_vec_accounts(msg_rowid, account_id, peer_id, embedding)
+VALUES(?1, ?2, ?3, vec_int8(?4));
+)sql";
+
+constexpr std::string_view kDeleteVecRowLegacy = R"sql(
+DELETE FROM spark_msg_vec_accounts WHERE rowid = ?1;
+)sql";
+
+constexpr std::string_view kInsertVecLegacy = R"sql(
+INSERT INTO spark_msg_vec_accounts(rowid, account_id, embedding)
+VALUES(?1, ?2, vec_int8(?3));
 )sql";
 
 class Statement final {
@@ -447,7 +460,10 @@ bool Database::open(const QString &path) {
 		if (_open.load(std::memory_order_acquire)) {
 			return true;
 		}
-		QDir().mkpath(QFileInfo(path).absolutePath());
+		const QFileInfo fileInfo(path);
+		const auto existedBeforeOpen = fileInfo.exists()
+			&& (fileInfo.size() > 0);
+		QDir().mkpath(fileInfo.absolutePath());
 		const auto utf8 = path.toUtf8();
 		sqlite3 *raw = nullptr;
 		const auto rc = sqlite3_open_v2(
@@ -468,12 +484,40 @@ bool Database::open(const QString &path) {
 		auto *db = _db.get();
 
 		if (SparkSettings::encryptedArchive()) {
-			// A stored passphrase means the handle must be keyed or not opened.
 			if (!ArchiveCrypto::applyDatabaseKey(db)) {
-				qWarning("Spark: archive key could not be applied; refusing to "
-					"open the database unkeyed");
-				_db.reset();
-				return false;
+				auto openedPlaintext = false;
+				if (existedBeforeOpen) {
+					_db.reset();
+					db = nullptr;
+					sqlite3 *plainRaw = nullptr;
+					const auto plainRc = sqlite3_open_v2(
+						utf8.constData(),
+						&plainRaw,
+						SQLITE_OPEN_READWRITE | SQLITE_OPEN_FULLMUTEX,
+						nullptr);
+					if (plainRc == SQLITE_OK && plainRaw) {
+						_db.reset(plainRaw);
+						db = _db.get();
+						Statement probe(
+							db,
+							"SELECT count(*) FROM sqlite_master;");
+						if (probe.ok() && probe.stepRow()) {
+							openedPlaintext = true;
+							qWarning("Spark: archive key could not be applied, "
+								"but existing %s is valid plaintext SQLite; "
+								"keeping it open unencrypted",
+								qUtf8Printable(path));
+						}
+					} else if (plainRaw) {
+						sqlite3_close_v2(plainRaw);
+					}
+				}
+				if (!openedPlaintext) {
+					qWarning("Spark: archive key could not be applied; refusing to "
+						"open the database unkeyed");
+					_db.reset();
+					return false;
+				}
 			}
 		}
 		if (!RunScript(db, Schema::kPragmas)
@@ -693,15 +737,37 @@ bool StorageQueue::bindEmbedding(
 		return false;
 	}
 	Statement statement(db, kInsertVec);
-	return statement.ok()
-		&& statement.bindInt(1, record.msgRowId)
-		&& statement.bindInt(2, record.accountId)
-		&& statement.bindInt(3, record.peerId)
-		&& statement.bindBlob(
-			4,
+	if (statement.ok()) {
+		Statement remove(db, kDeleteVecRow);
+		if (!remove.ok()
+			|| !remove.bindInt(1, record.msgRowId)
+			|| !remove.stepDone()) {
+			return false;
+		}
+		return statement.bindInt(1, record.msgRowId)
+			&& statement.bindInt(2, record.accountId)
+			&& statement.bindInt(3, record.peerId)
+			&& statement.bindBlob(
+				4,
+				record.embedding.data(),
+				static_cast<int>(record.embedding.size()))
+			&& statement.stepDone();
+	}
+	Statement removeLegacy(db, kDeleteVecRowLegacy);
+	if (!removeLegacy.ok()
+		|| !removeLegacy.bindInt(1, record.msgRowId)
+		|| !removeLegacy.stepDone()) {
+		return false;
+	}
+	Statement legacy(db, kInsertVecLegacy);
+	return legacy.ok()
+		&& legacy.bindInt(1, record.msgRowId)
+		&& legacy.bindInt(2, record.accountId)
+		&& legacy.bindBlob(
+			3,
 			record.embedding.data(),
 			static_cast<int>(record.embedding.size()))
-		&& statement.stepDone();
+		&& legacy.stepDone();
 }
 
 bool StorageQueue::writeBatch(sqlite3 *db, const Batch &batch) {
@@ -740,7 +806,11 @@ bool StorageQueue::writeBatch(sqlite3 *db, const Batch &batch) {
 		if (!it->valid()) {
 			continue;
 		}
-		ok = bindEmbedding(db, *it);
+		if (!bindEmbedding(db, *it)) {
+			qWarning("Spark: sqlite-vec insert skipped for msg_rowid=%lld: %s",
+				static_cast<long long>(it->msgRowId),
+				SqliteErrorText(db));
+		}
 	}
 	for (auto it = batch.deleted.begin(); ok && it != batch.deleted.end(); ++it) {
 		ok = bindDeleted(db, *it);
@@ -929,6 +999,21 @@ void StorageQueue::remount() {
 	}
 	_accepting.store(true, std::memory_order_release);
 	_mounted.store(true, std::memory_order_release);
+	auto startTicker = false;
+	{
+		const std::lock_guard lock(_mutex);
+		if (!_running) {
+			_running = true;
+			startTicker = true;
+		}
+	}
+	if (startTicker) {
+		if (_ticker.joinable()
+			&& _ticker.get_id() != std::this_thread::get_id()) {
+			_ticker.join();
+		}
+		_ticker = std::thread([this] { tickerLoop(); });
+	}
 	_wake.notify_all();
 	qInfo("Spark: archive remounted");
 }
@@ -1066,6 +1151,130 @@ ReadState Storage::readState(
 		: found->second;
 }
 
+std::vector<ReadState> Storage::allReadStates(AccountId accountId) {
+	if (!accountId) {
+		return {};
+	}
+	constexpr std::string_view kQuery = R"sql(
+SELECT peer_id, topic_root_id, local_read_inbox_max_id, server_read_inbox_max_id
+FROM spark_read_state
+WHERE account_id = ?;
+)sql";
+	auto fromDb = Database::instance().withHandle<std::vector<ReadState>>(
+		[accountId](sqlite3 *db) {
+			std::vector<ReadState> rows;
+			Statement statement(db, kQuery);
+			if (!statement.ok() || !statement.bindInt(1, accountId)) {
+				return rows;
+			}
+			while (statement.stepRow()) {
+				rows.push_back(ReadState{
+					accountId,
+					statement.columnInt(0),
+					statement.columnInt(1),
+					statement.columnInt(2),
+					statement.columnInt(3),
+				});
+			}
+			return rows;
+		});
+	std::vector<ReadState> result;
+	const auto lock = std::lock_guard(ReadStateMutex);
+	for (const auto &row : fromDb) {
+		auto &cached = ReadStates[PeerTopicKey{
+			row.accountId,
+			row.peerId,
+			row.topicRootId,
+		}];
+		cached.accountId = row.accountId;
+		cached.peerId = row.peerId;
+		cached.topicRootId = row.topicRootId;
+		cached.localReadInboxMaxId = (std::max)(
+			cached.localReadInboxMaxId,
+			row.localReadInboxMaxId);
+		cached.serverReadInboxMaxId = (std::max)(
+			cached.serverReadInboxMaxId,
+			row.serverReadInboxMaxId);
+	}
+	for (const auto &[key, state] : ReadStates) {
+		if (key.accountId == accountId) {
+			result.push_back(state);
+		}
+	}
+	return result;
+}
+
+std::vector<StoryRead> Storage::allStoryReads(AccountId accountId) {
+	if (!accountId) {
+		return {};
+	}
+	constexpr std::string_view kQuery = R"sql(
+SELECT peer_id, max_story_id
+FROM spark_story_reads
+WHERE account_id = ?;
+)sql";
+	return Database::instance().withHandle<std::vector<StoryRead>>(
+		[accountId](sqlite3 *db) {
+			std::vector<StoryRead> result;
+			Statement statement(db, kQuery);
+			if (!statement.ok() || !statement.bindInt(1, accountId)) {
+				return result;
+			}
+			while (statement.stepRow()) {
+				result.push_back(StoryRead{
+					accountId,
+					statement.columnInt(0),
+					static_cast<StoryId>(statement.columnInt(1)),
+				});
+			}
+			return result;
+		});
+}
+
+std::optional<DeletedRecord> Storage::deletedMessage(
+		AccountId accountId,
+		PeerId peerId,
+		MsgId msgId) {
+	if (!accountId || !peerId || !msgId) {
+		return std::nullopt;
+	}
+	constexpr std::string_view kQuery = R"sql(
+SELECT id, peer_id, topic_root_id, msg_id, sender_id, msg_date, deleted_at,
+       is_ttl_expired, text_plain, entities_json, reply_to_msg_id,
+       media_path, media_meta_json
+FROM spark_deleted_messages
+WHERE account_id = ? AND peer_id = ? AND msg_id = ?
+LIMIT 1;
+)sql";
+	return Database::instance().withHandle<std::optional<DeletedRecord>>(
+		[accountId, peerId, msgId](sqlite3 *db) -> std::optional<DeletedRecord> {
+			Statement statement(db, kQuery);
+			if (!statement.ok()
+				|| !statement.bindInt(1, accountId)
+				|| !statement.bindInt(2, peerId)
+				|| !statement.bindInt(3, msgId)
+				|| !statement.stepRow()) {
+				return std::nullopt;
+			}
+			DeletedRecord record;
+			record.rowId = statement.columnInt(0);
+			record.snapshot.accountId = accountId;
+			record.snapshot.peerId = statement.columnInt(1);
+			record.snapshot.topicRootId = statement.columnInt(2);
+			record.snapshot.msgId = statement.columnInt(3);
+			record.snapshot.senderId = statement.columnInt(4);
+			record.snapshot.date = statement.columnInt(5);
+			record.deletedAt = statement.columnInt(6);
+			record.isTtlExpired = statement.columnInt(7) != 0;
+			record.snapshot.textPlain = statement.columnString(8);
+			record.snapshot.entitiesJson = statement.columnBytes(9);
+			record.snapshot.replyToMsgId = statement.columnInt(10);
+			record.snapshot.mediaPath = statement.columnString(11);
+			record.snapshot.mediaMetaJson = statement.columnBytes(12);
+			return record;
+		});
+}
+
 std::vector<DeletedRecord> Storage::deletedInRange(
 		AccountId accountId,
 		PeerId peerId,
@@ -1090,6 +1299,55 @@ ORDER BY msg_id ASC;
 				|| !statement.bindInt(3, topicRootId)
 				|| !statement.bindInt(4, range.minId)
 				|| !statement.bindInt(5, range.maxId)) {
+				return result;
+			}
+			while (statement.stepRow()) {
+				DeletedRecord record;
+				record.rowId = statement.columnInt(0);
+				record.snapshot.accountId = accountId;
+				record.snapshot.peerId = statement.columnInt(1);
+				record.snapshot.topicRootId = statement.columnInt(2);
+				record.snapshot.msgId = statement.columnInt(3);
+				record.snapshot.senderId = statement.columnInt(4);
+				record.snapshot.date = statement.columnInt(5);
+				record.deletedAt = statement.columnInt(6);
+				record.isTtlExpired = statement.columnInt(7) != 0;
+				record.snapshot.textPlain = statement.columnString(8);
+				record.snapshot.entitiesJson = statement.columnBytes(9);
+				record.snapshot.replyToMsgId = statement.columnInt(10);
+				record.snapshot.mediaPath = statement.columnString(11);
+				record.snapshot.mediaMetaJson = statement.columnBytes(12);
+				result.push_back(std::move(record));
+			}
+			return result;
+		});
+}
+
+std::vector<DeletedRecord> Storage::deletedInPeerRange(
+		AccountId accountId,
+		PeerId peerId,
+		MessageIdRange range) {
+	if (!accountId || !peerId || range.maxId < range.minId) {
+		return {};
+	}
+	constexpr std::string_view kQuery = R"sql(
+SELECT id, peer_id, topic_root_id, msg_id, sender_id, msg_date, deleted_at,
+       is_ttl_expired, text_plain, entities_json, reply_to_msg_id,
+       media_path, media_meta_json
+FROM spark_deleted_messages
+WHERE account_id = ? AND peer_id = ?
+  AND msg_id BETWEEN ? AND ?
+ORDER BY msg_id ASC;
+)sql";
+	return Database::instance().withHandle<std::vector<DeletedRecord>>(
+		[accountId, peerId, range](sqlite3 *db) {
+			std::vector<DeletedRecord> result;
+			Statement statement(db, kQuery);
+			if (!statement.ok()
+				|| !statement.bindInt(1, accountId)
+				|| !statement.bindInt(2, peerId)
+				|| !statement.bindInt(3, range.minId)
+				|| !statement.bindInt(4, range.maxId)) {
 				return result;
 			}
 			while (statement.stepRow()) {
