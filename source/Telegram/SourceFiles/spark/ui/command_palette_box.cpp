@@ -1,12 +1,14 @@
 #include "spark/ui/command_palette_box.h"
 
 #include "spark/features/anti_delete_controller.h"
+#include "spark/features/spark_power_tools.h"
 #include "spark/plugins/spark_plugin_engine.h"
 #include "spark/spark_host.h"
 #include "spark/spark_runtime.h"
 #include "spark/spark_settings.h"
 #include "spark/ui/plugin_settings_box.h"
 #include "spark/ui/revisions_box.h"
+#include "spark/ui/spark_power_boxes.h"
 #include "spark/ui/spark_settings_box.h"
 
 #include <QtCore/QFileInfo>
@@ -135,6 +137,127 @@ constexpr const char *kAiLanguages[] = {
 		QWidget *widget) {
 	const auto window = ResolveWindowController(widget);
 	return window ? window->sessionController() : nullptr;
+}
+
+[[nodiscard]] Window::SessionController *ResolveWindowSessionController(
+		QWidget *parent,
+		AccountId accountId) {
+	if (!Core::IsAppLaunched()) {
+		return nullptr;
+	}
+	if (parent) {
+		if (const auto window = Core::App().findWindow(parent)) {
+			if (const auto sc = window->sessionController()) {
+				return sc;
+			}
+		}
+	}
+	if (accountId != 0 && hasHost(accountId)) {
+		if (const auto mainWin = host(accountId).mainWindow()) {
+			if (const auto window = Core::App().findWindow(mainWin)) {
+				if (const auto sc = window->sessionController()) {
+					return sc;
+				}
+			}
+		}
+	}
+	if (const auto active = Core::App().activeWindow()) {
+		return active->sessionController();
+	}
+	return nullptr;
+}
+
+[[nodiscard]] bool HasMathOperator(const QString &query) {
+	for (const auto ch : query) {
+		if (ch == QLatin1Char('+')
+			|| ch == QLatin1Char('-')
+			|| ch == QLatin1Char('*')
+			|| ch == QLatin1Char('/')
+			|| ch == QLatin1Char('^')
+			|| ch == QLatin1Char('(')
+			|| ch == QLatin1Char(')')) {
+			return true;
+		}
+	}
+	return false;
+}
+
+[[nodiscard]] MathEvalResult EvaluatePaletteMath(const QString &rawQuery) {
+	const auto trimmed = rawQuery.trimmed();
+	if (trimmed.isEmpty()) {
+		return {};
+	}
+	if (trimmed.startsWith(QLatin1Char('='))) {
+		const auto expr = trimmed.mid(1).trimmed();
+		return expr.isEmpty()
+			? MathEvalResult{}
+			: PowerTools::evaluateMathExpression(expr);
+	}
+	if (HasMathOperator(trimmed)) {
+		return PowerTools::evaluateMathExpression(trimmed);
+	}
+	return {};
+}
+
+enum class PaletteQuickActionKind {
+	Bookmarks,
+	SpamAndShadowban,
+	MathEvaluator,
+	DeviceModel,
+	BackupRestore,
+};
+
+struct PaletteQuickAction {
+	PaletteQuickActionKind kind;
+	const char *title;
+	std::initializer_list<const char*> keywords;
+};
+
+constexpr PaletteQuickAction kPaletteQuickActions[] = {
+	{
+		PaletteQuickActionKind::Bookmarks,
+		"Local Bookmarks (★)",
+		{ "bookmark", "bookmarks", "star", "saved" },
+	},
+	{
+		PaletteQuickActionKind::SpamAndShadowban,
+		"Manage Shadowbans & Spam Rules",
+		{ "filter", "filters", "shadowban", "spam", "rule", "rules" },
+	},
+	{
+		PaletteQuickActionKind::MathEvaluator,
+		"Math & Expression Evaluator",
+		{ "math", "calc", "calculator", "eval", "expression" },
+	},
+	{
+		PaletteQuickActionKind::DeviceModel,
+		"Session Device Name",
+		{ "device", "model", "session" },
+	},
+	{
+		PaletteQuickActionKind::BackupRestore,
+		"Backup & Restore (.sparkbackup.json)",
+		{ "backup", "restore", "export", "import", "json" },
+	},
+};
+
+[[nodiscard]] bool MatchesQuickAction(
+		const PaletteQuickAction &entry,
+		const QString &trimmedQuery) {
+	if (trimmedQuery.isEmpty()) {
+		return true;
+	}
+	const auto lower = trimmedQuery.toLower();
+	if (lower.size() < 2) {
+		return false;
+	}
+	for (const auto *raw : entry.keywords) {
+		const auto kw = QString::fromUtf8(raw);
+		if (kw.contains(lower) || lower.contains(kw)) {
+			return true;
+		}
+	}
+	return false;
 }
 
 [[nodiscard]] AccountId ResolveAccountForWidget(QWidget *widget) {
@@ -829,8 +952,12 @@ public:
 		::Ui::SlideWrap<::Ui::VerticalLayout> *wrap = nullptr;
 	};
 	std::vector<std::unique_ptr<Row>> rows;
+	rpl::variable<QString> mathText;
+	QString mathValue;
+	::Ui::SlideWrap<::Ui::VerticalLayout> *mathWrap = nullptr;
+	Fn<void(const QString &)> updateMath;
 	rpl::variable<QString> hint{
-		u"Search captured messages of this account, fully on-device."_q
+		u"Quick actions & local search"_q
 	};
 	rpl::lifetime lifetime;
 
@@ -845,10 +972,18 @@ CommandPaletteBox::~CommandPaletteBox() {
 void CommandPaletteBox::search(QString query) {
 	Ai::Engine::cancel(_searchRequest);
 	_query = query.trimmed();
-	if (_query.isEmpty() || _query.startsWith(QLatin1Char('/'))) {
+#if defined(SPARK_DESKTOP_BUILD)
+	if (_d && _d->updateMath) {
+		_d->updateMath(_query);
+	}
+#endif
+	if (_query.isEmpty()
+		|| _query.startsWith(QLatin1Char('/'))
+		|| _query.startsWith(QLatin1Char('='))) {
 		applyHits({}, {});
 		return;
 	}
+	applyHits({}, {});
 	const auto guard = QPointer<CommandPaletteBox>(this);
 	const auto expected = _query;
 	_searchRequest = Ai::Engine::instance().requestSearch(
@@ -973,12 +1108,50 @@ void CommandPaletteBox::prepare() {
 		object_ptr<::Ui::InputField>(
 			this,
 			st::defaultInputField,
-			rpl::single(u"Search this account's captured messages..."_q),
+			rpl::single(u"Search messages, type = for math, or filter actions..."_q),
 			QString()),
 		st::boxRowPadding);
 	::Ui::PostponeCall(this, [=] {
 		input->setFocusFast();
 	});
+
+	{
+		auto mathInner = object_ptr<::Ui::VerticalLayout>(layout);
+		Settings::AddButtonWithLabel(
+			mathInner.data(),
+			_d->mathText.value(),
+			rpl::single(u"copy"_q),
+			st::defaultSettingsButton
+		)->setClickedCallback([this] {
+			if (!_d || _d->mathValue.isEmpty()) {
+				return;
+			}
+			QGuiApplication::clipboard()->setText(_d->mathValue);
+			showToast(u"Copied \"%1\" to clipboard."_q.arg(_d->mathValue));
+		});
+		auto mathWrap = object_ptr<::Ui::SlideWrap<::Ui::VerticalLayout>>(
+			layout,
+			std::move(mathInner));
+		_d->mathWrap = mathWrap.data();
+		layout->add(std::move(mathWrap));
+		_d->mathWrap->toggle(false, anim::type::instant);
+
+		_d->updateMath = [this](const QString &rawQuery) {
+			if (!_d || !_d->mathWrap) {
+				return;
+			}
+			const auto mathRes = EvaluatePaletteMath(rawQuery);
+			if (mathRes.ok) {
+				_d->mathValue = mathRes.formatted;
+				_d->mathText = u"= %1 (Click to Copy)"_q.arg(
+					mathRes.formatted);
+				_d->mathWrap->toggle(true, anim::type::instant);
+			} else {
+				_d->mathValue.clear();
+				_d->mathWrap->toggle(false, anim::type::instant);
+			}
+		};
+	}
 
 	Settings::AddButtonWithLabel(
 		layout,
@@ -1069,10 +1242,14 @@ void CommandPaletteBox::prepare() {
 	QObject::connect(_debounce, &QTimer::timeout, this, [this, input] {
 		search(input->getLastText());
 	});
-	_d->lifetime.add(input->changes().start([this] {
+	_d->lifetime.add(input->changes().start([this, input] {
 		Ai::Engine::cancel(_searchRequest);
+		if (_d && _d->updateMath) {
+			_d->updateMath(input->getLastText());
+		}
 		_debounce->start();
 	}, [] {}, [] {}));
+	applyHits({}, {});
 	setInnerWidget(std::move(content));
 }
 
@@ -1082,22 +1259,104 @@ void CommandPaletteBox::applyHits(
 	if (!_d) {
 		return;
 	}
-	_d->hint = error.isEmpty()
-		? u"%1 local result(s)."_q.arg(hits.size())
-		: error;
-	for (auto i = 0; i < static_cast<int>(_d->rows.size()); ++i) {
-		auto &row = _d->rows[static_cast<std::size_t>(i)];
-		if (i < hits.size() && hits[i].accountId == _accountId) {
-			const auto hit = hits[i];
-			row->text = u"[%1] %2"_q.arg(
+	struct RowEntry {
+		QString text;
+		std::function<void()> action;
+	};
+	std::vector<RowEntry> entries;
+	entries.reserve(_d->rows.size());
+
+	for (const auto &quick : kPaletteQuickActions) {
+		if (!MatchesQuickAction(quick, _query)) {
+			continue;
+		}
+		const auto kind = quick.kind;
+		const auto title = QString::fromUtf8(quick.title);
+		const auto exprSeed = (_query.startsWith(QLatin1Char('='))
+			? _query.mid(1).trimmed()
+			: EvaluatePaletteMath(_query).ok
+			? _query
+			: QString());
+		entries.push_back({
+			.text = u"[Action] %1"_q.arg(title),
+			.action = [this, kind, exprSeed] {
+				const auto controller = ResolveWindowSessionController(
+					this,
+					_accountId);
+				if (!controller) {
+					showToast(u"Sign in to an account first."_q);
+					return;
+				}
+				closeBox();
+				switch (kind) {
+				case PaletteQuickActionKind::Bookmarks:
+					ShowLocalBookmarksBox(controller);
+					break;
+				case PaletteQuickActionKind::SpamAndShadowban:
+					ShowSpamAndShadowbanBox(controller);
+					break;
+				case PaletteQuickActionKind::MathEvaluator:
+					ShowMathEvaluatorBox(controller, exprSeed);
+					break;
+				case PaletteQuickActionKind::DeviceModel:
+					ShowDeviceModelBox(controller);
+					break;
+				case PaletteQuickActionKind::BackupRestore:
+					ShowBackupRestoreBox(controller);
+					break;
+				}
+			},
+		});
+	}
+	const auto quickCount = static_cast<int>(entries.size());
+
+	auto hitCount = 0;
+	for (const auto &hit : hits) {
+		if (hit.accountId != _accountId) {
+			continue;
+		}
+		if (entries.size() >= _d->rows.size()) {
+			break;
+		}
+		++hitCount;
+		entries.push_back({
+			.text = u"[%1] %2"_q.arg(
 				hit.source == SearchSource::Semantic ? u"AI"_q : u"text"_q,
-				hit.textPlain.simplified().left(120));
-			row->action = [this, hit] {
+				hit.textPlain.simplified().left(120)),
+			.action = [this, hit] {
 				if (hasHost(hit.accountId)) {
 					closeBox();
 					host(hit.accountId).openMessage(hit.peerId, hit.msgId);
 				}
-			};
+			},
+		});
+	}
+
+	if (_query.isEmpty()) {
+		_d->hint = u"Quick actions (type to search messages or = for math)"_q;
+	} else if (_query.startsWith(QLatin1Char('='))) {
+		const auto expr = _query.mid(1).trimmed();
+		if (expr.isEmpty()) {
+			_d->hint = u"Type a math expression after ="_q;
+		} else {
+			const auto mathRes = PowerTools::evaluateMathExpression(expr);
+			_d->hint = mathRes.ok
+				? u"Math evaluation"_q
+				: (mathRes.error.isEmpty()
+					? u"Invalid math expression"_q
+					: mathRes.error);
+		}
+	} else if (!error.isEmpty() && quickCount == 0) {
+		_d->hint = error;
+	} else {
+		_d->hint = u"%1 local result(s)."_q.arg(quickCount + hitCount);
+	}
+
+	for (auto i = 0; i < static_cast<int>(_d->rows.size()); ++i) {
+		auto &row = _d->rows[static_cast<std::size_t>(i)];
+		if (i < static_cast<int>(entries.size())) {
+			row->text = std::move(entries[static_cast<std::size_t>(i)].text);
+			row->action = std::move(entries[static_cast<std::size_t>(i)].action);
 			row->wrap->toggle(true, anim::type::instant);
 		} else {
 			row->action = {};

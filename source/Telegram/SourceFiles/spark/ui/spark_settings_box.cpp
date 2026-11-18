@@ -1,11 +1,13 @@
 #include "spark/ui/spark_settings_box.h"
 
 #include "spark/features/anti_delete_controller.h"
+#include "spark/features/spark_power_tools.h"
 #include "spark/spark_host.h"
 #include "spark/spark_runtime.h"
 #include "spark/spark_settings.h"
 #include "spark/ui/command_palette_box.h"
 #include "spark/ui/plugin_settings_box.h"
+#include "spark/ui/spark_power_boxes.h"
 
 #include <QtCore/QFileInfo>
 #include <QtCore/QPointer>
@@ -24,6 +26,7 @@
 
 #include "boxes/abstract_box.h"
 #include "core/application.h"
+#include "core/core_settings.h"
 #include "core/file_utilities.h"
 #include "main/main_account.h"
 #include "main/main_domain.h"
@@ -41,6 +44,7 @@
 #include "ui/widgets/buttons.h"
 #include "ui/widgets/continuous_sliders.h"
 #include "ui/widgets/labels.h"
+#include "ui/widgets/popup_menu.h"
 #include "ui/wrap/vertical_layout.h"
 #include "window/window_controller.h"
 #include "window/window_session_controller.h"
@@ -180,6 +184,32 @@ void ShowSparkToast(
 	}
 }
 
+struct DoubleClickOption {
+	DoubleClickAction action;
+	const char *label;
+};
+
+constexpr DoubleClickOption kDoubleClickOptions[] = {
+	{ DoubleClickAction::UpstreamDefault, "Default" },
+	{ DoubleClickAction::Reply, "Reply" },
+	{ DoubleClickAction::QuickReact, "Quick React" },
+	{ DoubleClickAction::EditOrReply, "Edit Own / Reply" },
+	{ DoubleClickAction::CopyText, "Copy Text" },
+	{ DoubleClickAction::RepeatMessage, "Repeat (+1)" },
+	{ DoubleClickAction::TranslateAi, "Translate (Spark AI)" },
+	{ DoubleClickAction::BookmarkLocally, "Bookmark Locally ★" },
+	{ DoubleClickAction::Disabled, "Disabled" },
+};
+
+[[nodiscard]] QString DoubleClickActionLabel(DoubleClickAction action) {
+	for (const auto &option : kDoubleClickOptions) {
+		if (option.action == action) {
+			return QString::fromUtf8(option.label);
+		}
+	}
+	return u"Default"_q;
+}
+
 [[nodiscard]] QString FormatModelQuickLabel(const QString &path) {
 	if (path.isEmpty()) {
 		return u"None · Missing"_q;
@@ -251,6 +281,10 @@ void BuildSparkSettingsContent(
 		});
 	}, container->lifetime());
 
+	if (controller != nullptr) {
+		PowerTools::ensureLoaded();
+	}
+
 	const auto addBoolToggle = [&](
 			const QString &title,
 			const QString &settingKey,
@@ -262,7 +296,7 @@ void BuildSparkSettingsContent(
 		) | rpl::then(
 			mainChanges->events(
 			) | rpl::filter([=](const QString &changed) {
-				return changed == settingKey;
+				return settingKey.isEmpty() || changed == settingKey;
 			}) | rpl::map([=] {
 				return read();
 			})
@@ -619,12 +653,137 @@ void BuildSparkSettingsContent(
 		[] { return SparkSettings::confirmStickerGifSend(); },
 		[](bool v) { SparkSettings::setConfirmStickerGifSend(v); });
 
+	{
+		const auto localActionChanged = container->lifetime().make_state<
+			rpl::event_stream<>
+		>();
+		auto actionLabel = rpl::single(
+			DoubleClickActionLabel(PowerTools::doubleClickAction())
+		) | rpl::then(
+			rpl::merge(
+				mainChanges->events() | rpl::map_to(rpl::empty),
+				localActionChanged->events()
+			) | rpl::map([] {
+				return DoubleClickActionLabel(PowerTools::doubleClickAction());
+			})
+		) | rpl::distinct_until_changed();
+
+		const auto button = ::Settings::AddButtonWithLabel(
+			container,
+			rpl::single(u"Double-Click Message Action"_q),
+			std::move(actionLabel),
+			st::settingsButton,
+			{ &st::menuIconSelect });
+		const auto menu = button->lifetime().make_state<
+			base::unique_qptr<::Ui::PopupMenu>
+		>();
+		button->setClickedCallback([=] {
+			*menu = base::make_unique_q<::Ui::PopupMenu>(
+				button,
+				st::popupMenuWithIcons);
+			const auto current = PowerTools::doubleClickAction();
+			for (const auto &option : kDoubleClickOptions) {
+				const auto actionValue = option.action;
+				const auto text = QString::fromUtf8(option.label);
+				(*menu)->addAction(
+					text,
+					[=] {
+						PowerTools::setDoubleClickAction(actionValue);
+						localActionChanged->fire({});
+					},
+					(actionValue == current) ? &st::menuIconMarkRead : nullptr);
+			}
+			(*menu)->popup(QCursor::pos());
+		});
+	}
+
+	addBoolToggle(
+		u"Top-Center Desktop Notifications"_q,
+		QString(),
+		&st::menuIconNotifications,
+		[] { return PowerTools::topCenterNotifications(); },
+		[](bool v) { PowerTools::setTopCenterNotifications(v); });
+	addBoolToggle(
+		u"Expanded Multi-Account Limit (up to 24)"_q,
+		QString(),
+		&st::menuIconAddAccount,
+		[] { return PowerTools::expandedAccountLimit(); },
+		[](bool v) { PowerTools::setExpandedAccountLimit(v); });
+
 	::Ui::AddSkip(container);
 	::Ui::AddDividerText(
 		container,
 		rpl::single(
-			u"Customize chat geometry, folders, profile diagnostics, and "
-			u"composer behavior across all windows."_q));
+			u"Customize chat geometry, folders, profile diagnostics, "
+			u"notifications, and composer behavior across all windows."_q));
+
+	addBoolToggle(
+		u"Local Visual Premium Star"_q,
+		QString(),
+		&st::menuIconPremium,
+		[] { return PowerTools::localPremiumBadge(); },
+		[](bool v) { PowerTools::setLocalPremiumBadge(v); });
+
+	::Ui::AddSkip(container);
+	::Ui::AddDividerText(
+		container,
+		rpl::single(
+			u"Displays a visual star next to your own name locally. "
+			u"Does not grant server-side Telegram Premium limits."_q));
+
+	::Ui::AddSkip(container);
+	::Ui::AddSubsectionTitle(
+		container,
+		rpl::single(u"Main Drawer Menu Items"_q));
+
+	addBoolToggle(
+		u"Hide \"My Profile\""_q,
+		QString(),
+		&st::menuIconProfile,
+		[] { return PowerTools::hideDrawerMyProfile(); },
+		[](bool v) { PowerTools::setHideDrawerMyProfile(v); });
+	addBoolToggle(
+		u"Hide \"New Group\""_q,
+		QString(),
+		&st::menuIconGroups,
+		[] { return PowerTools::hideDrawerNewGroup(); },
+		[](bool v) { PowerTools::setHideDrawerNewGroup(v); });
+	addBoolToggle(
+		u"Hide \"New Channel\""_q,
+		QString(),
+		&st::menuIconChannel,
+		[] { return PowerTools::hideDrawerNewChannel(); },
+		[](bool v) { PowerTools::setHideDrawerNewChannel(v); });
+	addBoolToggle(
+		u"Hide \"Contacts\""_q,
+		QString(),
+		&st::menuIconUserShow,
+		[] { return PowerTools::hideDrawerContacts(); },
+		[](bool v) { PowerTools::setHideDrawerContacts(v); });
+	addBoolToggle(
+		u"Hide \"Calls\""_q,
+		QString(),
+		&st::menuIconPhone,
+		[] { return PowerTools::hideDrawerCalls(); },
+		[](bool v) { PowerTools::setHideDrawerCalls(v); });
+	addBoolToggle(
+		u"Hide \"Saved Messages\""_q,
+		QString(),
+		&st::menuIconSavedMessages,
+		[] { return PowerTools::hideDrawerSavedMessages(); },
+		[](bool v) { PowerTools::setHideDrawerSavedMessages(v); });
+	addBoolToggle(
+		u"Hide \"Night Mode\""_q,
+		QString(),
+		&st::menuIconNightMode,
+		[] { return PowerTools::hideDrawerNightMode(); },
+		[](bool v) { PowerTools::setHideDrawerNightMode(v); });
+
+	::Ui::AddSkip(container);
+	::Ui::AddDividerText(
+		container,
+		rpl::single(
+			u"Hide selected entries from the left navigation drawer."_q));
 
 	::Ui::AddSkip(container);
 	::Ui::AddSubsectionTitle(
@@ -668,6 +827,69 @@ void BuildSparkSettingsContent(
 			u"Streamer mode masks phone numbers & IDs, covers sensitive "
 			u"chat surfaces, and suspends local archive access. Press "
 			u"Ctrl+Shift+H at any time to toggle."_q));
+
+	::Ui::AddSkip(container);
+	::Ui::AddSubsectionTitle(
+		container,
+		rpl::single(u"Content & Moderation"_q));
+
+	addBoolToggle(
+		u"Allow Local Copy & Save in Protected Chats"_q,
+		QString(),
+		&st::menuIconCopy,
+		[] { return PowerTools::allowLocalCopyInProtectedChats(); },
+		[](bool v) { PowerTools::setAllowLocalCopyInProtectedChats(v); });
+	addBoolToggle(
+		u"Local Sender Shadowban"_q,
+		QString(),
+		&st::menuIconUserHide,
+		[] { return PowerTools::shadowbanEnabled(); },
+		[](bool v) { PowerTools::setShadowbanEnabled(v); });
+	addBoolToggle(
+		u"Local Keyword / Regex Spam Filter"_q,
+		QString(),
+		&st::menuIconAntispam,
+		[] { return PowerTools::spamFilterEnabled(); },
+		[](bool v) { PowerTools::setSpamFilterEnabled(v); });
+
+	if (controller != nullptr) {
+		::Settings::AddButtonWithIcon(
+			container,
+			rpl::single(u"Manage Shadowbans & Spam Rules..."_q),
+			st::settingsButton,
+			{ &st::menuIconManage }
+		)->setClickedCallback([=] {
+			if (const auto strong = weakController.get()) {
+				ShowSpamAndShadowbanBox(strong);
+			}
+		});
+
+		auto deviceModelLabel = rpl::single(
+			Core::App().settings().deviceModel()
+		) | rpl::then(
+			Core::App().settings().deviceModelChanges()
+		) | rpl::distinct_until_changed();
+
+		::Settings::AddButtonWithLabel(
+			container,
+			rpl::single(u"Session Device Name"_q),
+			std::move(deviceModelLabel),
+			st::settingsButton,
+			{ &st::menuIconDevices }
+		)->setClickedCallback([=] {
+			if (const auto strong = weakController.get()) {
+				ShowDeviceModelBox(strong);
+			}
+		});
+	}
+
+	::Ui::AddSkip(container);
+	::Ui::AddDividerText(
+		container,
+		rpl::single(
+			u"Control local protected-chat saving, sender shadowbans, "
+			u"keyword/regex spam hiding, and the device name reported for "
+			u"this session."_q));
 
 	::Ui::AddSkip(container);
 	::Ui::AddSubsectionTitle(
@@ -1269,6 +1491,54 @@ void BuildSparkSettingsContent(
 		rpl::single(
 			u"Python plugins run with your local process permissions (not a "
 			u"security sandbox). Review plugin source code before trusting."_q));
+
+	if (controller != nullptr) {
+		::Ui::AddSkip(container);
+		::Ui::AddSubsectionTitle(
+			container,
+			rpl::single(u"Productivity & Backup"_q));
+
+		::Settings::AddButtonWithIcon(
+			container,
+			rpl::single(u"Local Bookmarks (★)..."_q),
+			st::settingsButton,
+			{ &st::menuIconFave }
+		)->setClickedCallback([=] {
+			if (const auto strong = weakController.get()) {
+				ShowLocalBookmarksBox(strong);
+			}
+		});
+
+		::Settings::AddButtonWithIcon(
+			container,
+			rpl::single(u"Math & Expression Evaluator..."_q),
+			st::settingsButton,
+			{ &st::menuIconEmojiObjects }
+		)->setClickedCallback([=] {
+			if (const auto strong = weakController.get()) {
+				ShowMathEvaluatorBox(strong);
+			}
+		});
+
+		::Settings::AddButtonWithIcon(
+			container,
+			rpl::single(u"Backup & Restore (.sparkbackup.json)..."_q),
+			st::settingsButton,
+			{ &st::menuIconExport }
+		)->setClickedCallback([=] {
+			if (const auto strong = weakController.get()) {
+				ShowBackupRestoreBox(strong);
+			}
+		});
+
+		::Ui::AddSkip(container);
+		::Ui::AddDividerText(
+			container,
+			rpl::single(
+				u"Manage private local bookmarks, evaluate expressions offline, "
+				u"and export or restore Spark preferences and rules as a single "
+				u".sparkbackup.json file."_q));
+	}
 	::Ui::AddSkip(container);
 }
 

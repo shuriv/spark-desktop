@@ -26,6 +26,7 @@ set(SPARK_CORE_HEADERS
   ${SPARK_SOURCE_ROOT}/spark/storage/spark_archive_crypto.h
   ${SPARK_SOURCE_ROOT}/spark/features/anti_delete_controller.h
   ${SPARK_SOURCE_ROOT}/spark/features/ghost_mode_controller.h
+  ${SPARK_SOURCE_ROOT}/spark/features/spark_power_tools.h
   ${SPARK_SOURCE_ROOT}/spark/features/spark_url_sanitizer.h
   ${SPARK_SOURCE_ROOT}/spark/plugins/spark_plugin_engine.h
   ${SPARK_SOURCE_ROOT}/spark/plugins/schema_bridge.h
@@ -37,6 +38,7 @@ set(SPARK_CORE_HEADERS
   ${SPARK_SOURCE_ROOT}/spark/ai/spark_hybrid_search.h
   ${SPARK_SOURCE_ROOT}/spark/ui/command_palette_box.h
   ${SPARK_SOURCE_ROOT}/spark/ui/revisions_box.h
+  ${SPARK_SOURCE_ROOT}/spark/ui/spark_power_boxes.h
   ${SPARK_SOURCE_ROOT}/spark/ui/spark_settings_box.h
   ${SPARK_SOURCE_ROOT}/spark/ui/plugin_settings_box.h
 )
@@ -50,6 +52,7 @@ set(SPARK_CORE_SOURCES
   ${SPARK_SOURCE_ROOT}/spark/storage/spark_archive_crypto.cpp
   ${SPARK_SOURCE_ROOT}/spark/features/anti_delete_controller.cpp
   ${SPARK_SOURCE_ROOT}/spark/features/ghost_mode_controller.cpp
+  ${SPARK_SOURCE_ROOT}/spark/features/spark_power_tools.cpp
   ${SPARK_SOURCE_ROOT}/spark/features/spark_url_sanitizer.cpp
   ${SPARK_SOURCE_ROOT}/spark/plugins/spark_plugin_engine.cpp
   ${SPARK_SOURCE_ROOT}/spark/plugins/schema_bridge.cpp
@@ -61,6 +64,7 @@ set(SPARK_CORE_SOURCES
   ${SPARK_SOURCE_ROOT}/spark/ai/spark_hybrid_search.cpp
   ${SPARK_SOURCE_ROOT}/spark/ui/command_palette_box.cpp
   ${SPARK_SOURCE_ROOT}/spark/ui/revisions_box.cpp
+  ${SPARK_SOURCE_ROOT}/spark/ui/spark_power_boxes.cpp
   ${SPARK_SOURCE_ROOT}/spark/ui/spark_settings_box.cpp
   ${SPARK_SOURCE_ROOT}/spark/ui/plugin_settings_box.cpp
 )
