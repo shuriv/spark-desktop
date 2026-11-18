@@ -143,6 +143,12 @@ public:
 	[[nodiscard]] HookOutcome onSendMessage(
 		const QString &tlName,
 		const QJsonObject &fields);
+	[[nodiscard]] HookOutcome onSendMessage(
+		AccountId accountId,
+		PeerId peerId,
+		const QString &text,
+		MsgId replyToMsgId = 0,
+		MsgId replyToTopMsgId = 0);
 
 	// Bounded per-plugin ring buffer of console lines.
 	[[nodiscard]] QString consoleLog(const QString &pluginId) const;
@@ -154,10 +160,11 @@ private:
 	PythonEngine(const PythonEngine &) = delete;
 	PythonEngine &operator=(const PythonEngine &) = delete;
 
-	// A hook-chain result: final value + whether CANCEL was raised.
+	// A hook-chain result: final value + whether CANCEL / MODIFY was raised.
 	struct ChainResult {
 		pybind11::object value;
 		bool cancel = false;
+		bool modified = false;
 	};
 
 	// Run fn on the serial python worker and block for its result. Executes
@@ -168,8 +175,17 @@ private:
 	void setupPythonEnvironment();
 	void clearLoadedUnderGil();
 	void refreshMenusUnderGil();
+	void unloadPluginEntryUnderGil(const QString &key);
 	[[nodiscard]] std::vector<pybind11::object> instancesUnderGil() const;
+	[[nodiscard]] std::vector<pybind11::object> instancesUnderGilForAccount(
+		AccountId accountId) const;
 	[[nodiscard]] ChainResult runHookChain(
+		const char *hookName,
+		const char *fieldName,
+		pybind11::object payload,
+		pybind11::tuple extras) const;
+	[[nodiscard]] ChainResult runHookChainForAccount(
+		AccountId accountId,
 		const char *hookName,
 		const char *fieldName,
 		pybind11::object payload,
@@ -179,11 +195,16 @@ private:
 		const char *fieldName,
 		const QString &tlName,
 		const QJsonObject &fields) const;
+	[[nodiscard]] static QString loadedKey(
+		AccountId accountId,
+		const QString &pluginId);
 	[[nodiscard]] static int appEventFromQt(int qtEvent) noexcept;
 
 	struct Loaded {
 		PluginMeta meta;
 		AccountId accountId = 0;
+		std::string moduleName;
+		std::string packageName;
 		pybind11::object module;
 		pybind11::object instance;
 		QJsonArray settings;

@@ -39,6 +39,7 @@ void setNativeContext(AccountId accountId, PeerId peerId);
 [[nodiscard]] AccountId nativeContextAccount();
 [[nodiscard]] PeerId nativeContextPeer();
 void removePluginMenus(const QString &pluginId);
+void removePluginMenus(const QString &pluginId, AccountId accountId);
 [[nodiscard]] QString accountPluginKey(AccountId accountId, const QString &pluginId);
 
 // A C++-native description of a menu item registered by a plugin. The Python

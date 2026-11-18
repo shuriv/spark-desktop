@@ -13,6 +13,10 @@ namespace Ui {
 class VerticalLayout;
 } // namespace Ui
 
+namespace Window {
+class SessionController;
+} // namespace Window
+
 namespace Spark::Ui {
 
 class PluginSettingsBox final : public ::Ui::BoxContent {
@@ -48,6 +52,9 @@ private:
 };
 
 void ShowPluginManager(QWidget *parent, AccountId accountId = 0);
+void ShowPluginMarketplaceBox(
+	Window::SessionController *controller,
+	QWidget *parent = nullptr);
 
 } // namespace Spark::Ui
 

@@ -3,6 +3,7 @@
 #include "spark/features/anti_delete_controller.h"
 #include "spark/features/spark_media_radar.h"
 #include "spark/features/spark_power_tools.h"
+#include "spark/media/spark_media_studio.h"
 #include "spark/plugins/spark_plugin_engine.h"
 #include "spark/spark_host.h"
 #include "spark/spark_i18n.h"
@@ -11,9 +12,12 @@
 #include "spark/ui/plugin_settings_box.h"
 #include "spark/ui/revisions_box.h"
 #include "spark/ui/spark_batch3_ui.h"
+#include "spark/ui/spark_nextgen_ui.h"
 #include "spark/ui/spark_power_boxes.h"
 #include "spark/ui/spark_settings_box.h"
+#include "spark/ui/spark_theme_studio.h"
 
+#include <QtCore/QEvent>
 #include <QtCore/QFileInfo>
 #include <QtCore/QJsonArray>
 #include <QtCore/QJsonDocument>
@@ -21,6 +25,7 @@
 #include <QtCore/QTimer>
 #include <QtGui/QClipboard>
 #include <QtGui/QGuiApplication>
+#include <QtGui/QKeyEvent>
 
 #include <algorithm>
 #include <functional>
@@ -39,6 +44,7 @@
 #include "data/data_chat_participant_status.h"
 #include "data/data_document.h"
 #include "data/data_document_media.h"
+#include "data/data_drafts.h"
 #include "data/data_forum_topic.h"
 #include "data/data_groups.h"
 #include "data/data_media_types.h"
@@ -47,11 +53,17 @@
 #include "data/data_saved_sublist.h"
 #include "data/data_session.h"
 #include "data/data_user.h"
+#include "dialogs/dialogs_indexed_list.h"
+#include "dialogs/dialogs_key.h"
+#include "dialogs/dialogs_main_list.h"
+#include "dialogs/dialogs_row.h"
 #include "history/history.h"
 #include "history/history_item.h"
 #include "history/history_item_components.h"
 #include "history/history_item_text.h"
+#include "history/view/history_view_element.h"
 #include "main/main_session.h"
+#include <QtWidgets/QTextEdit>
 #include "settings/settings_common.h"
 #include "ui/layers/generic_box.h"
 #include "ui/text/format_values.h"
@@ -225,6 +237,16 @@ constexpr const char *kAiLanguages[] = {
 }
 
 enum class PaletteQuickActionKind {
+	ThemeStudio,
+	PluginMarketplace,
+	UnifiedUnreadInbox,
+	MorningBriefing,
+	AiModelHub,
+	VoiceCircleStudio,
+	SystemAudioRecorder,
+	SnoozedChats,
+	SnippetsManager,
+	DeveloperInspectorClipboard,
 	Bookmarks,
 	SpamAndShadowban,
 	MathEvaluator,
@@ -246,6 +268,115 @@ struct PaletteQuickAction {
 };
 
 constexpr PaletteQuickAction kPaletteQuickActions[] = {
+	{
+		PaletteQuickActionKind::ThemeStudio,
+		"Theme & Wallpaper Studio",
+		"Студия тем и обоев",
+		"Design- & Hintergrund-Studio",
+		{
+			"theme", "themes", "color", "colors", "palette", "wallpaper",
+			"background", "studio", "тема", "темы", "цвет", "цвета", "обои",
+			"фон", "студия", "design", "farbe", "farben", "hintergrund",
+		},
+	},
+	{
+		PaletteQuickActionKind::PluginMarketplace,
+		"Plugin Marketplace (@exteraPluginsSup)",
+		"Магазин плагинов (@exteraPluginsSup)",
+		"Plugin-Marktplatz (@exteraPluginsSup)",
+		{
+			"plugin", "plugins", "store", "marketplace", "extera",
+			"плагин", "плагины", "магазин", "маркет", "marktplatz",
+		},
+	},
+	{
+		PaletteQuickActionKind::UnifiedUnreadInbox,
+		"Unified Multi-Account Unread Inbox",
+		"Общий инбокс непрочитанного",
+		"Vereinter Multi-Konto-Posteingang",
+		{
+			"unread", "inbox", "multi", "account", "accounts", "unified",
+			"инбокс", "непрочит", "аккаунт", "общий",
+			"posteingang", "ungelesen", "konto",
+		},
+	},
+	{
+		PaletteQuickActionKind::MorningBriefing,
+		"Morning Briefing (Unread Digest)",
+		"Утренняя сводка (дайджест непрочитанного)",
+		"Morgen-Briefing (Ungelesen-Zusammenfassung)",
+		{
+			"morning", "briefing", "digest", "unread", "summary",
+			"утро", "утренняя", "сводка", "дайджест", "пересказ",
+			"morgen", "zusammenfassung",
+		},
+	},
+	{
+		PaletteQuickActionKind::AiModelHub,
+		"AI Model Hub & Speed Benchmark",
+		"Центр моделей ИИ и бенчмарк скорости",
+		"KI-Modell-Hub & Geschwindigkeits-Benchmark",
+		{
+			"ai", "model", "hub", "benchmark", "qwen", "whisper", "gguf", "tok",
+			"ии", "модел", "бенчмарк", "скорость", "центр",
+			"modell", "geschwindigkeit",
+		},
+	},
+	{
+		PaletteQuickActionKind::VoiceCircleStudio,
+		"Voice & Video Circle Studio",
+		"Студия голоса и видеокружков",
+		"Sprach- & Videokreis-Studio",
+		{
+			"voice", "circle", "video", "round", "studio", "transcode",
+			"голос", "кружок", "кружки", "видео", "студия",
+			"sprache", "videokreis", "studio",
+		},
+	},
+	{
+		PaletteQuickActionKind::SystemAudioRecorder,
+		"Record PC System Audio",
+		"Запись системного звука ПК",
+		"PC-Systemaudio aufnehmen",
+		{
+			"record", "system", "audio", "wasapi", "loopback", "pc", "desktop",
+			"запись", "системн", "звук", "пк", "аудио",
+			"aufnahme", "systemaudio",
+		},
+	},
+	{
+		PaletteQuickActionKind::SnoozedChats,
+		"Snoozed Chats",
+		"Отложенные чаты",
+		"Zurückgestellte Chats",
+		{
+			"snooze", "snoozed", "triage", "later", "wake",
+			"отлож", "напомн", "чаты",
+			"zurückgestellt", "schlummern",
+		},
+	},
+	{
+		PaletteQuickActionKind::SnippetsManager,
+		"Manage Smart Text Snippets",
+		"Управление текстовыми сниппетами",
+		"Intelligente Textbausteine verwalten",
+		{
+			"snippet", "snippets", "template", "templates", "macro",
+			"сниппет", "сниппеты", "шаблон", "текст",
+			"textbaustein", "vorlage",
+		},
+	},
+	{
+		PaletteQuickActionKind::DeveloperInspectorClipboard,
+		"Developer Inspector (Clipboard)",
+		"Инспектор разработчика (буфер обмена)",
+		"Entwickler-Inspektor (Zwischenablage)",
+		{
+			"dev", "developer", "inspector", "json", "jwt", "base64", "hex", "epoch", "unix", "clipboard",
+			"инспектор", "разработ", "токен", "буфер", "время",
+			"entwickler", "inspektor", "zwischenablage",
+		},
+	},
 	{
 		PaletteQuickActionKind::Bookmarks,
 		"Local Bookmarks (★)",
@@ -358,27 +489,214 @@ constexpr PaletteQuickAction kPaletteQuickActions[] = {
 	},
 };
 
-[[nodiscard]] bool MatchesQuickAction(
+[[nodiscard]] QString ConvertEnToRuLayout(const QString &inputLower) {
+	QString out;
+	out.reserve(inputLower.size());
+	for (const QChar ch : inputLower) {
+		switch (ch.unicode()) {
+		case 'q': out.append(QChar(0x0439)); break; // й
+		case 'w': out.append(QChar(0x0446)); break; // ц
+		case 'e': out.append(QChar(0x0443)); break; // у
+		case 'r': out.append(QChar(0x043A)); break; // к
+		case 't': out.append(QChar(0x0435)); break; // е
+		case 'y': out.append(QChar(0x043D)); break; // н
+		case 'u': out.append(QChar(0x0433)); break; // г
+		case 'i': out.append(QChar(0x0448)); break; // ш
+		case 'o': out.append(QChar(0x0449)); break; // щ
+		case 'p': out.append(QChar(0x0437)); break; // з
+		case '[': out.append(QChar(0x0445)); break; // х
+		case ']': out.append(QChar(0x044A)); break; // ъ
+		case 'a': out.append(QChar(0x0444)); break; // ф
+		case 's': out.append(QChar(0x044B)); break; // ы
+		case 'd': out.append(QChar(0x0432)); break; // в
+		case 'f': out.append(QChar(0x0430)); break; // а
+		case 'g': out.append(QChar(0x043F)); break; // п
+		case 'h': out.append(QChar(0x0440)); break; // р
+		case 'j': out.append(QChar(0x043E)); break; // о
+		case 'k': out.append(QChar(0x043B)); break; // л
+		case 'l': out.append(QChar(0x0434)); break; // д
+		case ';': out.append(QChar(0x0436)); break; // ж
+		case '\'': out.append(QChar(0x044D)); break; // э
+		case 'z': out.append(QChar(0x044F)); break; // я
+		case 'x': out.append(QChar(0x0447)); break; // ч
+		case 'c': out.append(QChar(0x0441)); break; // с
+		case 'v': out.append(QChar(0x043C)); break; // м
+		case 'b': out.append(QChar(0x0438)); break; // и
+		case 'n': out.append(QChar(0x0442)); break; // т
+		case 'm': out.append(QChar(0x044C)); break; // ь
+		case ',': out.append(QChar(0x0431)); break; // б
+		case '.': out.append(QChar(0x044E)); break; // ю
+		case '`': out.append(QChar(0x0451)); break; // ё
+		default: out.append(ch); break;
+		}
+	}
+	return out;
+}
+
+[[nodiscard]] QString ConvertRuToEnLayout(const QString &inputLower) {
+	QString out;
+	out.reserve(inputLower.size());
+	for (const QChar ch : inputLower) {
+		switch (ch.unicode()) {
+		case 0x0439: out.append(QLatin1Char('q')); break; // й
+		case 0x0446: out.append(QLatin1Char('w')); break; // ц
+		case 0x0443: out.append(QLatin1Char('e')); break; // у
+		case 0x043A: out.append(QLatin1Char('r')); break; // к
+		case 0x0435: out.append(QLatin1Char('t')); break; // е
+		case 0x043D: out.append(QLatin1Char('y')); break; // н
+		case 0x0433: out.append(QLatin1Char('u')); break; // г
+		case 0x0448: out.append(QLatin1Char('i')); break; // ш
+		case 0x0449: out.append(QLatin1Char('o')); break; // щ
+		case 0x0437: out.append(QLatin1Char('p')); break; // з
+		case 0x0445: out.append(QLatin1Char('[')); break; // х
+		case 0x044A: out.append(QLatin1Char(']')); break; // ъ
+		case 0x0444: out.append(QLatin1Char('a')); break; // ф
+		case 0x044B: out.append(QLatin1Char('s')); break; // ы
+		case 0x0432: out.append(QLatin1Char('d')); break; // в
+		case 0x0430: out.append(QLatin1Char('f')); break; // а
+		case 0x043F: out.append(QLatin1Char('g')); break; // п
+		case 0x0440: out.append(QLatin1Char('h')); break; // р
+		case 0x043E: out.append(QLatin1Char('j')); break; // о
+		case 0x043B: out.append(QLatin1Char('k')); break; // л
+		case 0x0434: out.append(QLatin1Char('l')); break; // д
+		case 0x0436: out.append(QLatin1Char(';')); break; // ж
+		case 0x044D: out.append(QLatin1Char('\'')); break; // э
+		case 0x044F: out.append(QLatin1Char('z')); break; // я
+		case 0x0447: out.append(QLatin1Char('x')); break; // ч
+		case 0x0441: out.append(QLatin1Char('c')); break; // с
+		case 0x043C: out.append(QLatin1Char('v')); break; // м
+		case 0x0438: out.append(QLatin1Char('b')); break; // и
+		case 0x0442: out.append(QLatin1Char('n')); break; // т
+		case 0x044C: out.append(QLatin1Char('m')); break; // ь
+		case 0x0431: out.append(QLatin1Char(',')); break; // б
+		case 0x044E: out.append(QLatin1Char('.')); break; // ю
+		case 0x0451: out.append(QLatin1Char('`')); break; // ё
+		default: out.append(ch); break;
+		}
+	}
+	return out;
+}
+
+[[nodiscard]] QStringList BuildLayoutVariants(const QString &query) {
+	const auto lower = query.trimmed().toLower();
+	QStringList variants;
+	if (lower.isEmpty()) {
+		return variants;
+	}
+	variants.push_back(lower);
+	const auto enToRu = ConvertEnToRuLayout(lower);
+	if (enToRu != lower) {
+		variants.push_back(enToRu);
+	}
+	const auto ruToEn = ConvertRuToEnLayout(lower);
+	if (ruToEn != lower && !variants.contains(ruToEn)) {
+		variants.push_back(ruToEn);
+	}
+	return variants;
+}
+
+[[nodiscard]] int FuzzyMatchScoreLower(
+		const QString &haystackLower,
+		const QString &needleLower) {
+	if (needleLower.isEmpty()) {
+		return 100;
+	}
+	if (haystackLower.isEmpty()) {
+		return -1;
+	}
+	if (haystackLower.contains(needleLower)) {
+		return 1000
+			+ (haystackLower.startsWith(needleLower) ? 500 : 0)
+			- std::min(400, int(haystackLower.size() - needleLower.size()));
+	}
+	const auto parts = needleLower.split(QLatin1Char(' '), Qt::SkipEmptyParts);
+	if (parts.size() > 1) {
+		auto allMatched = true;
+		for (const auto &part : parts) {
+			if (!haystackLower.contains(part)) {
+				allMatched = false;
+				break;
+			}
+		}
+		if (allMatched) {
+			return 750;
+		}
+	}
+	QString compactNeedle;
+	compactNeedle.reserve(needleLower.size());
+	for (const QChar ch : needleLower) {
+		if (!ch.isSpace()) {
+			compactNeedle.append(ch);
+		}
+	}
+	if (compactNeedle.size() < 3) {
+		return -1;
+	}
+	int hi = 0;
+	int ni = 0;
+	int firstMatch = -1;
+	int lastMatch = -1;
+	int consecutive = 0;
+	int boundaryHits = 0;
+	while (hi < haystackLower.size() && ni < compactNeedle.size()) {
+		if (haystackLower[hi] == compactNeedle[ni]) {
+			if (firstMatch < 0) {
+				firstMatch = hi;
+			}
+			if (lastMatch >= 0 && hi == lastMatch + 1) {
+				++consecutive;
+			}
+			if (hi == 0 || !haystackLower[hi - 1].isLetterOrNumber()) {
+				++boundaryHits;
+			}
+			lastMatch = hi;
+			++ni;
+		}
+		++hi;
+	}
+	if (ni < compactNeedle.size()) {
+		return -1;
+	}
+	const int span = lastMatch - firstMatch + 1;
+	if (span > compactNeedle.size() * 4 + 6) {
+		return -1;
+	}
+	return 200 + consecutive * 40 + boundaryHits * 35 - span;
+}
+
+[[nodiscard]] int BestQueryMatchScore(
+		const QString &haystack,
+		const QString &rawQuery) {
+	const auto lower = haystack.toLower();
+	int best = -1;
+	for (const auto &variant : BuildLayoutVariants(rawQuery)) {
+		best = std::max(best, FuzzyMatchScoreLower(lower, variant));
+	}
+	return best;
+}
+
+[[nodiscard]] int ScoreQuickAction(
 		const PaletteQuickAction &entry,
 		const QString &trimmedQuery) {
 	if (trimmedQuery.isEmpty()) {
-		return true;
+		return 100;
 	}
-	const auto lower = trimmedQuery.toLower();
-	if (lower.size() < 2) {
-		return false;
+	if (trimmedQuery.size() < 2) {
+		return -1;
 	}
-	const auto localizedTitle = Spark::Tr(entry.en, entry.ru, entry.de).toLower();
-	if (localizedTitle.contains(lower)) {
-		return true;
-	}
+	const auto localizedTitle = Spark::Tr(entry.en, entry.ru, entry.de);
+	int best = BestQueryMatchScore(localizedTitle, trimmedQuery);
+	const auto variants = BuildLayoutVariants(trimmedQuery);
 	for (const auto *raw : entry.keywords) {
 		const auto kw = QString::fromUtf8(raw);
-		if (kw.contains(lower) || lower.contains(kw)) {
-			return true;
+		best = std::max(best, BestQueryMatchScore(kw, trimmedQuery));
+		for (const auto &v : variants) {
+			if (v.contains(kw)) {
+				best = std::max(best, 800);
+			}
 		}
 	}
-	return false;
+	return best;
 }
 
 [[nodiscard]] AccountId ResolveAccountForWidget(QWidget *widget) {
@@ -573,10 +891,195 @@ void ShowStaticTextBox(
 	ShowBoxOnWidget(parent, std::move(box));
 }
 
+[[nodiscard]] QString ExtractMessageOrGroupText(not_null<HistoryItem*> item) {
+	const auto direct = item->originalText().text.trimmed();
+	if (!direct.isEmpty()) {
+		return direct;
+	}
+	if (const auto group = item->history()->owner().groups().find(item)) {
+		const auto groupText = ::HistoryGroupText(group).rich.text.trimmed();
+		if (!groupText.isEmpty()) {
+			return groupText;
+		}
+	}
+	return {};
+}
+
+struct ConversationContext {
+	QString replyContext;
+	QString recentTranscript;
+
+	[[nodiscard]] bool empty() const {
+		return replyContext.isEmpty() && recentTranscript.isEmpty();
+	}
+
+	[[nodiscard]] QString formattedBlock() const {
+		QStringList parts;
+		if (!replyContext.isEmpty()) {
+			parts.push_back(replyContext);
+		}
+		if (!recentTranscript.isEmpty()) {
+			parts.push_back(QStringLiteral("Recent chat messages:\n%1")
+				.arg(recentTranscript));
+		}
+		return parts.join(QStringLiteral("\n\n"));
+	}
+};
+
+[[nodiscard]] ConversationContext BuildConversationContext(
+		Window::SessionController *controller,
+		PeerId peerId,
+		TopicRootId topicRootId,
+		int maxRecent = 8) {
+	ConversationContext ctx;
+	if (!controller) {
+		return ctx;
+	}
+	auto &session = controller->session();
+	auto effectivePeer = peerId;
+	auto effectiveTopic = topicRootId;
+	if (!effectivePeer) {
+		const auto active = controller->activeChatCurrent();
+		if (const auto p = active.peer()) {
+			effectivePeer = static_cast<PeerId>(p->id.value);
+		}
+		if (const auto t = active.topic()) {
+			effectiveTopic = static_cast<TopicRootId>(t->rootId().bare);
+		}
+	}
+	if (!effectivePeer) {
+		return ctx;
+	}
+	const auto history = session.data().historyLoaded(
+		::PeerId(static_cast<uint64>(effectivePeer)));
+	if (!history) {
+		return ctx;
+	}
+	if (const auto draft = history->localDraft(
+			::MsgId(static_cast<int64>(effectiveTopic)),
+			::PeerId())) {
+		if (draft->reply.messageId) {
+			if (const auto replyItem = session.data().message(
+					draft->reply.messageId)) {
+				const auto replyText = ExtractMessageOrGroupText(replyItem)
+					.simplified()
+					.left(300);
+				if (!replyText.isEmpty()) {
+					ctx.replyContext = QStringLiteral("Replying to %1: %2")
+						.arg(replyItem->from()->name(), replyText);
+				}
+			}
+		}
+	}
+
+	QStringList recent;
+	recent.reserve(maxRecent);
+	for (auto bIt = history->blocks.rbegin();
+			bIt != history->blocks.rend() && recent.size() < maxRecent;
+			++bIt) {
+		const auto &block = *bIt;
+		if (!block) {
+			continue;
+		}
+		for (auto mIt = block->messages.rbegin();
+				mIt != block->messages.rend() && recent.size() < maxRecent;
+				++mIt) {
+			const auto &view = *mIt;
+			if (!view) {
+				continue;
+			}
+			HistoryItem *item = view->data();
+			if (!item || !item->isRegular() || item->isSparkDeleted()) {
+				continue;
+			}
+			const auto itemTopic = static_cast<TopicRootId>(
+				item->topicRootId().bare);
+			if (effectiveTopic != kNoTopic && itemTopic != effectiveTopic) {
+				continue;
+			}
+			const auto text = ExtractMessageOrGroupText(item)
+				.simplified()
+				.left(220);
+			if (text.isEmpty()) {
+				continue;
+			}
+			recent.push_back(QStringLiteral("%1: %2")
+				.arg(item->from()->name(), text));
+		}
+	}
+	std::reverse(recent.begin(), recent.end());
+	ctx.recentTranscript = recent.join(QLatin1Char('\n'));
+	return ctx;
+}
+
+void EnrichSnapshotsWithSpeakerNames(
+		Window::SessionController *controller,
+		QVector<MessageSnapshot> &snapshots) {
+	if (!controller || snapshots.isEmpty()) {
+		return;
+	}
+	auto &data = controller->session().data();
+	for (auto &snap : snapshots) {
+		QString speaker;
+		if (const auto item = data.message(
+				::PeerId(static_cast<uint64>(snap.peerId)),
+				::MsgId(static_cast<int64>(snap.msgId)))) {
+			speaker = item->from()->name();
+		} else if (snap.senderId != 0) {
+			if (const auto senderPeer = data.peerLoaded(
+					::PeerId(static_cast<uint64>(snap.senderId)))) {
+				speaker = senderPeer->name();
+			}
+		}
+		if (!speaker.isEmpty()) {
+			const auto prefix = speaker + QStringLiteral(": ");
+			if (!snap.textPlain.startsWith(prefix)) {
+				snap.textPlain = prefix + snap.textPlain;
+			}
+		}
+	}
+}
+
+[[nodiscard]] Ai::RequestHandle StartContextAwareRewrite(
+		AccountId accountId,
+		const QString &draft,
+		const QString &toneInstruction,
+		const ConversationContext &context,
+		Ai::TextDone done,
+		Ai::TokenDone token) {
+	if (context.empty()) {
+		return Ai::Engine::instance().requestRewrite(
+			accountId,
+			draft,
+			toneInstruction,
+			std::move(done),
+			std::move(token));
+	}
+	const auto sysPrompt = QStringLiteral(
+		"You rewrite ONLY the user's draft chat message on-device without changing "
+		"its intent. Use the conversation context only to understand references and "
+		"tone. Rewrite the draft in a %1 tone, keeping the original language, facts, "
+		"links, and emoji. Output ONLY the rewritten draft text without speaker "
+		"names, explanations, or quotes.")
+		.arg(toneInstruction.trimmed().isEmpty()
+			? QStringLiteral("clear and professional")
+			: toneInstruction.trimmed());
+	const auto userPrompt = QStringLiteral("%1\n\nDraft to rewrite:\n%2")
+		.arg(context.formattedBlock(), draft);
+	return Ai::Engine::instance().requestPrompt(
+		accountId,
+		sysPrompt,
+		userPrompt,
+		std::move(done),
+		std::move(token));
+}
+
 void ShowAskSparkAiBox(
 		not_null<Window::SessionController*> controller,
 		Fn<QString()> readDraft,
-		Fn<void(QString)> applyDraft) {
+		Fn<void(QString)> applyDraft,
+		PeerId peerId = 0,
+		TopicRootId topicRootId = kNoTopic) {
 	if (SparkSettings::streamerMode()) {
 		return;
 	}
@@ -646,11 +1149,20 @@ void ShowAskSparkAiBox(
 				"Lokale Generierung läuft..."));
 
 			const auto draftContext = readDraft ? readDraft().trimmed() : QString();
-			auto fullUserPrompt = userPrompt;
-			if (!draftContext.isEmpty()) {
-				fullUserPrompt = u"%1\n\nCurrent chat draft (if relevant):\n%2"_q
-					.arg(userPrompt, draftContext);
+			const auto convContext = BuildConversationContext(
+				controllerWeak.get(),
+				peerId,
+				topicRootId);
+			QStringList promptParts;
+			promptParts.push_back(userPrompt);
+			if (!convContext.empty()) {
+				promptParts.push_back(convContext.formattedBlock());
 			}
+			if (!draftContext.isEmpty()) {
+				promptParts.push_back(
+					u"Current chat draft (if relevant):\n%1"_q.arg(draftContext));
+			}
+			auto fullUserPrompt = promptParts.join(u"\n\n"_q);
 
 			state->request = Ai::Engine::instance().requestPrompt(
 				accountId,
@@ -845,20 +1357,6 @@ void ShowAskSparkAiBox(
 	return u"%1 (unix: %2)"_q
 		.arg(parsed.toString(u"yyyy-MM-dd HH:mm:ss"_q))
 		.arg(unixTime);
-}
-
-[[nodiscard]] QString ExtractMessageOrGroupText(not_null<HistoryItem*> item) {
-	const auto direct = item->originalText().text.trimmed();
-	if (!direct.isEmpty()) {
-		return direct;
-	}
-	if (const auto group = item->history()->owner().groups().find(item)) {
-		const auto groupText = ::HistoryGroupText(group).rich.text.trimmed();
-		if (!groupText.isEmpty()) {
-			return groupText;
-		}
-	}
-	return {};
 }
 
 #else
@@ -1090,6 +1588,10 @@ void StreamerModeController::rewriteDraft() {
 	Ai::Engine::cancel(_composerRequest);
 #if defined(SPARK_DESKTOP_BUILD)
 	if (const auto controller = ResolveSessionController(_mainWindow)) {
+		const auto convContext = BuildConversationContext(
+			controller,
+			peerId,
+			topic);
 		ShowSparkStreamingBox(
 			controller,
 			_mainWindow,
@@ -1099,10 +1601,11 @@ void StreamerModeController::rewriteDraft() {
 				"Локальное переписывание черновика...",
 				"Entwurf wird lokal umgeschrieben..."),
 			[=](Ai::TextDone done, Ai::TokenDone token) {
-				return Ai::Engine::instance().requestRewrite(
+				return StartContextAwareRewrite(
 					accountId,
 					original,
 					u"clear and professional"_q,
+					convContext,
 					std::move(done),
 					std::move(token));
 			},
@@ -1168,12 +1671,19 @@ void registerSparkHotkeys(QWidget *mainWindow) {
 #if defined(SPARK_DESKTOP_BUILD)
 class CommandPaletteBox::DesktopPrivate {
 public:
+	static constexpr int kMaxRows = 28;
 	struct Row {
 		rpl::variable<QString> text;
 		std::function<void()> action;
 		::Ui::SlideWrap<::Ui::VerticalLayout> *wrap = nullptr;
+		Settings::Button *button = nullptr;
 	};
 	std::vector<std::unique_ptr<Row>> rows;
+	int selectedIndex = -1;
+	int visibleCount = 0;
+	Fn<void()> updateSelection;
+	Fn<bool()> activateSelected;
+	bool triedLayoutFallback = false;
 	rpl::variable<QString> mathText;
 	QString mathValue;
 	::Ui::SlideWrap<::Ui::VerticalLayout> *mathWrap = nullptr;
@@ -1198,6 +1708,9 @@ void CommandPaletteBox::search(QString query) {
 	Ai::Engine::cancel(_searchRequest);
 	_query = query.trimmed();
 #if defined(SPARK_DESKTOP_BUILD)
+	if (_d) {
+		_d->triedLayoutFallback = false;
+	}
 	if (_d && _d->updateMath) {
 		_d->updateMath(_query);
 	}
@@ -1217,9 +1730,33 @@ void CommandPaletteBox::search(QString query) {
 		kSearchLimit,
 		0,
 		[guard, expected](QVector<SearchHit> hits, QString error) {
-			if (guard && guard->_query == expected) {
-				guard->applyHits(hits, error);
+			if (!guard || guard->_query != expected) {
+				return;
 			}
+#if defined(SPARK_DESKTOP_BUILD)
+			if (hits.isEmpty() && error.isEmpty()
+				&& guard->_d && !guard->_d->triedLayoutFallback) {
+				const auto variants = BuildLayoutVariants(expected);
+				const auto lower = expected.toLower();
+				for (const auto &variant : variants) {
+					if (variant != lower) {
+						guard->_d->triedLayoutFallback = true;
+						guard->_searchRequest = Ai::Engine::instance().requestSearch(
+							guard->_accountId,
+							variant,
+							kSearchLimit,
+							0,
+							[guard, expected](QVector<SearchHit> altHits, QString altError) {
+								if (guard && guard->_query == expected) {
+									guard->applyHits(altHits, altError);
+								}
+							});
+						return;
+					}
+				}
+			}
+#endif
+			guard->applyHits(hits, error);
 		});
 }
 
@@ -1244,7 +1781,7 @@ void CommandPaletteBox::digest() {
 #endif
 		return;
 	}
-	const auto unread = owner.unreadSnapshots(
+	auto unread = owner.unreadSnapshots(
 		peerId,
 		owner.activeTopicRootId(),
 		kDigestLimit);
@@ -1262,6 +1799,10 @@ void CommandPaletteBox::digest() {
 #endif
 		return;
 	}
+
+#if defined(SPARK_DESKTOP_BUILD)
+	EnrichSnapshotsWithSpeakerNames(ResolveSessionController(this), unread);
+#endif
 
 	const auto guard = QPointer<CommandPaletteBox>(this);
 	const auto account = _accountId;
@@ -1481,20 +2022,22 @@ void CommandPaletteBox::prepare() {
 	}
 
 	::Ui::AddSubsectionTitle(layout, _d->hint.value());
-	for (auto i = 0; i < kSearchLimit; ++i) {
+	for (auto i = 0; i < DesktopPrivate::kMaxRows; ++i) {
 		auto row = std::make_unique<DesktopPrivate::Row>();
 		auto inner = object_ptr<::Ui::VerticalLayout>(layout);
-		Settings::AddButtonWithLabel(
+		const auto rowButton = Settings::AddButtonWithLabel(
 			inner.data(),
 			row->text.value(),
 			rpl::single(QString()),
-			st::defaultSettingsButton
-		)->setClickedCallback([this, i] {
+			st::defaultSettingsButton);
+		rowButton->setAllowTextLines(2);
+		rowButton->setClickedCallback([this, i] {
 			const auto &row = _d->rows[static_cast<std::size_t>(i)];
 			if (row->action) {
 				row->action();
 			}
 		});
+		row->button = rowButton;
 		auto wrap = object_ptr<::Ui::SlideWrap<::Ui::VerticalLayout>>(
 			layout,
 			std::move(inner));
@@ -1503,6 +2046,100 @@ void CommandPaletteBox::prepare() {
 		row->wrap->toggle(false, anim::type::instant);
 		_d->rows.push_back(std::move(row));
 	}
+
+	_d->updateSelection = [this] {
+		if (!_d) {
+			return;
+		}
+		for (auto i = 0; i < static_cast<int>(_d->rows.size()); ++i) {
+			auto &row = _d->rows[static_cast<std::size_t>(i)];
+			const bool active = (i == _d->selectedIndex && i < _d->visibleCount);
+			if (row->button) {
+				row->button->setSynteticOver(active);
+			}
+			if (active && row->wrap) {
+				scrollToWidget(row->wrap);
+			}
+		}
+	};
+	_d->activateSelected = [this]() -> bool {
+		if (!_d || _d->visibleCount <= 0) {
+			return false;
+		}
+		const int idx = (_d->selectedIndex >= 0
+			&& _d->selectedIndex < _d->visibleCount)
+			? _d->selectedIndex
+			: 0;
+		const auto &row = _d->rows[static_cast<std::size_t>(idx)];
+		if (row->action) {
+			row->action();
+			return true;
+		}
+		return false;
+	};
+
+	input->customUpDown(true);
+	class PaletteKeyFilter final : public QObject {
+	public:
+		PaletteKeyFilter(
+			QObject *parent,
+			Fn<void(int)> moveSelection,
+			Fn<bool()> activate)
+		: QObject(parent)
+		, _moveSelection(std::move(moveSelection))
+		, _activate(std::move(activate)) {
+		}
+
+	protected:
+		bool eventFilter(QObject *watched, QEvent *event) override {
+			if (event->type() == QEvent::KeyPress) {
+				const auto keyEvent = static_cast<QKeyEvent *>(event);
+				const auto key = keyEvent->key();
+				if (key == Qt::Key_Down) {
+					if (_moveSelection) {
+						_moveSelection(1);
+					}
+					return true;
+				}
+				if (key == Qt::Key_Up) {
+					if (_moveSelection) {
+						_moveSelection(-1);
+					}
+					return true;
+				}
+				if ((key == Qt::Key_Return || key == Qt::Key_Enter)
+					&& (keyEvent->modifiers() & (Qt::ShiftModifier
+						| Qt::ControlModifier | Qt::AltModifier)) == 0) {
+					if (_activate && _activate()) {
+						return true;
+					}
+				}
+			}
+			return QObject::eventFilter(watched, event);
+		}
+
+	private:
+		Fn<void(int)> _moveSelection;
+		Fn<bool()> _activate;
+	};
+	const auto keyFilter = new PaletteKeyFilter(
+		this,
+		[this](int delta) {
+			if (!_d || _d->visibleCount <= 0) {
+				return;
+			}
+			if (_d->selectedIndex < 0 || _d->selectedIndex >= _d->visibleCount) {
+				_d->selectedIndex = (delta > 0) ? 0 : (_d->visibleCount - 1);
+			} else {
+				_d->selectedIndex = (_d->selectedIndex + delta + _d->visibleCount)
+					% _d->visibleCount;
+			}
+			if (_d->updateSelection) {
+				_d->updateSelection();
+			}
+		},
+		_d->activateSelected);
+	input->rawTextEdit()->installEventFilter(keyFilter);
 
 	addButton(
 		Spark::TrValue("Close", "Закрыть", "Schließen"),
@@ -1540,10 +2177,26 @@ void CommandPaletteBox::applyHits(
 	std::vector<RowEntry> entries;
 	entries.reserve(_d->rows.size());
 
+	struct ScoredQuickAction {
+		int score = 0;
+		const PaletteQuickAction *entry = nullptr;
+	};
+	std::vector<ScoredQuickAction> matchedQuick;
 	for (const auto &quick : kPaletteQuickActions) {
-		if (!MatchesQuickAction(quick, _query)) {
-			continue;
+		const int score = ScoreQuickAction(quick, _query);
+		if (score >= 0) {
+			matchedQuick.push_back({ score, &quick });
 		}
+	}
+	if (!_query.isEmpty()) {
+		std::stable_sort(
+			matchedQuick.begin(),
+			matchedQuick.end(),
+			[](const auto &a, const auto &b) { return a.score > b.score; });
+	}
+
+	for (const auto &matched : matchedQuick) {
+		const auto &quick = *matched.entry;
 		const auto kind = quick.kind;
 		const auto title = Spark::Tr(quick.en, quick.ru, quick.de);
 		const auto exprSeed = (_query.startsWith(QLatin1Char('='))
@@ -1560,9 +2213,33 @@ void CommandPaletteBox::applyHits(
 					ToggleAudioMiniPlayer();
 					return;
 				}
+				const auto parentWindow = hasHost(_accountId)
+					? host(_accountId).mainWindow()
+					: nullptr;
 				const auto controller = ResolveWindowSessionController(
 					this,
 					_accountId);
+				if (kind == PaletteQuickActionKind::ThemeStudio) {
+					closeBox();
+					ShowThemeStudioBox(controller, parentWindow);
+					return;
+				}
+				if (kind == PaletteQuickActionKind::PluginMarketplace) {
+					closeBox();
+					ShowPluginManager(parentWindow, _accountId);
+					return;
+				}
+				if (kind == PaletteQuickActionKind::AiModelHub) {
+					closeBox();
+					ShowAiModelHubBox(controller, parentWindow);
+					return;
+				}
+				if (kind == PaletteQuickActionKind::DeveloperInspectorClipboard) {
+					const auto clip = QGuiApplication::clipboard()->text();
+					closeBox();
+					ShowDeveloperInspectorBox(controller, clip);
+					return;
+				}
 				if (!controller) {
 					showToast(Spark::Tr(
 						"Sign in to an account first.",
@@ -1572,6 +2249,28 @@ void CommandPaletteBox::applyHits(
 				}
 				closeBox();
 				switch (kind) {
+				case PaletteQuickActionKind::UnifiedUnreadInbox:
+					ShowUnifiedUnreadInboxBox(controller);
+					break;
+				case PaletteQuickActionKind::MorningBriefing:
+					ShowMorningBriefingBox(controller);
+					break;
+				case PaletteQuickActionKind::VoiceCircleStudio:
+					MediaStudio::ShowMediaCircleVoiceStudioBox(
+						controller,
+						nullptr);
+					break;
+				case PaletteQuickActionKind::SystemAudioRecorder:
+					MediaStudio::ShowSystemAudioRecorderBox(
+						controller,
+						nullptr);
+					break;
+				case PaletteQuickActionKind::SnoozedChats:
+					ShowSnoozedChatsBox(controller);
+					break;
+				case PaletteQuickActionKind::SnippetsManager:
+					ShowSnippetsManagerBox(controller);
+					break;
 				case PaletteQuickActionKind::Bookmarks:
 					ShowLocalBookmarksBox(controller);
 					break;
@@ -1602,11 +2301,82 @@ void CommandPaletteBox::applyHits(
 				case PaletteQuickActionKind::TileThreePanes:
 					TileSparkWindows(controller, 3);
 					break;
+				case PaletteQuickActionKind::ThemeStudio:
+				case PaletteQuickActionKind::PluginMarketplace:
+				case PaletteQuickActionKind::AiModelHub:
+				case PaletteQuickActionKind::DeveloperInspectorClipboard:
+					break;
 				}
 			},
 		});
 	}
 	const auto quickCount = static_cast<int>(entries.size());
+
+	const auto sessionController = ResolveWindowSessionController(
+		this,
+		_accountId);
+	auto chatCount = 0;
+	if (sessionController
+		&& !_query.isEmpty()
+		&& !_query.startsWith(QLatin1Char('='))
+		&& !_query.startsWith(QLatin1Char('/'))) {
+		struct MatchedChat {
+			int score = 0;
+			::PeerId peerId;
+			QString label;
+		};
+		std::vector<MatchedChat> chats;
+		const auto list = sessionController->session().data().chatsList()->indexed();
+		for (const auto &row : list->all()) {
+			const auto history = row->history();
+			if (!history || !history->peer) {
+				continue;
+			}
+			const auto peer = history->peer;
+			int score = BestQueryMatchScore(peer->name(), _query);
+			const auto uname = peer->username();
+			if (!uname.isEmpty()) {
+				score = std::max(score, BestQueryMatchScore(u"@"_q + uname, _query));
+			}
+			if (score >= 0) {
+				const auto title = uname.isEmpty()
+					? peer->name()
+					: u"%1 (@%2)"_q.arg(peer->name(), uname);
+				chats.push_back({
+					score,
+					peer->id,
+					Spark::Tr("[Chat] %1", "[Чат] %1", "[Chat] %1").arg(title),
+				});
+			}
+		}
+		std::stable_sort(
+			chats.begin(),
+			chats.end(),
+			[](const auto &a, const auto &b) { return a.score > b.score; });
+		constexpr int kMaxChatResults = 6;
+		for (const auto &chat : chats) {
+			if (chatCount >= kMaxChatResults
+				|| entries.size() >= _d->rows.size()) {
+				break;
+			}
+			++chatCount;
+			const auto targetPeerId = chat.peerId;
+			entries.push_back({
+				.text = chat.label,
+				.action = [this, targetPeerId] {
+					if (const auto sc = ResolveWindowSessionController(
+							this,
+							_accountId)) {
+						if (const auto peer = sc->session().data().peerLoaded(
+								targetPeerId)) {
+							closeBox();
+							sc->showPeerHistory(peer, ::Window::SectionShow());
+						}
+					}
+				},
+			});
+		}
+	}
 
 	auto hitCount = 0;
 	for (const auto &hit : hits) {
@@ -1617,12 +2387,63 @@ void CommandPaletteBox::applyHits(
 			break;
 		}
 		++hitCount;
+		QString chatTitle;
+		QString senderName;
+		QString dateText;
+		if (sessionController) {
+			const auto tdPeerId = ::PeerId(static_cast<uint64>(hit.peerId));
+			if (const auto peer = sessionController->session().data().peerLoaded(
+					tdPeerId)) {
+				chatTitle = peer->name();
+			}
+			if (const auto item = sessionController->session().data().message(
+					tdPeerId,
+					::MsgId(static_cast<int64>(hit.msgId)))) {
+				senderName = item->from()->name();
+				if (item->date() > 0) {
+					dateText = base::unixtime::parse(item->date()).toString(
+						u"dd.MM HH:mm"_q);
+				}
+			}
+		}
+		if ((senderName.isEmpty() || dateText.isEmpty())
+			&& hasHost(hit.accountId)) {
+			if (const auto snap = host(hit.accountId).liveSnapshot(
+					hit.peerId,
+					hit.msgId)) {
+				if (dateText.isEmpty() && snap->date > 0) {
+					dateText = base::unixtime::parse(snap->date).toString(
+						u"dd.MM HH:mm"_q);
+				}
+				if (senderName.isEmpty() && snap->senderId != 0 && sessionController) {
+					if (const auto sp = sessionController->session().data().peerLoaded(
+							::PeerId(static_cast<uint64>(snap->senderId)))) {
+						senderName = sp->name();
+					}
+				}
+			}
+		}
+		if (chatTitle.isEmpty()) {
+			chatTitle = Spark::Tr("Chat %1", "Чат %1", "Chat %1")
+				.arg(hit.peerId);
+		}
+		QStringList headerParts;
+		headerParts.push_back(u"[%1] %2"_q.arg(
+			hit.source == SearchSource::Semantic
+				? Spark::Tr("AI", "ИИ", "KI")
+				: Spark::Tr("text", "текст", "Text"),
+			chatTitle));
+		if (!senderName.isEmpty()) {
+			headerParts.push_back(senderName);
+		}
+		if (!dateText.isEmpty()) {
+			headerParts.push_back(dateText);
+		}
+		const auto snippet = hit.textPlain.simplified().left(110);
 		entries.push_back({
-			.text = u"[%1] %2"_q.arg(
-				hit.source == SearchSource::Semantic
-					? Spark::Tr("AI", "ИИ", "KI")
-					: Spark::Tr("text", "текст", "Text"),
-				hit.textPlain.simplified().left(120)),
+			.text = u"%1\n%2"_q.arg(
+				headerParts.join(u" · "_q),
+				snippet),
 			.action = [this, hit] {
 				if (hasHost(hit.accountId)) {
 					closeBox();
@@ -1634,9 +2455,9 @@ void CommandPaletteBox::applyHits(
 
 	if (_query.isEmpty()) {
 		_d->hint = Spark::Tr(
-			"Quick actions (type to search messages or = for math)",
-			"Быстрые действия (введите запрос или = для расчётов)",
-			"Schnellaktionen (tippen für Nachrichtensuche oder = für Mathe)");
+			"Quick actions (type to search chats/messages or = for math)",
+			"Быстрые действия (поиск чатов/сообщений или = для расчётов)",
+			"Schnellaktionen (Chats/Nachrichten suchen oder = für Mathe)");
 	} else if (_query.startsWith(QLatin1Char('='))) {
 		const auto expr = _query.mid(1).trimmed();
 		if (expr.isEmpty()) {
@@ -1658,14 +2479,18 @@ void CommandPaletteBox::applyHits(
 						"Ungültiger mathematischer Ausdruck")
 					: mathRes.error);
 		}
-	} else if (!error.isEmpty() && quickCount == 0) {
+	} else if (!error.isEmpty() && quickCount == 0 && chatCount == 0) {
 		_d->hint = error;
 	} else {
 		_d->hint = Spark::Tr(
 			"%1 local result(s).",
 			"Локальных результатов: %1.",
-			"%1 lokale(s) Ergebnis(se).").arg(quickCount + hitCount);
+			"%1 lokale(s) Ergebnis(se).").arg(quickCount + chatCount + hitCount);
 	}
+
+	_d->visibleCount = static_cast<int>(
+		(std::min)(entries.size(), _d->rows.size()));
+	_d->selectedIndex = (_d->visibleCount > 0) ? 0 : -1;
 
 	for (auto i = 0; i < static_cast<int>(_d->rows.size()); ++i) {
 		auto &row = _d->rows[static_cast<std::size_t>(i)];
@@ -1677,6 +2502,9 @@ void CommandPaletteBox::applyHits(
 			row->action = {};
 			row->wrap->toggle(false, anim::type::instant);
 		}
+	}
+	if (_d->updateSelection) {
+		_d->updateSelection();
 	}
 }
 #else
@@ -1878,6 +2706,10 @@ void ShowSparkComposerAiMenu(
 				if (latest.trimmed().isEmpty()) {
 					return;
 				}
+				const auto convContext = BuildConversationContext(
+					strong,
+					peerId,
+					topicRootId);
 				ShowSparkStreamingBox(
 					strong,
 					menuParent,
@@ -1890,10 +2722,11 @@ void ShowSparkComposerAiMenu(
 						"Локальное улучшение текста...",
 						"Entwurf wird lokal überarbeitet..."),
 					[=](Ai::TextDone done, Ai::TokenDone token) {
-						return Ai::Engine::instance().requestRewrite(
+						return StartContextAwareRewrite(
 							accountId,
 							latest,
 							u"clear, natural, and grammatically correct"_q,
+							convContext,
 							std::move(done),
 							std::move(token));
 					},
@@ -1929,6 +2762,10 @@ void ShowSparkComposerAiMenu(
 				if (latest.trimmed().isEmpty()) {
 					return;
 				}
+				const auto convContext = BuildConversationContext(
+					strong,
+					peerId,
+					topicRootId);
 				ShowSparkStreamingBox(
 					strong,
 					menuParent,
@@ -1942,10 +2779,11 @@ void ShowSparkComposerAiMenu(
 						"Entwurf wird im Ton „%1“ umformuliert...")
 						.arg(toneLabel.toLower()),
 					[=](Ai::TextDone done, Ai::TokenDone token) {
-						return Ai::Engine::instance().requestRewrite(
+						return StartContextAwareRewrite(
 							accountId,
 							latest,
 							toneInstruction,
+							convContext,
 							std::move(done),
 							std::move(token));
 					},
@@ -2070,7 +2908,7 @@ void ShowSparkComposerAiMenu(
 					"Öffne zuerst einen Chat zum Zusammenfassen."));
 				return;
 			}
-			const auto snapshots = host(accountId).unreadSnapshots(
+			auto snapshots = host(accountId).unreadSnapshots(
 				effectivePeer,
 				effectiveTopic,
 				kDigestLimit);
@@ -2081,6 +2919,7 @@ void ShowSparkComposerAiMenu(
 					"In diesem Chat gibt es noch keine Nachrichten zum Zusammenfassen."));
 				return;
 			}
+			EnrichSnapshotsWithSpeakerNames(strong, snapshots);
 			ShowSparkStreamingBox(
 				strong,
 				menuParent,
@@ -2104,7 +2943,12 @@ void ShowSparkComposerAiMenu(
 		Spark::Tr("Ask Spark AI...", "Спросить Spark AI...", "Spark AI fragen..."),
 		[=] {
 			if (const auto strong = controllerWeak.get()) {
-				ShowAskSparkAiBox(strong, readDraft, applyDraft);
+				ShowAskSparkAiBox(
+					strong,
+					readDraft,
+					applyDraft,
+					peerId,
+					topicRootId);
 			}
 		},
 		&st::menuIconBot);

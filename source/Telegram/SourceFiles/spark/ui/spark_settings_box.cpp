@@ -2,7 +2,9 @@
 
 #include "spark/features/anti_delete_controller.h"
 #include "spark/features/spark_media_radar.h"
+#include "spark/features/spark_nextgen.h"
 #include "spark/features/spark_power_tools.h"
+#include "spark/media/spark_media_studio.h"
 #include "spark/spark_host.h"
 #include "spark/spark_i18n.h"
 #include "spark/spark_runtime.h"
@@ -10,7 +12,9 @@
 #include "spark/ui/command_palette_box.h"
 #include "spark/ui/plugin_settings_box.h"
 #include "spark/ui/spark_batch3_ui.h"
+#include "spark/ui/spark_nextgen_ui.h"
 #include "spark/ui/spark_power_boxes.h"
+#include "spark/ui/spark_theme_studio.h"
 
 #include <QtCore/QFileInfo>
 #include <QtCore/QPointer>
@@ -18,6 +22,7 @@
 #include <rpl/rpl.h>
 
 #include <algorithm>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -28,9 +33,11 @@
 #include "spark/plugins/spark_plugin_engine.h"
 
 #include "boxes/abstract_box.h"
+#include "boxes/peers/edit_peer_color_box.h"
 #include "core/application.h"
 #include "core/core_settings.h"
 #include "core/file_utilities.h"
+#include "data/data_user.h"
 #include "main/main_account.h"
 #include "main/main_domain.h"
 #include "main/main_session.h"
@@ -39,6 +46,8 @@
 #include "settings/settings_common_session.h"
 #include "ui/boxes/confirm_box.h"
 #include "ui/boxes/single_choice_box.h"
+#include "ui/chat/chat_style.h"
+#include "ui/chat/chat_theme.h"
 #include "ui/layers/generic_box.h"
 #include "ui/painter.h"
 #include "ui/toast/toast.h"
@@ -46,17 +55,22 @@
 #include "ui/vertical_list.h"
 #include "ui/widgets/buttons.h"
 #include "ui/widgets/continuous_sliders.h"
+#include "ui/widgets/fields/input_field.h"
 #include "ui/widgets/labels.h"
 #include "ui/widgets/popup_menu.h"
+#include "ui/wrap/slide_wrap.h"
 #include "ui/wrap/vertical_layout.h"
 #include "window/window_controller.h"
 #include "window/window_session_controller.h"
 #include "styles/style_layers.h"
 #include "styles/style_menu_icons.h"
 #include "styles/style_settings.h"
+#include "styles/style_widgets.h"
 
 #include <QtCore/QDir>
 #include <QtCore/QThread>
+#include <QtGui/QClipboard>
+#include <QtGui/QGuiApplication>
 #include <QtGui/QLinearGradient>
 #include <QtGui/QPainterPath>
 #else // SPARK_DESKTOP_BUILD
@@ -418,6 +432,131 @@ void PrepareModelDialogStartDir(const QString &currentModelPath) {
 	}
 }
 
+[[nodiscard]] QString SettingsEnToRu(const QString &inputLower) {
+	QString out;
+	out.reserve(inputLower.size());
+	for (const QChar ch : inputLower) {
+		switch (ch.unicode()) {
+		case 'q': out.append(QChar(0x0439)); break;
+		case 'w': out.append(QChar(0x0446)); break;
+		case 'e': out.append(QChar(0x0443)); break;
+		case 'r': out.append(QChar(0x043A)); break;
+		case 't': out.append(QChar(0x0435)); break;
+		case 'y': out.append(QChar(0x043D)); break;
+		case 'u': out.append(QChar(0x0433)); break;
+		case 'i': out.append(QChar(0x0448)); break;
+		case 'o': out.append(QChar(0x0449)); break;
+		case 'p': out.append(QChar(0x0437)); break;
+		case '[': out.append(QChar(0x0445)); break;
+		case ']': out.append(QChar(0x044A)); break;
+		case 'a': out.append(QChar(0x0444)); break;
+		case 's': out.append(QChar(0x044B)); break;
+		case 'd': out.append(QChar(0x0432)); break;
+		case 'f': out.append(QChar(0x0430)); break;
+		case 'g': out.append(QChar(0x043F)); break;
+		case 'h': out.append(QChar(0x0440)); break;
+		case 'j': out.append(QChar(0x043E)); break;
+		case 'k': out.append(QChar(0x043B)); break;
+		case 'l': out.append(QChar(0x0434)); break;
+		case ';': out.append(QChar(0x0436)); break;
+		case '\'': out.append(QChar(0x044D)); break;
+		case 'z': out.append(QChar(0x044F)); break;
+		case 'x': out.append(QChar(0x0447)); break;
+		case 'c': out.append(QChar(0x0441)); break;
+		case 'v': out.append(QChar(0x043C)); break;
+		case 'b': out.append(QChar(0x0438)); break;
+		case 'n': out.append(QChar(0x0442)); break;
+		case 'm': out.append(QChar(0x044C)); break;
+		case ',': out.append(QChar(0x0431)); break;
+		case '.': out.append(QChar(0x044E)); break;
+		case '`': out.append(QChar(0x0451)); break;
+		default: out.append(ch); break;
+		}
+	}
+	return out;
+}
+
+[[nodiscard]] QString SettingsRuToEn(const QString &inputLower) {
+	QString out;
+	out.reserve(inputLower.size());
+	for (const QChar ch : inputLower) {
+		switch (ch.unicode()) {
+		case 0x0439: out.append(QLatin1Char('q')); break;
+		case 0x0446: out.append(QLatin1Char('w')); break;
+		case 0x0443: out.append(QLatin1Char('e')); break;
+		case 0x043A: out.append(QLatin1Char('r')); break;
+		case 0x0435: out.append(QLatin1Char('t')); break;
+		case 0x043D: out.append(QLatin1Char('y')); break;
+		case 0x0433: out.append(QLatin1Char('u')); break;
+		case 0x0448: out.append(QLatin1Char('i')); break;
+		case 0x0449: out.append(QLatin1Char('o')); break;
+		case 0x0437: out.append(QLatin1Char('p')); break;
+		case 0x0445: out.append(QLatin1Char('[')); break;
+		case 0x044A: out.append(QLatin1Char(']')); break;
+		case 0x0444: out.append(QLatin1Char('a')); break;
+		case 0x044B: out.append(QLatin1Char('s')); break;
+		case 0x0432: out.append(QLatin1Char('d')); break;
+		case 0x0430: out.append(QLatin1Char('f')); break;
+		case 0x043F: out.append(QLatin1Char('g')); break;
+		case 0x0440: out.append(QLatin1Char('h')); break;
+		case 0x043E: out.append(QLatin1Char('j')); break;
+		case 0x043B: out.append(QLatin1Char('k')); break;
+		case 0x0434: out.append(QLatin1Char('l')); break;
+		case 0x0436: out.append(QLatin1Char(';')); break;
+		case 0x044D: out.append(QLatin1Char('\'')); break;
+		case 0x044F: out.append(QLatin1Char('z')); break;
+		case 0x0447: out.append(QLatin1Char('x')); break;
+		case 0x0441: out.append(QLatin1Char('c')); break;
+		case 0x043C: out.append(QLatin1Char('v')); break;
+		case 0x0438: out.append(QLatin1Char('b')); break;
+		case 0x0442: out.append(QLatin1Char('n')); break;
+		case 0x044C: out.append(QLatin1Char('m')); break;
+		case 0x0431: out.append(QLatin1Char(',')); break;
+		case 0x044E: out.append(QLatin1Char('.')); break;
+		case 0x0451: out.append(QLatin1Char('`')); break;
+		default: out.append(ch); break;
+		}
+	}
+	return out;
+}
+
+[[nodiscard]] bool MatchesSettingsSearch(
+		const QString &haystack,
+		const QString &trimmedQuery) {
+	if (trimmedQuery.isEmpty()) {
+		return true;
+	}
+	const auto haystackLower = haystack.toLower();
+	const auto qLower = trimmedQuery.toLower();
+	const QString variants[] = {
+		qLower,
+		SettingsEnToRu(qLower),
+		SettingsRuToEn(qLower),
+	};
+	for (const auto &v : variants) {
+		if (v.isEmpty()) {
+			continue;
+		}
+		if (haystackLower.contains(v)) {
+			return true;
+		}
+		const auto tokens = v.split(QLatin1Char(' '), Qt::SkipEmptyParts);
+		if (tokens.size() > 1) {
+			bool all = true;
+			for (const auto &tok : tokens) {
+				if (!haystackLower.contains(tok)) {
+					all = false;
+					break;
+				}
+			}
+			if (all) {
+				return true;
+			}
+		}
+	}
+	return false;
+}
+
 void BuildSparkSettingsContent(
 		not_null<::Ui::VerticalLayout*> container,
 		Window::SessionController *controller,
@@ -453,12 +592,141 @@ void BuildSparkSettingsContent(
 		PowerTools::ensureLoaded();
 	}
 
+	struct SearchRowEntry {
+		::Ui::SlideWrap<::Ui::VerticalLayout> *wrap = nullptr;
+		::Ui::VerticalLayout *inner = nullptr;
+		::Ui::SettingsButton *button = nullptr;
+		QString keywords;
+		int sectionId = 0;
+	};
+	struct SearchSectionEntry {
+		::Ui::SlideWrap<::Ui::VerticalLayout> *headerWrap = nullptr;
+		::Ui::VerticalLayout *headerInner = nullptr;
+		::Ui::SlideWrap<::Ui::VerticalLayout> *footerWrap = nullptr;
+		::Ui::VerticalLayout *footerInner = nullptr;
+		QString sectionKeywords;
+		int id = 0;
+	};
+	struct SettingsSearchState {
+		std::vector<SearchRowEntry> rows;
+		std::vector<SearchSectionEntry> sections;
+		int currentSectionId = 0;
+		::Ui::SlideWrap<::Ui::VerticalLayout> *emptyWrap = nullptr;
+		::Ui::VerticalLayout *emptyInner = nullptr;
+	};
+	const auto searchState = container->lifetime().make_state<SettingsSearchState>();
+
+	::Ui::AddSkip(container);
+	const auto searchField = container->add(
+		object_ptr<::Ui::InputField>(
+			container,
+			st::defaultInputField,
+			Spark::TrValue(
+				"Search Spark settings...",
+				"Поиск настроек Spark...",
+				"Spark-Einstellungen durchsuchen..."),
+			QString()),
+		st::boxRowPadding);
+
+	{
+		auto emptyInner = object_ptr<::Ui::VerticalLayout>(container);
+		searchState->emptyInner = emptyInner.data();
+		::Ui::AddSkip(searchState->emptyInner);
+		searchState->emptyInner->add(
+			object_ptr<::Ui::FlatLabel>(
+				searchState->emptyInner,
+				Spark::TrValue(
+					"No matching Spark settings found.",
+					"Подходящие настройки Spark не найдены.",
+					"Keine passenden Spark-Einstellungen gefunden."),
+				st::boxLabel),
+			st::boxRowPadding);
+		searchState->emptyWrap = container->add(
+			object_ptr<::Ui::SlideWrap<::Ui::VerticalLayout>>(
+				container,
+				std::move(emptyInner)));
+		searchState->emptyWrap->toggle(false, anim::type::instant);
+		searchState->emptyInner->setVisible(false);
+	}
+
+	const auto beginSection = [&](
+			const char *en,
+			const char *ru,
+			const char *de,
+			const QString &extra = {}) {
+		auto headerInner = object_ptr<::Ui::VerticalLayout>(container);
+		auto headerPtr = headerInner.data();
+		::Ui::AddSkip(headerPtr);
+		::Ui::AddSubsectionTitle(headerPtr, Spark::TrValue(en, ru, de));
+		auto headerWrap = container->add(
+			object_ptr<::Ui::SlideWrap<::Ui::VerticalLayout>>(
+				container,
+				std::move(headerInner)));
+		const int id = static_cast<int>(searchState->sections.size()) + 1;
+		searchState->currentSectionId = id;
+		searchState->sections.push_back({
+			.headerWrap = headerWrap,
+			.headerInner = headerPtr,
+			.sectionKeywords = u"%1 %2 %3 %4"_q.arg(
+				QString::fromUtf8(en),
+				QString::fromUtf8(ru),
+				QString::fromUtf8(de),
+				extra),
+			.id = id,
+		});
+	};
+
+	const auto endSectionDivider = [&](
+			const char *en,
+			const char *ru,
+			const char *de) {
+		auto footerInner = object_ptr<::Ui::VerticalLayout>(container);
+		auto footerPtr = footerInner.data();
+		::Ui::AddSkip(footerPtr);
+		::Ui::AddDividerText(footerPtr, Spark::TrValue(en, ru, de));
+		auto footerWrap = container->add(
+			object_ptr<::Ui::SlideWrap<::Ui::VerticalLayout>>(
+				container,
+				std::move(footerInner)));
+		if (!searchState->sections.empty()) {
+			searchState->sections.back().footerWrap = footerWrap;
+			searchState->sections.back().footerInner = footerPtr;
+		}
+	};
+
+	const auto makeRowBox = [&](
+			const QString &keywords,
+			::Ui::SettingsButton *buttonRef = nullptr) -> ::Ui::VerticalLayout* {
+		auto inner = object_ptr<::Ui::VerticalLayout>(container);
+		auto innerPtr = inner.data();
+		auto wrap = container->add(
+			object_ptr<::Ui::SlideWrap<::Ui::VerticalLayout>>(
+				container,
+				std::move(inner)));
+		searchState->rows.push_back({
+			.wrap = wrap,
+			.inner = innerPtr,
+			.button = buttonRef,
+			.keywords = keywords,
+			.sectionId = searchState->currentSectionId,
+		});
+		return innerPtr;
+	};
+
+	const auto bindRowButton = [&](::Ui::SettingsButton *button) {
+		if (!searchState->rows.empty()) {
+			searchState->rows.back().button = button;
+		}
+		return button;
+	};
+
 	const auto addBoolToggle = [&](
 			rpl::producer<QString> title,
 			const QString &settingKey,
 			const style::icon *icon,
 			Fn<bool()> read,
-			Fn<void(bool)> write) {
+			Fn<void(bool)> write,
+			const QString &extraKeywords = {}) {
 		auto stateProducer = rpl::single(
 			read()
 		) | rpl::then(
@@ -470,12 +738,14 @@ void BuildSparkSettingsContent(
 			})
 		) | rpl::distinct_until_changed();
 
+		const auto rowBox = makeRowBox(settingKey + QLatin1Char(' ') + extraKeywords);
 		const auto &st = icon ? st::settingsButton : st::settingsButtonNoIcon;
 		const auto button = ::Settings::AddButtonWithIcon(
-			container,
+			rowBox,
 			std::move(title),
 			st,
 			{ icon });
+		bindRowButton(button);
 		button->toggleOn(std::move(stateProducer));
 		button->toggledChanges(
 		) | rpl::filter([=](bool value) {
@@ -489,7 +759,8 @@ void BuildSparkSettingsContent(
 	const auto addGhostToggle = [&](
 			rpl::producer<QString> title,
 			GhostSubMode mode,
-			const style::icon *icon) {
+			const style::icon *icon,
+			const QString &extraKeywords = {}) {
 		const auto read = [=] {
 			return SparkSettings::ghostEnabled(mode);
 		};
@@ -509,16 +780,14 @@ void BuildSparkSettingsContent(
 			u"ghostSubModes"_q,
 			icon,
 			read,
-			write);
+			write,
+			u"ghost stealth призрак невидимость geister "_q + extraKeywords);
 	};
 
-	::Ui::AddSkip(container);
-	::Ui::AddSubsectionTitle(
-		container,
-		Spark::TrValue(
-			"Ghost Mode & Stealth",
-			"Режим призрака и невидимость",
-			"Geistermodus & Tarnung"));
+	beginSection(
+		"Ghost Mode & Stealth",
+		"Режим призрака и невидимость",
+		"Geistermodus & Tarnung");
 
 	addGhostToggle(
 		Spark::TrValue(
@@ -526,28 +795,32 @@ void BuildSparkSettingsContent(
 			"Не отправлять отчёты о прочтении",
 			"Keine Lesebestätigungen senden"),
 		GhostSubMode::ReadReceipts,
-		&st::menuIconMarkRead);
+		&st::menuIconMarkRead,
+		u"read receipts прочтение галочки lesebestätigungen"_q);
 	addGhostToggle(
 		Spark::TrValue(
 			"Story Stealth Mode",
 			"Скрытый просмотр историй",
 			"Story-Tarnmodus"),
 		GhostSubMode::Stories,
-		&st::menuIconStealth);
+		&st::menuIconStealth,
+		u"stories истории просмотр"_q);
 	addGhostToggle(
 		Spark::TrValue(
 			"Hide Typing & Upload Progress",
 			"Скрыть статус набора и загрузки",
 			"Tipp- & Upload-Status verbergen"),
 		GhostSubMode::TypingActions,
-		&st::menuIconEdit);
+		&st::menuIconEdit,
+		u"typing upload набор загрузка tipp"_q);
 	addGhostToggle(
 		Spark::TrValue(
 			"Always Appear Offline",
 			"Всегда быть не в сети",
 			"Immer offline erscheinen"),
 		GhostSubMode::OnlineStatus,
-		&st::menuIconUserHide);
+		&st::menuIconUserHide,
+		u"offline online оффлайн онлайн не в сети"_q);
 	addBoolToggle(
 		Spark::TrValue(
 			"Send Real Read Receipt on Reply",
@@ -556,31 +829,26 @@ void BuildSparkSettingsContent(
 		u"sendReadOnOutgoing"_q,
 		&st::menuIconReply,
 		[] { return SparkSettings::sendReadOnOutgoing(); },
-		[](bool v) { SparkSettings::setSendReadOnOutgoing(v); });
+		[](bool v) { SparkSettings::setSendReadOnOutgoing(v); },
+		u"read reply ответ прочтение"_q);
 
-	::Ui::AddSkip(container);
-	::Ui::AddDividerText(
-		container,
-		Spark::TrValue(
-			"Suppresses outbound read watermarks, story views, typing/upload "
-			"indicators, and online status packets while keeping local unread "
-			"counters accurate. Per-chat ghost overrides take precedence.",
-			"Подавляет исходящие отчёты о прочтении, просмотры историй, "
-			"индикаторы набора/загрузки и статус «в сети», сохраняя точные "
-			"локальные счётчики непрочитанного. Настройки режима призрака для "
-			"отдельных чатов имеют приоритет.",
-			"Unterdrückt ausgehende Lesebestätigungen, Story-Aufrufe, "
-			"Tipp-/Upload-Anzeigen sowie den Online-Status, während lokale "
-			"Ungelesen-Zähler exakt bleiben. Chat-spezifische "
-			"Geistermodus-Regeln haben Vorrang."));
+	endSectionDivider(
+		"Suppresses outbound read watermarks, story views, typing/upload "
+		"indicators, and online status packets while keeping local unread "
+		"counters accurate. Per-chat ghost overrides take precedence.",
+		"Подавляет исходящие отчёты о прочтении, просмотры историй, "
+		"индикаторы набора/загрузки и статус «в сети», сохраняя точные "
+		"локальные счётчики непрочитанного. Настройки режима призрака для "
+		"отдельных чатов имеют приоритет.",
+		"Unterdrückt ausgehende Lesebestätigungen, Story-Aufrufe, "
+		"Tipp-/Upload-Anzeigen sowie den Online-Status, während lokale "
+		"Ungelesen-Zähler exakt bleiben. Chat-spezifische "
+		"Geistermodus-Regeln haben Vorrang.");
 
-	::Ui::AddSkip(container);
-	::Ui::AddSubsectionTitle(
-		container,
-		Spark::TrValue(
-			"Anti-Delete & Archive",
-			"Анти-удаление и архив",
-			"Löschschutz & Archiv"));
+	beginSection(
+		"Anti-Delete & Archive",
+		"Анти-удаление и архив",
+		"Löschschutz & Archiv");
 
 	addBoolToggle(
 		Spark::TrValue(
@@ -590,7 +858,8 @@ void BuildSparkSettingsContent(
 		u"saveSelfDeleted"_q,
 		&st::menuIconDelete,
 		[] { return SparkSettings::saveSelfDeleted(); },
-		[](bool v) { SparkSettings::setSaveSelfDeleted(v); });
+		[](bool v) { SparkSettings::setSaveSelfDeleted(v); },
+		u"anti-delete deleted удалённые анти-удаление"_q);
 	addBoolToggle(
 		Spark::TrValue(
 			"Retain Expired Self-Destructing Messages",
@@ -599,7 +868,8 @@ void BuildSparkSettingsContent(
 		u"saveTtlExpiredMessages"_q,
 		&st::menuIconTTL,
 		[] { return SparkSettings::saveTtlExpiredMessages(); },
-		[](bool v) { SparkSettings::setSaveTtlExpiredMessages(v); });
+		[](bool v) { SparkSettings::setSaveTtlExpiredMessages(v); },
+		u"ttl self-destructing самоуничтожающиеся истёкшие"_q);
 
 	{
 		auto indicatorLabel = rpl::single(rpl::empty) | rpl::then(
@@ -612,16 +882,18 @@ void BuildSparkSettingsContent(
 			return DeletedIndicatorLabel(SparkSettings::deletedIndicator());
 		}) | rpl::distinct_until_changed();
 
-		::Settings::AddButtonWithLabel(
-			container,
+		const auto rowBox = makeRowBox(u"deleted indicator badge trash значок затемнение"_q);
+		const auto btn = ::Settings::AddButtonWithLabel(
+			rowBox,
 			Spark::TrValue(
 				"Deleted Message Indicator",
 				"Индикатор удалённых сообщений",
 				"Anzeige gelöschter Nachrichten"),
 			std::move(indicatorLabel),
 			st::settingsButton,
-			{ &st::menuIconInfo }
-		)->setClickedCallback([=] {
+			{ &st::menuIconInfo });
+		bindRowButton(btn);
+		btn->setClickedCallback([=] {
 			ShowSparkLayerBox(
 				weakController.get(),
 				weakContainer.get(),
@@ -658,9 +930,10 @@ void BuildSparkSettingsContent(
 	}
 
 	{
-		container->add(
+		const auto rowBox = makeRowBox(u"deleted bubble opacity прозрачность удалённых deckkraft"_q);
+		rowBox->add(
 			object_ptr<::Ui::FlatLabel>(
-				container,
+				rowBox,
 				Spark::TrValue(
 					"Deleted Bubble Opacity",
 					"Прозрачность удалённых сообщений",
@@ -669,13 +942,13 @@ void BuildSparkSettingsContent(
 			st::settingsExperimentalTitlePadding);
 
 		auto sliderWithLabel = ::Settings::MakeSliderWithLabel(
-			container,
+			rowBox,
 			st::settingsScale,
 			st::settingsScaleLabel,
 			st::normalFont->spacew * 2,
 			st::settingsScaleLabel.style.font->width(u"100%"_q),
 			true);
-		container->add(
+		rowBox->add(
 			std::move(sliderWithLabel.widget),
 			st::settingsBigScalePadding);
 		const auto slider = sliderWithLabel.slider;
@@ -731,34 +1004,47 @@ void BuildSparkSettingsContent(
 		u"encryptedArchive"_q,
 		&st::menuIconLock,
 		[] { return SparkSettings::encryptedArchive(); },
-		[](bool v) { SparkSettings::setEncryptedArchive(v); });
+		[](bool v) { SparkSettings::setEncryptedArchive(v); },
+		u"sqlcipher encrypted archive архив шифрованный"_q);
 
-	::Ui::AddSkip(container);
-	::Ui::AddDividerText(
-		container,
-		Spark::TrValue(
-			"Retains deleted and edited messages received by this client in "
-			"a local SQLCipher database. Open \"Edit & Delete History\" from "
-			"any message menu to inspect revisions.",
-			"Сохраняет полученные этим клиентом удалённые и изменённые "
-			"сообщения в локальной базе SQLCipher. Откройте «История правок "
-			"и удалений» в меню любого сообщения для просмотра версий.",
-			"Speichert empfangene gelöschte und bearbeitete Nachrichten lokal "
-			"in einer SQLCipher-Datenbank. Öffnen Sie „Bearbeitungs- & "
-			"Löschverlauf“ im Nachrichtenmenü, um Versionen einzusehen."));
+	endSectionDivider(
+		"Retains deleted and edited messages received by this client in "
+		"a local SQLCipher database. Open \"Edit & Delete History\" from "
+		"any message menu to inspect revisions.",
+		"Сохраняет полученные этим клиентом удалённые и изменённые "
+		"сообщения в локальной базе SQLCipher. Откройте «История правок "
+		"и удалений» в меню любого сообщения для просмотра версий.",
+		"Speichert empfangene gelöschte und bearbeitete Nachrichten lokal "
+		"in einer SQLCipher-Datenbank. Öffnen Sie „Bearbeitungs- & "
+		"Löschverlauf“ im Nachrichtenmenü, um Versionen einzusehen.");
 
-	::Ui::AddSkip(container);
-	::Ui::AddSubsectionTitle(
-		container,
-		Spark::TrValue(
-			"Appearance & Interface Customization",
-			"Внешний вид и кастомизация",
-			"Darstellung & Anpassung"));
+	beginSection(
+		"Appearance & Interface Customization",
+		"Внешний вид и кастомизация",
+		"Darstellung & Anpassung");
 
 	{
-		container->add(
+		const auto rowBox = makeRowBox(
+			u"theme wallpaper studio color palette glass blur обои тема студия цвета фон"_q);
+		const auto btn = ::Settings::AddButtonWithIcon(
+			rowBox,
+			Spark::TrValue(
+				"Theme & Whole-App Wallpaper Studio...",
+				"Студия тем и обоев всего окна...",
+				"Design- & App-Hintergrund-Studio..."),
+			st::settingsButton,
+			{ &st::menuIconChangeColors });
+		bindRowButton(btn);
+		btn->setClickedCallback([=] {
+			ShowThemeStudioBox(weakController.get(), weakContainer.get());
+		});
+	}
+
+	{
+		const auto rowBox = makeRowBox(u"bubble corner radius скругление углов reset"_q);
+		rowBox->add(
 			object_ptr<::Ui::FlatLabel>(
-				container,
+				rowBox,
 				Spark::TrValue(
 					"Message Bubble Corner Radius",
 					"Скругление углов сообщений",
@@ -767,13 +1053,13 @@ void BuildSparkSettingsContent(
 			st::settingsExperimentalTitlePadding);
 
 		auto sliderWithLabel = ::Settings::MakeSliderWithLabel(
-			container,
+			rowBox,
 			st::settingsScale,
 			st::settingsScaleLabel,
 			st::normalFont->spacew * 2,
 			st::settingsScaleLabel.style.font->width(u"24 px"_q),
 			true);
-		container->add(
+		rowBox->add(
 			std::move(sliderWithLabel.widget),
 			st::settingsBigScalePadding);
 		const auto slider = sliderWithLabel.slider;
@@ -815,7 +1101,7 @@ void BuildSparkSettingsContent(
 		}, slider->lifetime());
 
 		::Settings::AddButtonWithIcon(
-			container,
+			rowBox,
 			Spark::TrValue(
 				"Reset Bubble Radius to Default (17 px)",
 				"Сбросить скругление по умолчанию (17 px)",
@@ -931,8 +1217,9 @@ void BuildSparkSettingsContent(
 			return DoubleClickActionLabel(PowerTools::doubleClickAction());
 		}) | rpl::distinct_until_changed();
 
+		const auto rowBox = makeRowBox(u"double click action двойной клик"_q);
 		const auto button = ::Settings::AddButtonWithLabel(
-			container,
+			rowBox,
 			Spark::TrValue(
 				"Double-Click Message Action",
 				"Действие при двойном клике на сообщение",
@@ -940,6 +1227,7 @@ void BuildSparkSettingsContent(
 			std::move(actionLabel),
 			st::settingsButton,
 			{ &st::menuIconSelect });
+		bindRowButton(button);
 		const auto menu = button->lifetime().make_state<
 			base::unique_qptr<::Ui::PopupMenu>
 		>();
@@ -971,7 +1259,8 @@ void BuildSparkSettingsContent(
 		QString(),
 		&st::menuIconNotifications,
 		[] { return PowerTools::topCenterNotifications(); },
-		[](bool v) { PowerTools::setTopCenterNotifications(v); });
+		[](bool v) { PowerTools::setTopCenterNotifications(v); },
+		u"notifications уведомления"_q);
 	addBoolToggle(
 		Spark::TrValue(
 			"Expanded Multi-Account Limit (up to 24)",
@@ -980,9 +1269,10 @@ void BuildSparkSettingsContent(
 		QString(),
 		&st::menuIconAddAccount,
 		[] { return PowerTools::expandedAccountLimit(); },
-		[](bool v) { PowerTools::setExpandedAccountLimit(v); });
+		[](bool v) { PowerTools::setExpandedAccountLimit(v); },
+		u"accounts limit аккаунты лимит 24"_q);
 
-	{
+	if (controller == nullptr) {
 		const auto localMaterialChanged = container->lifetime().make_state<
 			rpl::event_stream<>
 		>();
@@ -996,8 +1286,9 @@ void BuildSparkSettingsContent(
 				MediaRadar::windowBackdropMaterial());
 		}) | rpl::distinct_until_changed();
 
+		const auto rowBox = makeRowBox(u"mica acrylic backdrop material фон окна"_q);
 		const auto button = ::Settings::AddButtonWithLabel(
-			container,
+			rowBox,
 			Spark::TrValue(
 				"Windows 11 Backdrop Material",
 				"Материал фона окна (Windows 11)",
@@ -1005,6 +1296,7 @@ void BuildSparkSettingsContent(
 			std::move(materialLabel),
 			st::settingsButton,
 			{ &st::menuIconCustomize });
+		bindRowButton(button);
 		const auto menu = button->lifetime().make_state<
 			base::unique_qptr<::Ui::PopupMenu>
 		>();
@@ -1031,88 +1323,129 @@ void BuildSparkSettingsContent(
 	}
 
 	if (controller != nullptr) {
-		::Settings::AddButtonWithIcon(
-			container,
-			Spark::TrValue(
-				"Window Backdrop & Monospace Font...",
-				"Фон окна и моноширинный шрифт…",
-				"Fensterhintergrund & Monospace-Schrift…"),
-			st::settingsButton,
-			{ &st::menuIconFont }
-		)->setClickedCallback([=] {
-			if (const auto strong = weakController.get()) {
-				ShowAppearanceMaterialAndMonoBox(strong);
-			}
-		});
+		{
+			const auto rowBox = makeRowBox(
+				u"mica acrylic backdrop material monospace font шрифт фон окна"_q);
+			const auto btn = ::Settings::AddButtonWithIcon(
+				rowBox,
+				Spark::TrValue(
+					"Window Backdrop & Monospace Font...",
+					"Фон окна и моноширинный шрифт…",
+					"Fensterhintergrund & Monospace-Schrift…"),
+				st::settingsButton,
+				{ &st::menuIconFont });
+			bindRowButton(btn);
+			btn->setClickedCallback([=] {
+				if (const auto strong = weakController.get()) {
+					ShowAppearanceMaterialAndMonoBox(strong);
+				}
+			});
+		}
 
-		::Settings::AddButtonWithIcon(
-			container,
-			Spark::TrValue(
-				"Tile Chat Windows (2-Pane Split)",
-				"Разместить окна чатов (2 панели)",
-				"Chat-Fenster kacheln (2 Bereiche)"),
-			st::settingsButton,
-			{ &st::menuIconNewWindow }
-		)->setClickedCallback([=] {
-			if (const auto strong = weakController.get()) {
-				TileSparkWindows(strong, 2);
-			}
-		});
+		{
+			const auto rowBox = makeRowBox(u"tile split 2-pane 2 окна панели"_q);
+			const auto btn = ::Settings::AddButtonWithIcon(
+				rowBox,
+				Spark::TrValue(
+					"Tile Chat Windows (2-Pane Split)",
+					"Разместить окна чатов (2 панели)",
+					"Chat-Fenster kacheln (2 Bereiche)"),
+				st::settingsButton,
+				{ &st::menuIconNewWindow });
+			bindRowButton(btn);
+			btn->setClickedCallback([=] {
+				if (const auto strong = weakController.get()) {
+					TileSparkWindows(strong, 2);
+				}
+			});
+		}
 
-		::Settings::AddButtonWithIcon(
-			container,
+		{
+			const auto rowBox = makeRowBox(u"tile split 3-pane 3 окна панели"_q);
+			const auto btn = ::Settings::AddButtonWithIcon(
+				rowBox,
+				Spark::TrValue(
+					"Tile Chat Windows (3-Pane Split)",
+					"Разместить окна чатов (3 панели)",
+					"Chat-Fenster kacheln (3 Bereiche)"),
+				st::settingsButton,
+				{ &st::menuIconNewWindow });
+			bindRowButton(btn);
+			btn->setClickedCallback([=] {
+				if (const auto strong = weakController.get()) {
+					TileSparkWindows(strong, 3);
+				}
+			});
+		}
+	}
+
+	endSectionDivider(
+		"Customize chat geometry, folders, profile diagnostics, "
+		"notifications, and composer behavior across all windows.",
+		"Настройка геометрии чатов, папок, диагностики профилей, "
+		"уведомлений и поведения поля ввода во всех окнах.",
+		"Passen Sie Chat-Geometrie, Ordner, Profildiagnose, "
+		"Benachrichtigungen und Eingabeverhalten fensterübergreifend an.");
+
+	beginSection(
+		"Local Telegram Premium",
+		"Локальный Telegram Premium",
+		"Lokales Telegram Premium");
+
+	addBoolToggle(
+		Spark::TrValue(
+			"Local Telegram Premium (Badge, Emoji Status & Profile Colors)",
+			"Локальный Telegram Premium (значок, эмодзи-статус и цвета)",
+			"Lokales Telegram Premium (Abzeichen, Emoji-Status & Farben)"),
+		QString(),
+		&st::menuIconPremium,
+		[] { return PowerTools::localPremiumBadge(); },
+		[](bool v) { PowerTools::setLocalPremiumBadge(v); },
+		u"premium badge star emoji status profile colors премиум звезда статус цвета"_q);
+
+	if (controller != nullptr) {
+		const auto rowBox = makeRowBox(
+			u"profile colors banner emoji edit peer color цвета профиля баннер эмодзи"_q);
+		const auto btn = ::Settings::AddButtonWithIcon(
+			rowBox,
 			Spark::TrValue(
-				"Tile Chat Windows (3-Pane Split)",
-				"Разместить окна чатов (3 панели)",
-				"Chat-Fenster kacheln (3 Bereiche)"),
+				"Customize Profile Colors & Banner Emoji...",
+				"Настроить цвета профиля и эмодзи баннера...",
+				"Profilfarben & Banner-Emoji anpassen..."),
 			st::settingsButton,
-			{ &st::menuIconNewWindow }
-		)->setClickedCallback([=] {
+			{ &st::menuIconChangeColors });
+		bindRowButton(btn);
+		btn->setClickedCallback([=] {
 			if (const auto strong = weakController.get()) {
-				TileSparkWindows(strong, 3);
+				strong->show(Box(
+					EditPeerColorBox,
+					strong,
+					strong->session().user(),
+					std::shared_ptr<::Ui::ChatStyle>(),
+					std::shared_ptr<::Ui::ChatTheme>(),
+					PeerColorTab::Profile));
 			}
 		});
 	}
 
-	::Ui::AddSkip(container);
-	::Ui::AddDividerText(
-		container,
-		Spark::TrValue(
-			"Customize chat geometry, folders, profile diagnostics, "
-			"notifications, and composer behavior across all windows.",
-			"Настройка геометрии чатов, папок, диагностики профилей, "
-			"уведомлений и поведения поля ввода во всех окнах.",
-			"Passen Sie Chat-Geometrie, Ordner, Profildiagnose, "
-			"Benachrichtigungen und Eingabeverhalten fensterübergreifend an."));
+	endSectionDivider(
+		"Shows a local Premium badge, lets you customize profile colors & "
+		"banner emoji locally, and lets you click the star in the left "
+		"drawer to set any animated Emoji Status locally. Does not grant "
+		"server-side Telegram Premium limits.",
+		"Отображает локальный значок Premium, позволяет настраивать цвета "
+		"профиля и эмодзи баннера локально, а также выбрать любой "
+		"анимированный эмодзи-статус по нажатию на звезду в боковом меню. "
+		"Не даёт серверных лимитов Telegram Premium.",
+		"Zeigt lokal ein Premium-Abzeichen an, ermöglicht lokale Profilfarben "
+		"& Banner-Emojis und lässt Sie über den Stern im Seitenmenü jeden "
+		"animierten Emoji-Status lokal festlegen. Gewährt keine "
+		"serverseitigen Telegram-Premium-Limits.");
 
-	addBoolToggle(
-		Spark::TrValue(
-			"Local Visual Premium Star",
-			"Локальная визуальная звезда Premium",
-			"Lokaler visueller Premium-Stern"),
-		QString(),
-		&st::menuIconPremium,
-		[] { return PowerTools::localPremiumBadge(); },
-		[](bool v) { PowerTools::setLocalPremiumBadge(v); });
-
-	::Ui::AddSkip(container);
-	::Ui::AddDividerText(
-		container,
-		Spark::TrValue(
-			"Displays a visual star next to your own name locally. "
-			"Does not grant server-side Telegram Premium limits.",
-			"Отображает визуальную звезду рядом с вашим именем локально. "
-			"Не предоставляет серверных лимитов Telegram Premium.",
-			"Zeigt lokal einen visuellen Stern neben Ihrem Namen an. "
-			"Gewährt keine serverseitigen Telegram-Premium-Limits."));
-
-	::Ui::AddSkip(container);
-	::Ui::AddSubsectionTitle(
-		container,
-		Spark::TrValue(
-			"Main Drawer Menu Items",
-			"Пункты бокового меню",
-			"Seitenmenü-Einträge"));
+	beginSection(
+		"Main Drawer Menu Items",
+		"Пункты бокового меню",
+		"Seitenmenü-Einträge");
 
 	addBoolToggle(
 		Spark::TrValue(
@@ -1178,21 +1511,15 @@ void BuildSparkSettingsContent(
 		[] { return PowerTools::hideDrawerNightMode(); },
 		[](bool v) { PowerTools::setHideDrawerNightMode(v); });
 
-	::Ui::AddSkip(container);
-	::Ui::AddDividerText(
-		container,
-		Spark::TrValue(
-			"Hide selected entries from the left navigation drawer.",
-			"Скрывает выбранные пункты из левого бокового меню.",
-			"Blendet ausgewählte Einträge im linken Seitenmenü aus."));
+	endSectionDivider(
+		"Hide selected entries from the left navigation drawer.",
+		"Скрывает выбранные пункты из левого бокового меню.",
+		"Blendet ausgewählte Einträge im linken Seitenmenü aus.");
 
-	::Ui::AddSkip(container);
-	::Ui::AddSubsectionTitle(
-		container,
-		Spark::TrValue(
-			"Privacy & Streamer Mode",
-			"Приватность и режим стримера",
-			"Datenschutz & Streamer-Modus"));
+	beginSection(
+		"Privacy & Streamer Mode",
+		"Приватность и режим стримера",
+		"Datenschutz & Streamer-Modus");
 
 	addBoolToggle(
 		Spark::TrValue(
@@ -1213,7 +1540,8 @@ void BuildSparkSettingsContent(
 				}
 			}
 			privacyModeChanged(active);
-		});
+		},
+		u"streamer cover privacy режим стримера"_q);
 	addBoolToggle(
 		Spark::TrValue(
 			"Strip Tracking Parameters from URLs",
@@ -1222,7 +1550,8 @@ void BuildSparkSettingsContent(
 		u"sanitizeUrls"_q,
 		&st::menuIconLink,
 		[] { return SparkSettings::sanitizeUrls(); },
-		[](bool v) { SparkSettings::setSanitizeUrls(v); });
+		[](bool v) { SparkSettings::setSanitizeUrls(v); },
+		u"url sanitize tracking utm ссылки"_q);
 	addBoolToggle(
 		Spark::TrValue(
 			"Strip Zero-Width Watermarks",
@@ -1231,30 +1560,75 @@ void BuildSparkSettingsContent(
 		u"stripZeroWidthWatermarks"_q,
 		&st::menuIconClear,
 		[] { return SparkSettings::stripZeroWidthWatermarks(); },
-		[](bool v) { SparkSettings::setStripZeroWidthWatermarks(v); });
-
-	::Ui::AddSkip(container);
-	::Ui::AddDividerText(
-		container,
+		[](bool v) { SparkSettings::setStripZeroWidthWatermarks(v); },
+		u"zero width watermarks невидимые знаки"_q);
+	addBoolToggle(
 		Spark::TrValue(
-			"Streamer mode masks phone numbers & IDs, covers sensitive "
-			"chat surfaces, and suspends local archive access. Press "
-			"Ctrl+Shift+H at any time to toggle.",
-			"Режим стримера скрывает номера телефонов и ID, закрывает "
-			"конфиденциальные области чатов и приостанавливает доступ к "
-			"локальному архиву. Нажмите Ctrl+Shift+H в любой момент для "
-			"переключения.",
-			"Der Streamer-Modus verbirgt Telefonnummern & IDs, verdeckt "
-			"sensible Chat-Bereiche und sperrt den Zugriff auf das lokale "
-			"Archiv. Zum Umschalten jederzeit Strg+Umschalt+H drücken."));
-
-	::Ui::AddSkip(container);
-	::Ui::AddSubsectionTitle(
-		container,
+			"Selective Streamer Sidebar Blur (Alt to Peek)",
+			"Умное размытие списка чатов (Alt для просмотра)",
+			"Selektive Streamer-Seitenleistenunschärfe (Alt zum Ansehen)"),
+		QString(),
+		&st::menuIconStealth,
+		[] { return NextGen::selectiveStreamerBlur(); },
+		[](bool v) { NextGen::setSelectiveStreamerBlur(v); },
+		u"selective streamer blur sidebar alt peek размытие чатов"_q);
+	addBoolToggle(
 		Spark::TrValue(
-			"Content & Moderation",
-			"Контент и модерация",
-			"Inhalte & Moderation"));
+			"Auto-Detect OBS / Streaming Software",
+			"Автоопределение OBS и программ стриминга",
+			"OBS / Streaming-Software automatisch erkennen"),
+		QString(),
+		&st::menuIconStartStream,
+		[] { return NextGen::autoDetectStreamingApps(); },
+		[](bool v) { NextGen::setAutoDetectStreamingApps(v); },
+		u"obs streamlabs xsplit bandicam streaming auto detect стрим"_q);
+	addBoolToggle(
+		Spark::TrValue(
+			"Link X-Ray (Homograph & Punycode Shield)",
+			"Рентген ссылок (защита от омографов и Punycode)",
+			"Link-Röntgen (Homograph- & Punycode-Schutz)"),
+		QString(),
+		&st::menuIconLink,
+		[] { return NextGen::linkXrayEnabled(); },
+		[](bool v) { NextGen::setLinkXrayEnabled(v); },
+		u"link xray punycode homograph spoof shield ссылки омографы"_q);
+	addBoolToggle(
+		Spark::TrValue(
+			"Strip EXIF/GPS Metadata on Send",
+			"Удалять EXIF/GPS-метаданные при отправке",
+			"EXIF-/GPS-Metadaten beim Senden entfernen"),
+		QString(),
+		&st::menuIconDelete,
+		[] { return NextGen::stripOutgoingMetadata(); },
+		[](bool v) { NextGen::setStripOutgoingMetadata(v); },
+		u"exif gps metadata scrubber strip метаданные"_q);
+	addBoolToggle(
+		Spark::TrValue(
+			"Log Peer Name & @username Changes",
+			"Журнал смены имён и @username собеседников",
+			"Namens- & @username-Änderungen protokollieren"),
+		QString(),
+		&st::menuIconRestore,
+		[] { return NextGen::peerIdentityLogEnabled(); },
+		[](bool v) { NextGen::setPeerIdentityLogEnabled(v); },
+		u"peer identity history name username log история имён"_q);
+
+	endSectionDivider(
+		"Streamer mode masks phone numbers & IDs, covers sensitive "
+		"chat surfaces, and suspends local archive access. Press "
+		"Ctrl+Shift+H at any time to toggle.",
+		"Режим стримера скрывает номера телефонов и ID, закрывает "
+		"конфиденциальные области чатов и приостанавливает доступ к "
+		"локальному архиву. Нажмите Ctrl+Shift+H в любой момент для "
+		"переключения.",
+		"Der Streamer-Modus verbirgt Telefonnummern & IDs, verdeckt "
+		"sensible Chat-Bereiche und sperrt den Zugriff auf das lokale "
+		"Archiv. Zum Umschalten jederzeit Strg+Umschalt+H drücken.");
+
+	beginSection(
+		"Content & Moderation",
+		"Контент и модерация",
+		"Inhalte & Moderation");
 
 	addBoolToggle(
 		Spark::TrValue(
@@ -1264,7 +1638,8 @@ void BuildSparkSettingsContent(
 		QString(),
 		&st::menuIconCopy,
 		[] { return PowerTools::allowLocalCopyInProtectedChats(); },
-		[](bool v) { PowerTools::setAllowLocalCopyInProtectedChats(v); });
+		[](bool v) { PowerTools::setAllowLocalCopyInProtectedChats(v); },
+		u"copy save protected chats защищённые чаты"_q);
 	addBoolToggle(
 		Spark::TrValue(
 			"Local Sender Shadowban",
@@ -1273,7 +1648,8 @@ void BuildSparkSettingsContent(
 		QString(),
 		&st::menuIconUserHide,
 		[] { return PowerTools::shadowbanEnabled(); },
-		[](bool v) { PowerTools::setShadowbanEnabled(v); });
+		[](bool v) { PowerTools::setShadowbanEnabled(v); },
+		u"shadowban теневой бан"_q);
 	addBoolToggle(
 		Spark::TrValue(
 			"Local Keyword / Regex Spam Filter",
@@ -1282,22 +1658,27 @@ void BuildSparkSettingsContent(
 		QString(),
 		&st::menuIconAntispam,
 		[] { return PowerTools::spamFilterEnabled(); },
-		[](bool v) { PowerTools::setSpamFilterEnabled(v); });
+		[](bool v) { PowerTools::setSpamFilterEnabled(v); },
+		u"spam regex filter спам фильтр"_q);
 
 	if (controller != nullptr) {
-		::Settings::AddButtonWithIcon(
-			container,
-			Spark::TrValue(
-				"Manage Shadowbans & Spam Rules...",
-				"Управление теневыми банами и спам-фильтром…",
-				"Shadowbans & Spam-Regeln verwalten…"),
-			st::settingsButton,
-			{ &st::menuIconManage }
-		)->setClickedCallback([=] {
-			if (const auto strong = weakController.get()) {
-				ShowSpamAndShadowbanBox(strong);
-			}
-		});
+		{
+			const auto rowBox = makeRowBox(u"shadowban spam rules фильтры бан"_q);
+			const auto btn = ::Settings::AddButtonWithIcon(
+				rowBox,
+				Spark::TrValue(
+					"Manage Shadowbans & Spam Rules...",
+					"Управление теневыми банами и спам-фильтром…",
+					"Shadowbans & Spam-Regeln verwalten…"),
+				st::settingsButton,
+				{ &st::menuIconManage });
+			bindRowButton(btn);
+			btn->setClickedCallback([=] {
+				if (const auto strong = weakController.get()) {
+					ShowSpamAndShadowbanBox(strong);
+				}
+			});
+		}
 
 		auto deviceModelLabel = rpl::single(
 			Core::App().settings().deviceModel()
@@ -1305,43 +1686,41 @@ void BuildSparkSettingsContent(
 			Core::App().settings().deviceModelChanges()
 		) | rpl::distinct_until_changed();
 
-		::Settings::AddButtonWithLabel(
-			container,
-			Spark::TrValue(
-				"Session Device Name",
-				"Имя устройства сессии",
-				"Gerätename der Sitzung"),
-			std::move(deviceModelLabel),
-			st::settingsButton,
-			{ &st::menuIconDevices }
-		)->setClickedCallback([=] {
-			if (const auto strong = weakController.get()) {
-				ShowDeviceModelBox(strong);
-			}
-		});
+		{
+			const auto rowBox = makeRowBox(u"device model session имя устройства"_q);
+			const auto btn = ::Settings::AddButtonWithLabel(
+				rowBox,
+				Spark::TrValue(
+					"Session Device Name",
+					"Имя устройства сессии",
+					"Gerätename der Sitzung"),
+				std::move(deviceModelLabel),
+				st::settingsButton,
+				{ &st::menuIconDevices });
+			bindRowButton(btn);
+			btn->setClickedCallback([=] {
+				if (const auto strong = weakController.get()) {
+					ShowDeviceModelBox(strong);
+				}
+			});
+		}
 	}
 
-	::Ui::AddSkip(container);
-	::Ui::AddDividerText(
-		container,
-		Spark::TrValue(
-			"Control local protected-chat saving, sender shadowbans, "
-			"keyword/regex spam hiding, and the device name reported for "
-			"this session.",
-			"Управление локальным сохранением из защищённых чатов, теневым "
-			"баном отправителей, скрытием спама по словам/RegEx и именем "
-			"устройства этой сессии.",
-			"Steuert lokales Speichern aus geschützten Chats, "
-			"Absender-Shadowbans, Stichwort-/Regex-Spamfilterung und den "
-			"gemeldeten Gerätenamen dieser Sitzung."));
+	endSectionDivider(
+		"Control local protected-chat saving, sender shadowbans, "
+		"keyword/regex spam hiding, and the device name reported for "
+		"this session.",
+		"Управление локальным сохранением из защищённых чатов, теневым "
+		"баном отправителей, скрытием спама по словам/RegEx и именем "
+		"устройства этой сессии.",
+		"Steuert lokales Speichern aus geschützten Chats, "
+		"Absender-Shadowbans, Stichwort-/Regex-Spamfilterung und den "
+		"gemeldeten Gerätenamen dieser Sitzung.");
 
-	::Ui::AddSkip(container);
-	::Ui::AddSubsectionTitle(
-		container,
-		Spark::TrValue(
-			"Radar & Downloads",
-			"Радар и загрузки",
-			"Radar & Downloads"));
+	beginSection(
+		"Radar & Downloads",
+		"Радар и загрузки",
+		"Radar & Downloads");
 
 	addBoolToggle(
 		Spark::TrValue(
@@ -1372,15 +1751,17 @@ void BuildSparkSettingsContent(
 		[](bool v) { MediaRadar::setRadarToastEnabled(v); });
 
 	if (controller != nullptr) {
-		::Settings::AddButtonWithIcon(
-			container,
+		const auto rowBox = makeRowBox(u"radar feed mentions лента радара"_q);
+		const auto btn = ::Settings::AddButtonWithIcon(
+			rowBox,
 			Spark::TrValue(
 				"Open Mention & Keyword Radar Feed...",
 				"Открыть ленту радара упоминаний…",
 				"Erwähnungs- & Stichwort-Radar öffnen…"),
 			st::settingsButton,
-			{ &st::menuIconSearch }
-		)->setClickedCallback([=] {
+			{ &st::menuIconSearch });
+		bindRowButton(btn);
+		btn->setClickedCallback([=] {
 			if (const auto strong = weakController.get()) {
 				ShowRadarFeedBox(strong);
 			}
@@ -1400,8 +1781,9 @@ void BuildSparkSettingsContent(
 			return DownloadPresetLabel(MediaRadar::downloadSpeedPreset());
 		}) | rpl::distinct_until_changed();
 
+		const auto rowBox = makeRowBox(u"download speed turbo parallel потоки загрузки"_q);
 		const auto button = ::Settings::AddButtonWithLabel(
-			container,
+			rowBox,
 			Spark::TrValue(
 				"Parallel Download Concurrency",
 				"Потоки параллельной загрузки",
@@ -1409,6 +1791,7 @@ void BuildSparkSettingsContent(
 			std::move(presetLabel),
 			st::settingsButton,
 			{ &st::menuIconDownload });
+		bindRowButton(button);
 		const auto menu = button->lifetime().make_state<
 			base::unique_qptr<::Ui::PopupMenu>
 		>();
@@ -1434,27 +1817,21 @@ void BuildSparkSettingsContent(
 		});
 	}
 
-	::Ui::AddSkip(container);
-	::Ui::AddDividerText(
-		container,
-		Spark::TrValue(
-			"Increases local MTProto media session ramp-up "
-			"(128 KB CDN-verified chunks). Server-side bandwidth limits "
-			"still apply.",
-			"Ускоряет разгон локальных MTProto-сессий для медиа "
-			"(блоки по 128 КБ с проверкой CDN). Ограничения скорости на "
-			"стороне сервера сохраняются.",
-			"Erhöht den Anlauf lokaler MTProto-Mediensitzungen "
-			"(128-KB-CDN-Blöcke). Serverseitige Bandbreitenlimits gelten "
-			"weiterhin."));
+	endSectionDivider(
+		"Increases local MTProto media session ramp-up "
+		"(128 KB CDN-verified chunks). Server-side bandwidth limits "
+		"still apply.",
+		"Ускоряет разгон локальных MTProto-сессий для медиа "
+		"(блоки по 128 КБ с проверкой CDN). Ограничения скорости на "
+		"стороне сервера сохраняются.",
+		"Erhöht den Anlauf lokaler MTProto-Mediensitzungen "
+		"(128-KB-CDN-Blöcke). Serverseitige Bandbreitenlimits gelten "
+		"weiterhin.");
 
-	::Ui::AddSkip(container);
-	::Ui::AddSubsectionTitle(
-		container,
-		Spark::TrValue(
-			"Local AI & Models",
-			"Локальный ИИ и модели",
-			"Lokale KI & Modelle"));
+	beginSection(
+		"Local AI & Models",
+		"Локальный ИИ и модели",
+		"Lokale KI & Modelle");
 
 	const auto llmStatus = container->lifetime().make_state<
 		rpl::variable<ModelStatusInfo>
@@ -1642,188 +2019,204 @@ void BuildSparkSettingsContent(
 		});
 	};
 
-	::Settings::AddButtonWithLabel(
-		container,
-		Spark::TrValue(
-			"LLM Model (GGUF)",
-			"LLM-модель (GGUF)",
-			"LLM-Modell (GGUF)"),
-		reactiveModelStatus(llmStatus),
-		st::settingsButton,
-		{ &st::menuIconBot }
-	)->setClickedCallback([=] {
-		PrepareModelDialogStartDir(SparkSettings::llmModelPath());
-		::FileDialog::GetOpenPath(
-			QPointer<QWidget>(container.get()),
-			Spark::Tr(
-				"Choose Local GGUF Language Model",
-				"Выберите локальную языковую модель GGUF",
-				"Lokales GGUF-Sprachmodell wählen"),
-			Spark::Tr(
-				"GGUF Models (*.gguf);;All Files (*.*)",
-				"Модели GGUF (*.gguf);;Все файлы (*.*)",
-				"GGUF-Modelle (*.gguf);;Alle Dateien (*.*)"),
-			crl::guard(container.get(), [=](::FileDialog::OpenResult &&result) {
-				if (result.paths.isEmpty() || result.paths.front().isEmpty()) {
-					return;
+	{
+		const auto rowBox = makeRowBox(u"llm model gguf qwen модель"_q);
+		const auto btn = ::Settings::AddButtonWithLabel(
+			rowBox,
+			Spark::TrValue(
+				"LLM Model (GGUF)",
+				"LLM-модель (GGUF)",
+				"LLM-Modell (GGUF)"),
+			reactiveModelStatus(llmStatus),
+			st::settingsButton,
+			{ &st::menuIconBot });
+		bindRowButton(btn);
+		btn->setClickedCallback([=] {
+			PrepareModelDialogStartDir(SparkSettings::llmModelPath());
+			::FileDialog::GetOpenPath(
+				QPointer<QWidget>(container.get()),
+				Spark::Tr(
+					"Choose Local GGUF Language Model",
+					"Выберите локальную языковую модель GGUF",
+					"Lokales GGUF-Sprachmodell wählen"),
+				Spark::Tr(
+					"GGUF Models (*.gguf);;All Files (*.*)",
+					"Модели GGUF (*.gguf);;Все файлы (*.*)",
+					"GGUF-Modelle (*.gguf);;Alle Dateien (*.*)"),
+				crl::guard(container.get(), [=](::FileDialog::OpenResult &&result) {
+					if (result.paths.isEmpty() || result.paths.front().isEmpty()) {
+						return;
+					}
+					const auto chosen = result.paths.front();
+					SparkSettings::setLlmModelPath(chosen);
+					reloadLlmAsync(chosen, true);
+				}));
+		});
+	}
+
+	{
+		const auto rowBox = makeRowBox(u"whisper voice model bin голос расшифровка"_q);
+		const auto btn = ::Settings::AddButtonWithLabel(
+			rowBox,
+			Spark::TrValue(
+				"Whisper Voice Model (BIN)",
+				"Голосовая модель Whisper (BIN)",
+				"Whisper-Sprachmodell (BIN)"),
+			reactiveModelStatus(whisperStatus),
+			st::settingsButton,
+			{ &st::menuIconUnmute });
+		bindRowButton(btn);
+		btn->setClickedCallback([=] {
+			PrepareModelDialogStartDir(SparkSettings::whisperModelPath());
+			::FileDialog::GetOpenPath(
+				QPointer<QWidget>(container.get()),
+				Spark::Tr(
+					"Choose Local Whisper Model",
+					"Выберите локальную модель Whisper",
+					"Lokales Whisper-Modell wählen"),
+				Spark::Tr(
+					"Whisper Models (*.bin);;All Files (*.*)",
+					"Модели Whisper (*.bin);;Все файлы (*.*)",
+					"Whisper-Modelle (*.bin);;Alle Dateien (*.*)"),
+				crl::guard(container.get(), [=](::FileDialog::OpenResult &&result) {
+					if (result.paths.isEmpty() || result.paths.front().isEmpty()) {
+						return;
+					}
+					const auto chosen = result.paths.front();
+					SparkSettings::setWhisperModelPath(chosen);
+					reloadWhisperAsync(chosen, true);
+				}));
+		});
+	}
+
+	{
+		const auto rowBox = makeRowBox(u"embeddings onnx e5 эмбеддинги"_q);
+		const auto btn = ::Settings::AddButtonWithLabel(
+			rowBox,
+			Spark::TrValue(
+				"Embeddings Model (ONNX)",
+				"Модель эмбеддингов (ONNX)",
+				"Embedding-Modell (ONNX)"),
+			reactiveModelStatus(embeddingStatus),
+			st::settingsButton,
+			{ &st::menuIconSearch });
+		bindRowButton(btn);
+		btn->setClickedCallback([=] {
+			PrepareModelDialogStartDir(SparkSettings::embeddingModelPath());
+			::FileDialog::GetOpenPath(
+				QPointer<QWidget>(container.get()),
+				Spark::Tr(
+					"Choose Local ONNX Embeddings Model",
+					"Выберите локальную модель эмбеддингов ONNX",
+					"Lokales ONNX-Embedding-Modell wählen"),
+				Spark::Tr(
+					"ONNX Models (*.onnx);;All Files (*.*)",
+					"Модели ONNX (*.onnx);;Все файлы (*.*)",
+					"ONNX-Modelle (*.onnx);;Alle Dateien (*.*)"),
+				crl::guard(container.get(), [=](::FileDialog::OpenResult &&result) {
+					if (result.paths.isEmpty() || result.paths.front().isEmpty()) {
+						return;
+					}
+					const auto chosen = result.paths.front();
+					SparkSettings::setEmbeddingModelPath(chosen);
+					reloadEmbeddingAsync(chosen, true);
+				}));
+		});
+	}
+
+	{
+		const auto rowBox = makeRowBox(u"reset ai models defaults сброс модели"_q);
+		const auto btn = ::Settings::AddButtonWithIcon(
+			rowBox,
+			Spark::TrValue(
+				"Reset AI Models to Packaged Defaults",
+				"Сбросить модели ИИ к встроенным по умолчанию",
+				"KI-Modelle auf mitgelieferte Standards zurücksetzen"),
+			st::settingsButtonLight,
+			{ &st::menuIconRestore });
+		bindRowButton(btn);
+		btn->setClickedCallback([=] {
+			const auto defLlm = SparkSettings::defaultLlmModelPath();
+			const auto defWhisper = SparkSettings::defaultWhisperModelPath();
+			const auto defEmb = SparkSettings::defaultEmbeddingModelPath();
+			SparkSettings::setLlmModelPath(defLlm);
+			SparkSettings::setWhisperModelPath(defWhisper);
+			SparkSettings::setEmbeddingModelPath(defEmb);
+
+			*llmStatus = ModelStatusInfo{
+				ModelStatusInfo::State::Loading,
+				QFileInfo(defLlm).fileName(),
+			};
+			*whisperStatus = ModelStatusInfo{
+				ModelStatusInfo::State::Loading,
+				QFileInfo(defWhisper).fileName(),
+			};
+			*embeddingStatus = ModelStatusInfo{
+				ModelStatusInfo::State::Loading,
+				QFileInfo(defEmb).fileName(),
+			};
+
+			crl::async([weakContainer, weakController, llmStatus, whisperStatus, embeddingStatus, defLlm, defWhisper, defEmb] {
+				LlamaEngine::instance().unload();
+				if (QFileInfo::exists(defLlm)) {
+					const auto loaded = LlamaEngine::instance().loadModel(defLlm);
+					if (!loaded) {
+						LlamaEngine::instance().unload();
+					}
 				}
-				const auto chosen = result.paths.front();
-				SparkSettings::setLlmModelPath(chosen);
-				reloadLlmAsync(chosen, true);
-			}));
-	});
-
-	::Settings::AddButtonWithLabel(
-		container,
-		Spark::TrValue(
-			"Whisper Voice Model (BIN)",
-			"Голосовая модель Whisper (BIN)",
-			"Whisper-Sprachmodell (BIN)"),
-		reactiveModelStatus(whisperStatus),
-		st::settingsButton,
-		{ &st::menuIconUnmute }
-	)->setClickedCallback([=] {
-		PrepareModelDialogStartDir(SparkSettings::whisperModelPath());
-		::FileDialog::GetOpenPath(
-			QPointer<QWidget>(container.get()),
-			Spark::Tr(
-				"Choose Local Whisper Model",
-				"Выберите локальную модель Whisper",
-				"Lokales Whisper-Modell wählen"),
-			Spark::Tr(
-				"Whisper Models (*.bin);;All Files (*.*)",
-				"Модели Whisper (*.bin);;Все файлы (*.*)",
-				"Whisper-Modelle (*.bin);;Alle Dateien (*.*)"),
-			crl::guard(container.get(), [=](::FileDialog::OpenResult &&result) {
-				if (result.paths.isEmpty() || result.paths.front().isEmpty()) {
-					return;
+				WhisperEngine::instance().unload();
+				if (QFileInfo::exists(defWhisper)) {
+					const auto loaded = WhisperEngine::instance().loadModel(
+						defWhisper);
+					if (!loaded) {
+						WhisperEngine::instance().unload();
+					}
 				}
-				const auto chosen = result.paths.front();
-				SparkSettings::setWhisperModelPath(chosen);
-				reloadWhisperAsync(chosen, true);
-			}));
-	});
-
-	::Settings::AddButtonWithLabel(
-		container,
-		Spark::TrValue(
-			"Embeddings Model (ONNX)",
-			"Модель эмбеддингов (ONNX)",
-			"Embedding-Modell (ONNX)"),
-		reactiveModelStatus(embeddingStatus),
-		st::settingsButton,
-		{ &st::menuIconSearch }
-	)->setClickedCallback([=] {
-		PrepareModelDialogStartDir(SparkSettings::embeddingModelPath());
-		::FileDialog::GetOpenPath(
-			QPointer<QWidget>(container.get()),
-			Spark::Tr(
-				"Choose Local ONNX Embeddings Model",
-				"Выберите локальную модель эмбеддингов ONNX",
-				"Lokales ONNX-Embedding-Modell wählen"),
-			Spark::Tr(
-				"ONNX Models (*.onnx);;All Files (*.*)",
-				"Модели ONNX (*.onnx);;Все файлы (*.*)",
-				"ONNX-Modelle (*.onnx);;Alle Dateien (*.*)"),
-			crl::guard(container.get(), [=](::FileDialog::OpenResult &&result) {
-				if (result.paths.isEmpty() || result.paths.front().isEmpty()) {
-					return;
+				EmbeddingEngine::instance().unload();
+				if (QFileInfo::exists(defEmb)) {
+					const auto loaded = EmbeddingEngine::instance().loadModel(
+						defEmb);
+					if (!loaded) {
+						EmbeddingEngine::instance().unload();
+					}
 				}
-				const auto chosen = result.paths.front();
-				SparkSettings::setEmbeddingModelPath(chosen);
-				reloadEmbeddingAsync(chosen, true);
-			}));
-	});
 
-	::Settings::AddButtonWithIcon(
-		container,
-		Spark::TrValue(
-			"Reset AI Models to Packaged Defaults",
-			"Сбросить модели ИИ к встроенным по умолчанию",
-			"KI-Modelle auf mitgelieferte Standards zurücksetzen"),
-		st::settingsButtonLight,
-		{ &st::menuIconRestore }
-	)->setClickedCallback([=] {
-		const auto defLlm = SparkSettings::defaultLlmModelPath();
-		const auto defWhisper = SparkSettings::defaultWhisperModelPath();
-		const auto defEmb = SparkSettings::defaultEmbeddingModelPath();
-		SparkSettings::setLlmModelPath(defLlm);
-		SparkSettings::setWhisperModelPath(defWhisper);
-		SparkSettings::setEmbeddingModelPath(defEmb);
+				auto llmInfo = ComputeModelStatusOnWorker(
+					defLlm,
+					LlamaEngine::instance().ready(),
+					LlamaEngine::instance().loadedModelPath());
+				auto whisperInfo = ComputeModelStatusOnWorker(
+					defWhisper,
+					WhisperEngine::instance().ready(),
+					WhisperEngine::instance().loadedModelPath());
+				auto embInfo = ComputeModelStatusOnWorker(
+					defEmb,
+					EmbeddingEngine::instance().ready(),
+					EmbeddingEngine::instance().loadedModelPath());
 
-		*llmStatus = ModelStatusInfo{
-			ModelStatusInfo::State::Loading,
-			QFileInfo(defLlm).fileName(),
-		};
-		*whisperStatus = ModelStatusInfo{
-			ModelStatusInfo::State::Loading,
-			QFileInfo(defWhisper).fileName(),
-		};
-		*embeddingStatus = ModelStatusInfo{
-			ModelStatusInfo::State::Loading,
-			QFileInfo(defEmb).fileName(),
-		};
-
-		crl::async([weakContainer, weakController, llmStatus, whisperStatus, embeddingStatus, defLlm, defWhisper, defEmb] {
-			LlamaEngine::instance().unload();
-			if (QFileInfo::exists(defLlm)) {
-				const auto loaded = LlamaEngine::instance().loadModel(defLlm);
-				if (!loaded) {
-					LlamaEngine::instance().unload();
-				}
-			}
-			WhisperEngine::instance().unload();
-			if (QFileInfo::exists(defWhisper)) {
-				const auto loaded = WhisperEngine::instance().loadModel(
-					defWhisper);
-				if (!loaded) {
-					WhisperEngine::instance().unload();
-				}
-			}
-			EmbeddingEngine::instance().unload();
-			if (QFileInfo::exists(defEmb)) {
-				const auto loaded = EmbeddingEngine::instance().loadModel(
-					defEmb);
-				if (!loaded) {
-					EmbeddingEngine::instance().unload();
-				}
-			}
-
-			auto llmInfo = ComputeModelStatusOnWorker(
-				defLlm,
-				LlamaEngine::instance().ready(),
-				LlamaEngine::instance().loadedModelPath());
-			auto whisperInfo = ComputeModelStatusOnWorker(
-				defWhisper,
-				WhisperEngine::instance().ready(),
-				WhisperEngine::instance().loadedModelPath());
-			auto embInfo = ComputeModelStatusOnWorker(
-				defEmb,
-				EmbeddingEngine::instance().ready(),
-				EmbeddingEngine::instance().loadedModelPath());
-
-			crl::on_main(weakContainer, [
-					weakContainer,
-					weakController,
-					llmStatus,
-					whisperStatus,
-					embeddingStatus,
-					llmInfo = std::move(llmInfo),
-					whisperInfo = std::move(whisperInfo),
-					embInfo = std::move(embInfo)] {
-				*llmStatus = llmInfo;
-				*whisperStatus = whisperInfo;
-				*embeddingStatus = embInfo;
-				ShowSparkToast(
-					weakController.get(),
-					weakContainer.get(),
-					Spark::Tr(
-						"AI models reset to packaged defaults.",
-						"Модели ИИ сброшены к встроенным по умолчанию.",
-						"KI-Modelle auf mitgelieferte Standards zurückgesetzt."));
+				crl::on_main(weakContainer, [
+						weakContainer,
+						weakController,
+						llmStatus,
+						whisperStatus,
+						embeddingStatus,
+						llmInfo = std::move(llmInfo),
+						whisperInfo = std::move(whisperInfo),
+						embInfo = std::move(embInfo)] {
+					*llmStatus = llmInfo;
+					*whisperStatus = whisperInfo;
+					*embeddingStatus = embInfo;
+					ShowSparkToast(
+						weakController.get(),
+						weakContainer.get(),
+						Spark::Tr(
+							"AI models reset to packaged defaults.",
+							"Модели ИИ сброшены к встроенным по умолчанию.",
+							"KI-Modelle auf mitgelieferte Standards zurückgesetzt."));
+				});
 			});
 		});
-	});
+	}
 
 	{
 		auto langLabel = rpl::single(rpl::empty) | rpl::then(
@@ -1837,16 +2230,18 @@ void BuildSparkSettingsContent(
 				SparkSettings::aiTargetLanguage());
 		}) | rpl::distinct_until_changed();
 
-		::Settings::AddButtonWithLabel(
-			container,
+		const auto rowBox = makeRowBox(u"target language перевод язык целевой"_q);
+		const auto btn = ::Settings::AddButtonWithLabel(
+			rowBox,
 			Spark::TrValue(
 				"Default Target Language",
 				"Целевой язык по умолчанию",
 				"Standard-Zielsprache"),
 			std::move(langLabel),
 			st::settingsButton,
-			{ &st::menuIconTranslate }
-		)->setClickedCallback([=] {
+			{ &st::menuIconTranslate });
+		bindRowButton(btn);
+		btn->setClickedCallback([=] {
 			ShowSparkLayerBox(
 				weakController.get(),
 				weakContainer.get(),
@@ -1897,7 +2292,8 @@ void BuildSparkSettingsContent(
 		u"voiceTranscriptionEnabled"_q,
 		&st::menuIconDiscussion,
 		[] { return SparkSettings::voiceTranscriptionEnabled(); },
-		[](bool v) { SparkSettings::setVoiceTranscriptionEnabled(v); });
+		[](bool v) { SparkSettings::setVoiceTranscriptionEnabled(v); },
+		u"whisper voice transcription расшифровка голосовые"_q);
 	addBoolToggle(
 		Spark::TrValue(
 			"Semantic Message Search",
@@ -1906,12 +2302,14 @@ void BuildSparkSettingsContent(
 		u"semanticSearchEnabled"_q,
 		&st::menuIconSearch,
 		[] { return SparkSettings::semanticSearchEnabled(); },
-		[](bool v) { SparkSettings::setSemanticSearchEnabled(v); });
+		[](bool v) { SparkSettings::setSemanticSearchEnabled(v); },
+		u"semantic search vector семантический поиск"_q);
 
 	{
-		container->add(
+		const auto rowBox = makeRowBox(u"cpu inference threads потоки вычислений"_q);
+		rowBox->add(
 			object_ptr<::Ui::FlatLabel>(
-				container,
+				rowBox,
 				Spark::TrValue(
 					"CPU Inference Threads",
 					"Потоки вычислений CPU",
@@ -1928,13 +2326,13 @@ void BuildSparkSettingsContent(
 			64);
 
 		auto sliderWithLabel = ::Settings::MakeSliderWithLabel(
-			container,
+			rowBox,
 			st::settingsScale,
 			st::settingsScaleLabel,
 			st::normalFont->spacew * 2,
 			st::settingsScaleLabel.style.font->width(u"64"_q),
 			true);
-		container->add(
+		rowBox->add(
 			std::move(sliderWithLabel.widget),
 			st::settingsBigScalePadding);
 		const auto slider = sliderWithLabel.slider;
@@ -1988,16 +2386,18 @@ void BuildSparkSettingsContent(
 				"%1 Token").arg(SparkSettings::llmContextSize());
 		}) | rpl::distinct_until_changed();
 
-		::Settings::AddButtonWithLabel(
-			container,
+		const auto rowBox = makeRowBox(u"llm context window tokens контекстное окно"_q);
+		const auto btn = ::Settings::AddButtonWithLabel(
+			rowBox,
 			Spark::TrValue(
 				"LLM Context Window",
 				"Контекстное окно LLM",
 				"LLM-Kontextfenster"),
 			std::move(ctxLabel),
 			st::settingsButton,
-			{ &st::menuIconManage }
-		)->setClickedCallback([=] {
+			{ &st::menuIconManage });
+		bindRowButton(btn);
+		btn->setClickedCallback([=] {
 			ShowSparkLayerBox(
 				weakController.get(),
 				weakContainer.get(),
@@ -2063,15 +2463,22 @@ void BuildSparkSettingsContent(
 		[] { return SparkSettings::useVulkan(); },
 		[=](bool v) {
 			SparkSettings::setUseVulkan(v);
-			crl::async([weakContainer, reloadLlmAsync] {
+			crl::async([weakContainer, reloadLlmAsync, reloadWhisperAsync] {
 				if (LlamaEngine::instance().ready()) {
 					const auto path = SparkSettings::llmModelPath();
 					crl::on_main(weakContainer, [reloadLlmAsync, path] {
 						reloadLlmAsync(path, false);
 					});
 				}
+				if (WhisperEngine::instance().ready()) {
+					const auto wpath = SparkSettings::whisperModelPath();
+					crl::on_main(weakContainer, [reloadWhisperAsync, wpath] {
+						reloadWhisperAsync(wpath, false);
+					});
+				}
 			});
-		});
+		},
+		u"gpu vulkan whisper llm ускорение"_q);
 
 	addBoolToggle(
 		Spark::TrValue(
@@ -2091,33 +2498,285 @@ void BuildSparkSettingsContent(
 					});
 				}
 			});
+		},
+		u"gpu directml onnx ускорение"_q);
+
+	{
+		const auto rowBox = makeRowBox(
+			u"ai model hub benchmark download qwen whisper tok/s бенчмарк модели"_q);
+		const auto btn = ::Settings::AddButtonWithIcon(
+			rowBox,
+			Spark::TrValue(
+				"AI Model Hub & Speed Benchmark...",
+				"Центр моделей ИИ и бенчмарк скорости...",
+				"KI-Modell-Hub & Geschwindigkeits-Benchmark..."),
+			st::settingsButton,
+			{ &st::menuIconBot });
+		bindRowButton(btn);
+		btn->setClickedCallback([=] {
+			ShowAiModelHubBox(weakController.get(), weakContainer.get());
 		});
+	}
 
-	::Ui::AddSkip(container);
-	::Ui::AddDividerText(
-		container,
-		Spark::TrValue(
-			"All translation, rewrite, summarization, voice transcription, "
-			"and semantic indexing run 100% locally on your device off the "
-			"UI thread. ONNX embedding models use a sibling tokenizer.json "
-			"when present.",
-			"Весь перевод, перефразирование, краткий пересказ, расшифровка "
-			"голоса и семантическая индексация выполняются на 100% локально "
-			"на вашем устройстве в фоне. Модели эмбеддингов ONNX используют "
-			"соседний файл tokenizer.json при наличии.",
-			"Alle Übersetzungen, Umformulierungen, Zusammenfassungen, "
-			"Sprachtranskriptionen und die semantische Indexierung laufen zu "
-			"100 % lokal auf Ihrem Gerät außerhalb des UI-Threads. "
-			"ONNX-Embedding-Modelle nutzen bei Bedarf eine benachbarte "
-			"tokenizer.json."));
+	if (controller != nullptr) {
+		const auto rowBox = makeRowBox(
+			u"morning briefing unread digest summary утренняя сводка дайджест"_q);
+		const auto btn = ::Settings::AddButtonWithIcon(
+			rowBox,
+			Spark::TrValue(
+				"Morning Briefing (Unread Digest)...",
+				"Утренняя сводка (дайджест непрочитанного)...",
+				"Morgen-Briefing (Ungelesen-Zusammenfassung)..."),
+			st::settingsButton,
+			{ &st::menuIconArticle });
+		bindRowButton(btn);
+		btn->setClickedCallback([=] {
+			if (const auto strong = weakController.get()) {
+				ShowMorningBriefingBox(strong);
+			}
+		});
+	}
 
-	::Ui::AddSkip(container);
-	::Ui::AddSubsectionTitle(
-		container,
+	endSectionDivider(
+		"All translation, rewrite, summarization, voice transcription, "
+		"and semantic indexing run 100% locally on your device off the "
+		"UI thread. ONNX embedding models use a sibling tokenizer.json "
+		"when present.",
+		"Весь перевод, перефразирование, краткий пересказ, расшифровка "
+		"голоса и семантическая индексация выполняются на 100% локально "
+		"на вашем устройстве в фоне. Модели эмбеддингов ONNX используют "
+		"соседний файл tokenizer.json при наличии.",
+		"Alle Übersetzungen, Umformulierungen, Zusammenfassungen, "
+		"Sprachtranskriptionen und die semantische Indexierung laufen zu "
+		"100 % lokal auf Ihrem Gerät außerhalb des UI-Threads. "
+		"ONNX-Embedding-Modelle nutzen bei Bedarf eine benachbarte "
+		"tokenizer.json.");
+
+	beginSection(
+		"Composer, Voice & Multi-Account",
+		"Ввод, голос и мультиаккаунт",
+		"Eingabe, Sprache & Multi-Konto");
+
+	if (controller != nullptr) {
+		{
+			const auto rowBox = makeRowBox(
+				u"unified multi account unread inbox общий инбокс непрочитанные аккаунты"_q);
+			const auto btn = ::Settings::AddButtonWithIcon(
+				rowBox,
+				Spark::TrValue(
+					"Unified Multi-Account Unread Inbox...",
+					"Общий инбокс непрочитанного (все аккаунты)...",
+					"Vereinter Multi-Konto-Posteingang..."),
+				st::settingsButton,
+				{ &st::menuIconChats });
+			bindRowButton(btn);
+			btn->setClickedCallback([=] {
+				if (const auto strong = weakController.get()) {
+					ShowUnifiedUnreadInboxBox(strong);
+				}
+			});
+		}
+
+		{
+			const auto rowBox = makeRowBox(
+				u"voice video circle studio round note студия кружки голос"_q);
+			const auto btn = ::Settings::AddButtonWithIcon(
+				rowBox,
+				Spark::TrValue(
+					"Voice & Video Circle Studio...",
+					"Студия голоса и видеокружков...",
+					"Sprach- & Videokreis-Studio..."),
+				st::settingsButton,
+				{ &st::menuIconVideoChat });
+			bindRowButton(btn);
+			btn->setClickedCallback([=] {
+				if (const auto strong = weakController.get()) {
+					MediaStudio::ShowMediaCircleVoiceStudioBox(strong, nullptr);
+				}
+			});
+		}
+
+		{
+			const auto rowBox = makeRowBox(
+				u"record pc system audio wasapi loopback запись системного звука"_q);
+			const auto btn = ::Settings::AddButtonWithIcon(
+				rowBox,
+				Spark::TrValue(
+					"Record PC System Audio...",
+					"Запись системного звука ПК...",
+					"PC-Systemaudio aufnehmen..."),
+				st::settingsButton,
+				{ &st::menuIconSoundOn });
+			bindRowButton(btn);
+			btn->setClickedCallback([=] {
+				if (const auto strong = weakController.get()) {
+					MediaStudio::ShowSystemAudioRecorderBox(strong, nullptr);
+				}
+			});
+		}
+	}
+
+	addBoolToggle(
 		Spark::TrValue(
-			"Plugins & Tools",
-			"Плагины и расширения",
-			"Plugins & Werkzeuge"));
+			"Auto-Trim Silence on Mic Voice Notes",
+			"Автообрезка тишины в голосовых с микрофона",
+			"Stille in Mikrofon-Sprachnachrichten automatisch kürzen"),
+		QString(),
+		&st::menuIconUnmute,
+		[] { return NextGen::autoTrimVoiceSilence(); },
+		[](bool v) { NextGen::setAutoTrimVoiceSilence(v); },
+		u"auto trim silence voice mic тишина обрезка голос"_q);
+
+	addBoolToggle(
+		Spark::TrValue(
+			"Punto Layout Flip (Alt+Q)",
+			"Переключение раскладки Punto (Alt+Q)",
+			"Punto-Tastaturlayout-Wechsel (Alt+Q)"),
+		QString(),
+		&st::menuIconTranslate,
+		[] { return NextGen::puntoShortcutEnabled(); },
+		[](bool v) { NextGen::setPuntoShortcutEnabled(v); },
+		u"punto alt+q keyboard layout flip раскладка"_q);
+
+	addBoolToggle(
+		Spark::TrValue(
+			"Smart Text Snippets (;...)",
+			"Умные текстовые сниппеты (;...)",
+			"Intelligente Textbausteine (;...)"),
+		QString(),
+		&st::menuIconEdit,
+		[] { return NextGen::textSnippetsEnabled(); },
+		[](bool v) { NextGen::setTextSnippetsEnabled(v); },
+		u"snippets templates ;addr ;sig сниппеты шаблоны"_q);
+
+	if (controller != nullptr) {
+		const auto rowBox = makeRowBox(
+			u"manage snippets templates управление сниппетами шаблоны"_q);
+		const auto btn = ::Settings::AddButtonWithIcon(
+			rowBox,
+			Spark::TrValue(
+				"Manage Snippets...",
+				"Управление сниппетами...",
+				"Textbausteine verwalten..."),
+			st::settingsButton,
+			{ &st::menuIconManage });
+		bindRowButton(btn);
+		btn->setClickedCallback([=] {
+			if (const auto strong = weakController.get()) {
+				ShowSnippetsManagerBox(strong);
+			}
+		});
+	}
+
+	addBoolToggle(
+		Spark::TrValue(
+			"Show Sticky Note & CRM Bar in Chat",
+			"Показывать панель заметки и CRM-тега в чате",
+			"Notiz- & CRM-Leiste im Chat anzeigen"),
+		QString(),
+		&st::menuIconPin,
+		[] { return NextGen::showStickyNoteBarInChat(); },
+		[](bool v) { NextGen::setShowStickyNoteBarInChat(v); },
+		u"sticky note crm bar tag заметка тег"_q);
+
+	addBoolToggle(
+		Spark::TrValue(
+			"Account Persona Shield",
+			"Индикатор активного аккаунта (Persona Shield)",
+			"Konto-Persona-Schutz"),
+		QString(),
+		&st::menuIconProfile,
+		[] { return NextGen::personaShieldEnabled(); },
+		[](bool v) { NextGen::setPersonaShieldEnabled(v); },
+		u"account persona shield мультиаккаунт щит"_q);
+
+	addBoolToggle(
+		Spark::TrValue(
+			"Confirm Public Group Send",
+			"Подтверждать отправку в публичные группы",
+			"Senden in öffentlichen Gruppen bestätigen"),
+		QString(),
+		&st::menuIconLock,
+		[] { return NextGen::confirmPublicGroupSend(); },
+		[](bool v) { NextGen::setConfirmPublicGroupSend(v); },
+		u"confirm public group send подтверждение публичная группа"_q);
+
+	if (controller != nullptr) {
+		const auto rowBox = makeRowBox(
+			u"snoozed chats triage отложенные чаты"_q);
+		const auto btn = ::Settings::AddButtonWithIcon(
+			rowBox,
+			Spark::TrValue(
+				"Snoozed Chats...",
+				"Отложенные чаты...",
+				"Zurückgestellte Chats..."),
+			st::settingsButton,
+			{ &st::menuIconSchedule });
+		bindRowButton(btn);
+		btn->setClickedCallback([=] {
+			if (const auto strong = weakController.get()) {
+				ShowSnoozedChatsBox(strong);
+			}
+		});
+	}
+
+	addBoolToggle(
+		Spark::TrValue(
+			"Local Named-Pipe CLI IPC (spark_cli.py)",
+			"Локальный Named-Pipe IPC для CLI (spark_cli.py)",
+			"Lokale Named-Pipe-CLI-IPC (spark_cli.py)"),
+		QString(),
+		&st::menuIconExperimental,
+		[] { return NextGen::localIpcEnabled(); },
+		[](bool v) { NextGen::setLocalIpcEnabled(v); },
+		u"named pipe ipc cli spark_cli token канал"_q);
+
+	{
+		const auto rowBox = makeRowBox(
+			u"copy pipe token path spark_cli.py ipc путь токен"_q);
+		const auto btn = ::Settings::AddButtonWithLabel(
+			rowBox,
+			Spark::TrValue(
+				"Copy IPC Pipe & Token Path",
+				"Копировать путь Pipe и токена IPC",
+				"IPC-Pipe- & Token-Pfad kopieren"),
+			rpl::single(u"\\\\.\\pipe\\%1"_q.arg(NextGen::localIpcPipeName())),
+			st::settingsButtonLight,
+			{ &st::menuIconCopy });
+		bindRowButton(btn);
+		btn->setClickedCallback([=] {
+			const auto pipeFull = u"\\\\.\\pipe\\%1"_q.arg(
+				NextGen::localIpcPipeName());
+			const auto tokenPath = NextGen::localIpcTokenFilePath();
+			const auto summary = u"Pipe: %1\nToken: %2"_q.arg(
+				pipeFull,
+				tokenPath);
+			QGuiApplication::clipboard()->setText(summary);
+			ShowSparkToast(
+				weakController.get(),
+				weakContainer.get(),
+				Spark::Tr(
+					"Copied IPC pipe and token path:\n%1",
+					"Пути Pipe и токена скопированы:\n%1",
+					"IPC-Pipe- und Token-Pfad kopiert:\n%1").arg(tokenPath));
+		});
+	}
+
+	endSectionDivider(
+		"Unified multi-account inbox, studio voice/round-video encoding, "
+		"smart snippets, snoozed chats, persona shield, and optional "
+		"authenticated local IPC for scripts/spark_cli.py.",
+		"Общий инбокс всех аккаунтов, студия голоса и видеокружков, "
+		"умные сниппеты, отложенные чаты, защита персоны аккаунта и "
+		"локальный IPC для scripts/spark_cli.py.",
+		"Vereinter Multi-Konto-Posteingang, Sprach-/Videokreis-Studio, "
+		"Textbausteine, zurückgestellte Chats, Persona-Schutz und "
+		"optionale lokale IPC für scripts/spark_cli.py.");
+
+	beginSection(
+		"Plugins & Tools",
+		"Плагины и расширения",
+		"Plugins & Werkzeuge");
 
 	addBoolToggle(
 		Spark::TrValue(
@@ -2136,128 +2795,235 @@ void BuildSparkSettingsContent(
 					Plugins::PythonEngine::instance().stop();
 				});
 			}
-		});
+		},
+		u"python plugins плагины"_q);
 
-	::Settings::AddButtonWithIcon(
-		container,
-		Spark::TrValue(
-			"Manage Plugins…",
-			"Управление плагинами…",
-			"Plugins verwalten…"),
-		st::settingsButton,
-		{ &st::menuIconSettings }
-	)->setClickedCallback([=] {
-		PluginSettingsBox::Show(container, effectiveAccountId);
-	});
+	{
+		const auto rowBox = makeRowBox(u"manage plugins marketplace store магазин плагинов"_q);
+		const auto btn = ::Settings::AddButtonWithIcon(
+			rowBox,
+			Spark::TrValue(
+				"Manage Plugins…",
+				"Управление плагинами…",
+				"Plugins verwalten…"),
+			st::settingsButton,
+			{ &st::menuIconSettings });
+		bindRowButton(btn);
+		btn->setClickedCallback([=] {
+			PluginSettingsBox::Show(container, effectiveAccountId);
+		});
+	}
 
 	if (controller != nullptr) {
-		::Settings::AddButtonWithIcon(
-			container,
+		const auto rowBox = makeRowBox(u"command palette ctrl+k палитра команд"_q);
+		const auto btn = ::Settings::AddButtonWithIcon(
+			rowBox,
 			Spark::TrValue(
 				"Open Command Palette (Ctrl+K)",
 				"Открыть палитру команд (Ctrl+K)",
 				"Befehlspalette öffnen (Strg+K)"),
 			st::settingsButton,
-			{ &st::menuIconSearch }
-		)->setClickedCallback([=] {
+			{ &st::menuIconSearch });
+		bindRowButton(btn);
+		btn->setClickedCallback([=] {
 			if (weakController) {
 				CommandPaletteBox::Show(weakController->widget().get());
 			}
 		});
 	}
 
-	::Ui::AddSkip(container);
-	::Ui::AddDividerText(
-		container,
-		Spark::TrValue(
-			"Python plugins run with your local process permissions (not a "
-			"security sandbox). Review plugin source code before trusting.",
-			"Python-плагины выполняются с правами вашего локального процесса "
-			"(без изолированной песочницы). Проверяйте исходный код плагина "
-			"перед включением.",
-			"Python-Plugins laufen mit den Berechtigungen Ihres lokalen "
-			"Prozesses (keine Sicherheits-Sandbox). Prüfen Sie den Quellcode "
-			"eines Plugins, bevor Sie ihm vertrauen."));
+	endSectionDivider(
+		"Python plugins run with your local process permissions (not a "
+		"security sandbox). Review plugin source code before trusting.",
+		"Python-плагины выполняются с правами вашего локального процесса "
+		"(без изолированной песочницы). Проверяйте исходный код плагина "
+		"перед включением.",
+		"Python-Plugins laufen mit den Berechtigungen Ihres lokalen "
+		"Prozesses (keine Sicherheits-Sandbox). Prüfen Sie den Quellcode "
+		"eines Plugins, bevor Sie ihm vertrauen.");
 
 	if (controller != nullptr) {
-		::Ui::AddSkip(container);
-		::Ui::AddSubsectionTitle(
-			container,
-			Spark::TrValue(
-				"Productivity & Backup",
-				"Инструменты и резервная копия",
-				"Werkzeuge & Backup"));
+		beginSection(
+			"Productivity & Backup",
+			"Инструменты и резервная копия",
+			"Werkzeuge & Backup");
 
-		::Settings::AddButtonWithIcon(
-			container,
-			Spark::TrValue(
-				"Local Bookmarks (★)...",
-				"Локальные закладки (★)…",
-				"Lokale Lesezeichen (★)…"),
-			st::settingsButton,
-			{ &st::menuIconFave }
-		)->setClickedCallback([=] {
-			if (const auto strong = weakController.get()) {
-				ShowLocalBookmarksBox(strong);
-			}
-		});
+		{
+			const auto rowBox = makeRowBox(u"bookmarks закладки star"_q);
+			const auto btn = ::Settings::AddButtonWithIcon(
+				rowBox,
+				Spark::TrValue(
+					"Local Bookmarks (★)...",
+					"Локальные закладки (★)…",
+					"Lokale Lesezeichen (★)…"),
+				st::settingsButton,
+				{ &st::menuIconFave });
+			bindRowButton(btn);
+			btn->setClickedCallback([=] {
+				if (const auto strong = weakController.get()) {
+					ShowLocalBookmarksBox(strong);
+				}
+			});
+		}
 
-		::Settings::AddButtonWithIcon(
-			container,
-			Spark::TrValue(
-				"Math & Expression Evaluator...",
-				"Калькулятор и вычисление выражений…",
-				"Mathematik- & Ausdrucksrechner…"),
-			st::settingsButton,
-			{ &st::menuIconEmojiObjects }
-		)->setClickedCallback([=] {
-			if (const auto strong = weakController.get()) {
-				ShowMathEvaluatorBox(strong);
-			}
-		});
+		{
+			const auto rowBox = makeRowBox(u"math calculator evaluator калькулятор"_q);
+			const auto btn = ::Settings::AddButtonWithIcon(
+				rowBox,
+				Spark::TrValue(
+					"Math & Expression Evaluator...",
+					"Калькулятор и вычисление выражений…",
+					"Mathematik- & Ausdrucksrechner…"),
+				st::settingsButton,
+				{ &st::menuIconEmojiObjects });
+			bindRowButton(btn);
+			btn->setClickedCallback([=] {
+				if (const auto strong = weakController.get()) {
+					ShowMathEvaluatorBox(strong);
+				}
+			});
+		}
 
-		::Settings::AddButtonWithIcon(
-			container,
-			Spark::TrValue(
-				"Backup & Restore (.sparkbackup.json)...",
-				"Резервное копирование (.sparkbackup.json)…",
-				"Sichern & Wiederherstellen (.sparkbackup.json)…"),
-			st::settingsButton,
-			{ &st::menuIconExport }
-		)->setClickedCallback([=] {
-			if (const auto strong = weakController.get()) {
-				ShowBackupRestoreBox(strong);
-			}
-		});
+		{
+			const auto rowBox = makeRowBox(u"backup restore export import json резервная копия бэкап"_q);
+			const auto btn = ::Settings::AddButtonWithIcon(
+				rowBox,
+				Spark::TrValue(
+					"Backup & Restore (.sparkbackup.json)...",
+					"Резервное копирование (.sparkbackup.json)…",
+					"Sichern & Wiederherstellen (.sparkbackup.json)…"),
+				st::settingsButton,
+				{ &st::menuIconExport });
+			bindRowButton(btn);
+			btn->setClickedCallback([=] {
+				if (const auto strong = weakController.get()) {
+					ShowBackupRestoreBox(strong);
+				}
+			});
+		}
 
-		::Settings::AddButtonWithIcon(
-			container,
-			Spark::TrValue(
-				"Floating Always-on-Top Audio Mini-Player",
-				"Плавающий мини-плеер поверх всех окон",
-				"Schwebender Audio-Miniplayer (immer im Vordergrund)"),
-			st::settingsButton,
-			{ &st::menuIconSoundOn }
-		)->setClickedCallback([] {
-			ToggleAudioMiniPlayer();
-		});
+		{
+			const auto rowBox = makeRowBox(u"audio mini player мини-плеер"_q);
+			const auto btn = ::Settings::AddButtonWithIcon(
+				rowBox,
+				Spark::TrValue(
+					"Floating Always-on-Top Audio Mini-Player",
+					"Плавающий мини-плеер поверх всех окон",
+					"Schwebender Audio-Miniplayer (immer im Vordergrund)"),
+				st::settingsButton,
+				{ &st::menuIconSoundOn });
+			bindRowButton(btn);
+			btn->setClickedCallback([] {
+				ToggleAudioMiniPlayer();
+			});
+		}
 
-		::Ui::AddSkip(container);
-		::Ui::AddDividerText(
-			container,
-			Spark::TrValue(
-				"Manage private local bookmarks, evaluate expressions offline, "
-				"and export or restore Spark preferences and rules as a single "
-				".sparkbackup.json file.",
-				"Управление приватными локальными закладками, "
-				"офлайн-вычисление выражений, а также экспорт и восстановление "
-				"настроек и правил Spark в едином файле .sparkbackup.json.",
-				"Verwalten Sie private lokale Lesezeichen, berechnen Sie "
-				"Ausdrücke offline und exportieren oder sichern Sie "
-				"Spark-Einstellungen und -Regeln als einzelne "
-				".sparkbackup.json-Datei."));
+		endSectionDivider(
+			"Manage private local bookmarks, evaluate expressions offline, "
+			"and export or restore Spark preferences and rules as a single "
+			".sparkbackup.json file.",
+			"Управление приватными локальными закладками, "
+			"офлайн-вычисление выражений, а также экспорт и восстановление "
+			"настроек и правил Spark в едином файле .sparkbackup.json.",
+			"Verwalten Sie private lokale Lesezeichen, berechnen Sie "
+			"Ausdrücke offline und exportieren oder sichern Sie "
+			"Spark-Einstellungen und -Regeln als einzelne "
+			".sparkbackup.json-Datei.");
 	}
 	::Ui::AddSkip(container);
+
+	const auto applySettingsFilter = [=](const QString &rawQuery) {
+		const auto trimmed = rawQuery.trimmed();
+		if (trimmed.isEmpty()) {
+			for (const auto &row : searchState->rows) {
+				if (row.inner) {
+					row.inner->setVisible(true);
+				}
+				if (row.wrap) {
+					row.wrap->toggle(true, anim::type::instant);
+				}
+			}
+			for (const auto &sec : searchState->sections) {
+				if (sec.headerInner) {
+					sec.headerInner->setVisible(true);
+				}
+				if (sec.headerWrap) {
+					sec.headerWrap->toggle(true, anim::type::instant);
+				}
+				if (sec.footerInner) {
+					sec.footerInner->setVisible(true);
+				}
+				if (sec.footerWrap) {
+					sec.footerWrap->toggle(true, anim::type::instant);
+				}
+			}
+			if (searchState->emptyInner) {
+				searchState->emptyInner->setVisible(false);
+			}
+			if (searchState->emptyWrap) {
+				searchState->emptyWrap->toggle(false, anim::type::instant);
+			}
+			if (container->width() > 0) {
+				container->resizeToWidth(container->width());
+			}
+			return;
+		}
+
+		std::unordered_set<int> visibleSections;
+		for (const auto &row : searchState->rows) {
+			QString haystack = row.keywords;
+			if (row.button) {
+				haystack += QLatin1Char(' ') + row.button->accessibilityName();
+			}
+			for (const auto &sec : searchState->sections) {
+				if (sec.id == row.sectionId) {
+					haystack += QLatin1Char(' ') + sec.sectionKeywords;
+					break;
+				}
+			}
+			const bool matched = MatchesSettingsSearch(haystack, trimmed);
+			if (row.inner) {
+				row.inner->setVisible(matched);
+			}
+			if (row.wrap) {
+				row.wrap->toggle(matched, anim::type::instant);
+			}
+			if (matched) {
+				visibleSections.insert(row.sectionId);
+			}
+		}
+		for (const auto &sec : searchState->sections) {
+			const bool showHeader = visibleSections.find(sec.id)
+				!= visibleSections.end();
+			if (sec.headerInner) {
+				sec.headerInner->setVisible(showHeader);
+			}
+			if (sec.headerWrap) {
+				sec.headerWrap->toggle(showHeader, anim::type::instant);
+			}
+			if (sec.footerInner) {
+				sec.footerInner->setVisible(false);
+			}
+			if (sec.footerWrap) {
+				sec.footerWrap->toggle(false, anim::type::instant);
+			}
+		}
+		const bool anyVisible = !visibleSections.empty();
+		if (searchState->emptyInner) {
+			searchState->emptyInner->setVisible(!anyVisible);
+		}
+		if (searchState->emptyWrap) {
+			searchState->emptyWrap->toggle(!anyVisible, anim::type::instant);
+		}
+		if (container->width() > 0) {
+			container->resizeToWidth(container->width());
+		}
+	};
+
+	searchField->changes(
+	) | rpl::on_next([=] {
+		applySettingsFilter(searchField->getLastText());
+	}, searchField->lifetime());
 }
 
 class SparkSection final : public ::Settings::Section<SparkSection> {

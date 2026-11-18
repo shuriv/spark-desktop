@@ -694,8 +694,13 @@ QString LlamaEngine::buildDigestPrompt(
 	for (int i = 0; i < take; ++i) {
 		const auto &s = unread.at(i);
 		const QString clean = s.textPlain.simplified();
-		lines.push_back(QStringLiteral("[%1] msg %2: %3")
+		const QString senderTag = (s.senderId != 0
+			&& !clean.startsWith(QStringLiteral("[Sender ")))
+			? QStringLiteral(" [Sender %1]").arg(static_cast<qlonglong>(s.senderId))
+			: QString();
+		lines.push_back(QStringLiteral("[%1]%2 msg %3: %4")
 			.arg(i + 1)
+			.arg(senderTag)
 			.arg(static_cast<qlonglong>(s.msgId))
 			.arg(clean));
 	}

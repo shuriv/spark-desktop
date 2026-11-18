@@ -32,11 +32,33 @@
 #include "spark/spark_settings.h"
 #include "spark/storage/spark_database.h"
 
+#if defined(SPARK_DESKTOP_BUILD)
+#include "spark/spark_i18n.h"
+#endif
+
 namespace py = pybind11;
 
 namespace Spark {
 namespace Plugins {
 namespace {
+
+[[nodiscard]] QString currentUiLangCode() {
+#if defined(SPARK_DESKTOP_BUILD)
+	switch (Spark::CurrentUiLang()) {
+	case Spark::UiLang::Ru: return QStringLiteral("ru");
+	case Spark::UiLang::De: return QStringLiteral("de");
+	case Spark::UiLang::En:
+	default: return QStringLiteral("en");
+	}
+#else
+	return QStringLiteral("en");
+#endif
+}
+
+[[nodiscard]] bool isArchivePluginPath(const QString &filePath) {
+	return filePath.endsWith(QStringLiteral(".elyx"), Qt::CaseInsensitive)
+		|| filePath.endsWith(QStringLiteral(".eaf"), Qt::CaseInsensitive);
+}
 
 void MainResult(Task task) {
 	if (const auto app = QCoreApplication::instance()) {
@@ -60,33 +82,74 @@ private:
 
 };
 
+void cleanupSysModules(
+		const std::string &moduleName,
+		const std::string &packageName) {
+	if (!Py_IsInitialized()) {
+		return;
+	}
+	try {
+		py::module_ sys = py::module_::import("sys");
+		py::object modules = sys.attr("modules");
+		if (!moduleName.empty()) {
+			modules.attr("pop")(py::str(moduleName), py::none());
+		}
+		if (!packageName.empty()) {
+			const std::string prefix = packageName + ".";
+			py::list keys;
+			for (const auto &item : modules.cast<py::dict>()) {
+				const std::string k = py::str(item.first).cast<std::string>();
+				if (k == packageName || k.rfind(prefix, 0) == 0) {
+					keys.append(item.first);
+				}
+			}
+			for (const auto &k : keys) {
+				modules.attr("pop")(k, py::none());
+			}
+		}
+	} catch (const py::error_already_set &) {
+	}
+}
+
 class LoadRollback final {
 public:
-	LoadRollback(QString pluginId, std::string moduleName)
-		: _pluginId(std::move(pluginId)), _moduleName(std::move(moduleName)) {
+	LoadRollback(
+		QString pluginId,
+		AccountId accountId,
+		std::string moduleName,
+		std::string packageName = {})
+		: _pluginId(std::move(pluginId))
+		, _accountId(accountId)
+		, _moduleName(std::move(moduleName))
+		, _packageName(std::move(packageName)) {
 	}
 	~LoadRollback() {
 		if (_committed) {
 			return;
 		}
 		try {
-			removePluginMenus(_pluginId);
-			py::module_::import("sys").attr("modules").attr("pop")(
-				py::str(_moduleName), py::none());
+			removePluginMenus(_pluginId, _accountId);
+			cleanupSysModules(_moduleName, _packageName);
 		} catch (const py::error_already_set &) {
 		}
+	}
+	void setModuleNames(std::string moduleName, std::string packageName) {
+		_moduleName = std::move(moduleName);
+		_packageName = std::move(packageName);
 	}
 	void commit() { _committed = true; }
 
 private:
 	QString _pluginId;
+	AccountId _accountId = 0;
 	std::string _moduleName;
+	std::string _packageName;
 	bool _committed = false;
 
 };
 
-constexpr const char *kSparkAppVersionBaseline = "12.5.1";
-constexpr const char *kSparkSdkTarget = "1.4.3.10";
+constexpr const char *kSparkAppVersionBaseline = "13.1.5";
+constexpr const char *kSparkSdkTarget = "1.5.0";
 
 const QStringList &validCategories() {
 	static const QStringList categories = {
@@ -102,9 +165,11 @@ const QSet<QString> &stdlibTops() {
 	static const QSet<QString> tops = {
 		QStringLiteral("abc"), QStringLiteral("argparse"),
 		QStringLiteral("ast"), QStringLiteral("asyncio"),
-		QStringLiteral("base64"), QStringLiteral("bisect"),
+		QStringLiteral("base64"), QStringLiteral("binascii"),
+		QStringLiteral("bisect"),
 		QStringLiteral("builtins"), QStringLiteral("calendar"),
-		QStringLiteral("collections"), QStringLiteral("concurrent"),
+		QStringLiteral("collections"), QStringLiteral("colorsys"),
+		QStringLiteral("concurrent"),
 		QStringLiteral("contextlib"), QStringLiteral("copy"),
 		QStringLiteral("csv"), QStringLiteral("ctypes"),
 		QStringLiteral("dataclasses"), QStringLiteral("datetime"),
@@ -145,6 +210,8 @@ const QSet<QString> &shimTops() {
 	static const QSet<QString> tops = {
 		QStringLiteral("hook_utils"), QStringLiteral("java"),
 		QStringLiteral("org"), QStringLiteral("android"),
+		QStringLiteral("androidx"), QStringLiteral("dalvik"),
+		QStringLiteral("extera_utils"),
 	};
 	return tops;
 }
@@ -152,21 +219,39 @@ const QSet<QString> &shimTops() {
 const QSet<QString> &allowedATops() {
 	static const QSet<QString> tops = {
 		QStringLiteral("base_plugin"), QStringLiteral("client_utils"),
-		QStringLiteral("file_utils"), QStringLiteral("ui"),
+		QStringLiteral("android_utils"), QStringLiteral("file_utils"),
+		QStringLiteral("elyx"), QStringLiteral("requests"),
+		QStringLiteral("yaml"), QStringLiteral("ui"),
 	};
 	return tops;
 }
 
-// ast-based metadata extractor + import/call classifier. Executed in a
-// dedicated sys.modules module under the GIL; the plugin file is NEVER run.
-constexpr char kAstAnalyzerSource[] = R"PY(
+// ast-based metadata extractor + import/call classifier + .elyx/.eaf
+// archive inspector/extractor. Executed in a dedicated sys.modules module
+// under the GIL; the plugin file is NEVER executed during discovery/classify.
+constexpr char kAstAnalyzerSourcePart1[] = R"PY(
 import ast
+import dis
+import json
+import marshal
+import os
+import re
+import shutil
+import types
+import zipfile
+
+try:
+    import yaml
+except Exception:
+    yaml = None
 
 _META_KEYS = (
     "__id__", "__name__", "__description__", "__author__", "__version__",
     "__icon__", "__app_version__", "__min_version__", "__sdk_version__",
     "__requirements__", "__category__",
 )
+
+_PLACEHOLDER_RE = re.compile(r"\{([A-Za-z0-9_.-]+)\}")
 
 
 def _dotted(node):
@@ -266,6 +351,324 @@ def analyze(src, filename):
                     if candidate:
                         out["androidUiHooks"].append(candidate)
     return out
+
+
+def _parse_manifest_bytes(raw_bytes, filename):
+    text = raw_bytes.decode("utf-8", errors="replace").lstrip("\ufeff")
+    if filename.lower().endswith(".json"):
+        data = json.loads(text)
+    elif yaml is not None:
+        data = yaml.safe_load(text)
+    else:
+        data = json.loads(text)
+    return data if isinstance(data, dict) else {}
+
+
+def _find_zip_entry(names, *candidates):
+    norm_map = {n.replace("\\", "/").lstrip("./"): n for n in names if not n.endswith("/")}
+    for cand in candidates:
+        c = cand.replace("\\", "/").lstrip("./")
+        if c in norm_map:
+            return norm_map[c]
+    return None
+
+
+def _find_refmap(z, names):
+    for cand in ("refmap.yml", "refmap.yaml", "refmap.json"):
+        hit = _find_zip_entry(names, cand)
+        if hit:
+            return _parse_manifest_bytes(z.read(hit), hit)
+    for n in sorted(names, key=len):
+        base = n.rstrip("/").rsplit("/", 1)[-1].lower()
+        if base in ("refmap.yml", "refmap.yaml", "refmap.json"):
+            return _parse_manifest_bytes(z.read(n), n)
+    return {}
+
+
+def _find_metainfo_entry(names, refmap):
+    ref_meta = refmap.get("metainfo") if isinstance(refmap, dict) else None
+    if isinstance(ref_meta, str) and ref_meta:
+        hit = _find_zip_entry(names, ref_meta)
+        if hit:
+            return hit
+    for cand in ("metainfo.yml", "metainfo.yaml", "metainfo.json", "meta.yml", "meta.yaml", "meta.json"):
+        hit = _find_zip_entry(names, cand)
+        if hit:
+            return hit
+    for n in sorted(names, key=len):
+        if n.endswith("/"):
+            continue
+        base = n.rsplit("/", 1)[-1].lower()
+        if base in ("metainfo.yml", "metainfo.yaml", "metainfo.json", "meta.yml", "meta.yaml", "meta.json"):
+            return n
+    return None
+
+
+def _find_main_entry(names, refmap):
+    ref_main = refmap.get("main") if isinstance(refmap, dict) else None
+    if isinstance(ref_main, str) and ref_main:
+        hit = _find_zip_entry(names, ref_main)
+        if hit:
+            return hit
+    for cand in ("main.py", "main.pyc", "src/main.py", "src/main.pyc"):
+        hit = _find_zip_entry(names, cand)
+        if hit:
+            return hit
+    for n in sorted(names, key=len):
+        if n.endswith("/"):
+            continue
+        base = n.rsplit("/", 1)[-1].lower()
+        if base in ("main.py", "main.pyc"):
+            return n
+    return None
+
+
+def _load_archive_strings(z, names, refmap, lang):
+    strings_prefix = ""
+    if isinstance(refmap, dict) and isinstance(refmap.get("strings"), str):
+        strings_prefix = refmap["strings"].replace("\\", "/").strip("/")
+    norm_lang = (lang or "en").lower().split("-")[0].split("_")[0]
+    by_code = {}
+    for n in names:
+        if n.endswith("/"):
+            continue
+        clean = n.replace("\\", "/").lstrip("./")
+        if strings_prefix and not (clean == strings_prefix or clean.startswith(strings_prefix + "/")):
+            continue
+        base = clean.rsplit("/", 1)[-1].lower()
+        for ext in (".yml", ".yaml", ".json"):
+            if base.startswith("strings_") and base.endswith(ext):
+                code = base[len("strings_"):-len(ext)]
+                by_code.setdefault(code, []).append(n)
+    if not by_code and strings_prefix:
+        for n in names:
+            if n.endswith("/"):
+                continue
+            base = n.replace("\\", "/").rsplit("/", 1)[-1].lower()
+            for ext in (".yml", ".yaml", ".json"):
+                if base.startswith("strings_") and base.endswith(ext):
+                    code = base[len("strings_"):-len(ext)]
+                    by_code.setdefault(code, []).append(n)
+    merged = {}
+    order = []
+    for code in sorted(by_code.keys()):
+        if code not in (norm_lang, "en", "ru"):
+            order.append(code)
+    for code in ("ru", "en"):
+        if code in by_code and code != norm_lang and code not in order:
+            order.append(code)
+    if norm_lang in by_code and norm_lang not in order:
+        order.append(norm_lang)
+    for code in order:
+        for entry in by_code.get(code, []):
+            try:
+                parsed = _parse_manifest_bytes(z.read(entry), entry)
+                for k, v in parsed.items():
+                    if v is not None:
+                        merged[str(k)] = str(v)
+            except Exception:
+                pass
+    return merged
+
+
+def _resolve_placeholders(text, strings_map):
+    if not isinstance(text, str) or not strings_map:
+        return text
+    def _sub(match):
+        key = match.group(1)
+        return strings_map.get(key, match.group(0))
+    return _PLACEHOLDER_RE.sub(_sub, text)
+
+
+def _walk_code_imports(co, imports, calls):
+    try:
+        for instr in dis.get_instructions(co):
+            if instr.opname == "IMPORT_NAME" and isinstance(instr.argval, str):
+                imports.append(instr.argval)
+            elif instr.opname in ("LOAD_GLOBAL", "LOAD_METHOD", "LOAD_ATTR") and instr.argval == "hook_method":
+                calls.append("hook_method")
+    except Exception:
+        pass
+    for c in co.co_consts:
+        if isinstance(c, types.CodeType):
+            _walk_code_imports(c, imports, calls)
+)PY";
+
+constexpr char kAstAnalyzerSourcePart2[] = R"PY(
+def analyze_archive(archive_path, lang="en"):
+    out = {
+        "parseError": None,
+        "metadata": {},
+        "imports": [],
+        "calls": [],
+        "androidUiHooks": [],
+        "requirements": [],
+    }
+    try:
+        with zipfile.ZipFile(archive_path, "r") as z:
+            names = z.namelist()
+            refmap = _find_refmap(z, names)
+            meta_entry = _find_metainfo_entry(names, refmap)
+            main_entry = _find_main_entry(names, refmap)
+            if not main_entry:
+                out["parseError"] = "Archive contains no main.py or main.pyc"
+                return out
+
+            if main_entry.lower().endswith(".pyc"):
+                raw_pyc = z.read(main_entry)
+                if len(raw_pyc) <= 16:
+                    out["parseError"] = "Invalid .pyc header in " + main_entry
+                    return out
+                try:
+                    co = marshal.loads(raw_pyc[16:])
+                    _walk_code_imports(co, out["imports"], out["calls"])
+                except Exception as exc:
+                    out["parseError"] = "Invalid bytecode in %s: %s" % (main_entry, exc)
+                    return out
+            else:
+                src_bytes = z.read(main_entry)
+                ast_out = analyze(src_bytes, main_entry)
+                if ast_out.get("parseError"):
+                    return ast_out
+                out["metadata"].update(ast_out.get("metadata", {}))
+                out["imports"].extend(ast_out.get("imports", []))
+                out["calls"].extend(ast_out.get("calls", []))
+                out["androidUiHooks"].extend(ast_out.get("androidUiHooks", []))
+                out["requirements"].extend(ast_out.get("requirements", []))
+
+            strings_map = _load_archive_strings(z, names, refmap, lang)
+            if meta_entry:
+                manifest = _parse_manifest_bytes(z.read(meta_entry), meta_entry)
+                mapping = {
+                    "id": "__id__",
+                    "name": "__name__",
+                    "description": "__description__",
+                    "author": "__author__",
+                    "version": "__version__",
+                    "icon": "__icon__",
+                    "app_version": "__app_version__",
+                    "min_version": "__min_version__",
+                    "sdk_version": "__sdk_version__",
+                    "requirements": "__requirements__",
+                    "category": "__category__",
+                }
+                for src_k, dst_k in mapping.items():
+                    if src_k in manifest and manifest[src_k] is not None:
+                        val = manifest[src_k]
+                        if isinstance(val, str):
+                            val = _resolve_placeholders(val, strings_map)
+                        elif isinstance(val, (int, float)):
+                            val = str(val)
+                        out["metadata"][dst_k] = val
+                reqs = out["metadata"].get("__requirements__")
+                if isinstance(reqs, list):
+                    out["requirements"] = [str(r) for r in reqs if r is not None]
+                elif isinstance(reqs, str) and reqs:
+                    out["requirements"] = [reqs]
+    except zipfile.BadZipFile as exc:
+        out["parseError"] = "Invalid plugin archive: %s" % exc
+    except Exception as exc:
+        out["parseError"] = str(exc)
+    return out
+
+
+def extract_archive(archive_path, plugins_dir, plugin_id, lang="en"):
+    extract_root = os.path.abspath(
+        os.path.join(plugins_dir, ".spark_extracted", plugin_id))
+    stamp_path = os.path.join(extract_root, ".spark_stamp.json")
+    st = os.stat(archive_path)
+    stamp_expected = {
+        "size": int(st.st_size),
+        "mtime_ns": int(getattr(st, "st_mtime_ns", int(st.st_mtime * 1e9))),
+    }
+    need_extract = True
+    if os.path.isfile(stamp_path):
+        try:
+            with open(stamp_path, "r", encoding="utf-8") as handle:
+                cur = json.load(handle)
+            if (cur.get("size") == stamp_expected["size"]
+                    and cur.get("mtime_ns") == stamp_expected["mtime_ns"]):
+                need_extract = False
+        except Exception:
+            need_extract = True
+
+    with zipfile.ZipFile(archive_path, "r") as z:
+        names = z.namelist()
+        refmap = _find_refmap(z, names)
+        main_entry = _find_main_entry(names, refmap)
+        if not main_entry:
+            raise RuntimeError("Archive missing main entry")
+
+        if need_extract:
+            if os.path.isdir(extract_root):
+                shutil.rmtree(extract_root, ignore_errors=True)
+            os.makedirs(extract_root, exist_ok=True)
+            real_root = os.path.realpath(extract_root)
+            for info in z.infolist():
+                member = info.filename.replace("\\", "/")
+                if not member or member.startswith("/"):
+                    continue
+                parts = [p for p in member.split("/") if p not in ("", ".")]
+                if any(p == ".." for p in parts):
+                    continue
+                if not parts:
+                    continue
+                dest = os.path.realpath(os.path.join(real_root, *parts))
+                if dest != real_root and not dest.startswith(real_root + os.sep):
+                    continue
+                if info.is_dir():
+                    os.makedirs(dest, exist_ok=True)
+                else:
+                    os.makedirs(os.path.dirname(dest), exist_ok=True)
+                    with z.open(info, "r") as src_f, open(dest, "wb") as dst_f:
+                        shutil.copyfileobj(src_f, dst_f)
+            with open(stamp_path, "w", encoding="utf-8") as handle:
+                json.dump(stamp_expected, handle)
+
+        main_rel = main_entry.replace("\\", "/").lstrip("./")
+        main_path = os.path.normpath(os.path.join(extract_root, main_rel))
+        main_dir = os.path.dirname(main_path)
+
+        strings_dir = ""
+        if isinstance(refmap, dict) and isinstance(refmap.get("strings"), str):
+            cand = os.path.normpath(os.path.join(extract_root, refmap["strings"]))
+            if os.path.isdir(cand):
+                strings_dir = cand
+        if not strings_dir:
+            for root_dir, dirs, _ in os.walk(extract_root):
+                for d in dirs:
+                    if d in ("strings", "locales"):
+                        strings_dir = os.path.join(root_dir, d)
+                        break
+                if strings_dir:
+                    break
+
+        assets_dir = ""
+        if isinstance(refmap, dict) and isinstance(refmap.get("assets"), str):
+            cand = os.path.normpath(os.path.join(extract_root, refmap["assets"]))
+            if os.path.isdir(cand):
+                assets_dir = cand
+        if not assets_dir:
+            for cand_name in ("assets", "res"):
+                cand = os.path.join(extract_root, cand_name)
+                if os.path.isdir(cand):
+                    assets_dir = cand
+                    break
+
+        is_package = (
+            os.path.isfile(os.path.join(main_dir, "__init__.py"))
+            or os.path.isfile(os.path.join(main_dir, "__init__.pyc"))
+        )
+        return {
+            "extract_dir": extract_root,
+            "main_path": main_path,
+            "main_dir": main_dir,
+            "strings_dir": strings_dir,
+            "assets_dir": assets_dir,
+            "is_package": bool(is_package),
+            "is_pyc": main_path.lower().endswith(".pyc"),
+            "lang": lang or "en",
+        }
 )PY";
 
 struct AnalysisResult {
@@ -280,6 +683,7 @@ struct AnalysisResult {
 	QString minVersion;
 	QString sdkVersion;
 	QString category;
+	QStringList categoryCandidates;
 	QStringList requirements;
 	QStringList imports;
 	QStringList calls;
@@ -317,16 +721,8 @@ struct AnalysisResult {
 	return result;
 }
 
-// GIL is held by the caller.
-[[nodiscard]] AnalysisResult analyzeSource(
-		const QByteArray &source,
-		const QString &filePath) {
+[[nodiscard]] AnalysisResult resultFromPyDict(const py::dict &data) {
 	AnalysisResult result;
-	py::module_ analyzer = py::module_::import("_spark_ast_analyzer");
-	py::object answer = analyzer.attr("analyze")(
-		py::bytes(source.constData(), static_cast<std::size_t>(source.size())),
-		py::str(filePath.toStdString()));
-	const py::dict data = answer.cast<py::dict>();
 	result.parseError = dictString(data, "parseError");
 	const py::object metaObject = data["metadata"];
 	const py::dict meta = metaObject.cast<py::dict>();
@@ -339,7 +735,24 @@ struct AnalysisResult {
 	result.appVersion = dictString(meta, "__app_version__");
 	result.minVersion = dictString(meta, "__min_version__");
 	result.sdkVersion = dictString(meta, "__sdk_version__");
-	result.category = dictString(meta, "__category__");
+	const py::object catKey = py::str("__category__");
+	if (meta.attr("__contains__")(catKey).cast<bool>()) {
+		const py::object catVal = meta[catKey];
+		if (py::isinstance<py::list>(catVal)
+			|| py::isinstance<py::tuple>(catVal)) {
+			for (const py::handle &item : catVal) {
+				const auto s = pyToQString(item).trimmed().toLower();
+				if (!s.isEmpty()) {
+					result.categoryCandidates.push_back(s);
+				}
+			}
+			if (!result.categoryCandidates.isEmpty()) {
+				result.category = result.categoryCandidates.first();
+			}
+		} else {
+			result.category = pyToQString(catVal).trimmed().toLower();
+		}
+	}
 	result.requirements = dictStringList(data, "requirements");
 	result.imports = dictStringList(data, "imports");
 	result.calls = dictStringList(data, "calls");
@@ -347,16 +760,53 @@ struct AnalysisResult {
 	return result;
 }
 
+// GIL is held by the caller.
+[[nodiscard]] AnalysisResult analyzeSource(
+		const QByteArray &source,
+		const QString &filePath) {
+	py::module_ analyzer = py::module_::import("_spark_ast_analyzer");
+	py::object answer = analyzer.attr("analyze")(
+		py::bytes(source.constData(), static_cast<std::size_t>(source.size())),
+		py::str(filePath.toStdString()));
+	return resultFromPyDict(answer.cast<py::dict>());
+}
+
+// GIL is held by the caller.
+[[nodiscard]] AnalysisResult analyzeArchive(
+		const QString &archivePath,
+		const QString &lang) {
+	py::module_ analyzer = py::module_::import("_spark_ast_analyzer");
+	py::object answer = analyzer.attr("analyze_archive")(
+		py::str(archivePath.toStdString()),
+		py::str(lang.toStdString()));
+	return resultFromPyDict(answer.cast<py::dict>());
+}
+
 // Returns -1, 0 or 1 comparing dotted numeric version strings.
+// Strips leading constraint operators (>=, <=, ==, ~=, !=, >, <, =) and
+// handles comma-separated constraints by inspecting the lower/first bound.
 [[nodiscard]] int compareVersions(const QString &a, const QString &b) {
 	static const QRegularExpression separator(
 		QStringLiteral("[.\\-_+]"));
-	auto parse = [](const QString &value) {
+	static const QRegularExpression leadingOps(
+		QStringLiteral("^(?:>=|<=|==|~=|!=|>|<|=|\\s)+"));
+	auto parse = [](const QString &raw) {
+		QString value = raw.section(QLatin1Char(','), 0, 0).trimmed();
+		value.remove(leadingOps);
+		value = value.trimmed();
 		std::vector<int> parts;
 		const QStringList tokens = value.split(separator, Qt::SkipEmptyParts);
 		for (const QString &token : tokens) {
+			QString digits;
+			for (const QChar c : token) {
+				if (c.isDigit()) {
+					digits.append(c);
+				} else {
+					break;
+				}
+			}
 			bool ok = false;
-			const int number = token.toInt(&ok);
+			const int number = digits.isEmpty() ? 0 : digits.toInt(&ok);
 			parts.push_back(ok ? number : 0);
 		}
 		return parts;
@@ -513,10 +963,16 @@ void PythonEngine::setupPythonEnvironment() {
 
 	// Embedded modules, native bridge alias and java/jclass shims.
 	registerEmbeddedModules();
+	try {
+		py::module_::import("spark_compat");
+	} catch (const py::error_already_set &) {
+	}
 
 	// AST analyzer module (metadata extraction without executing the file).
 	py::dict scope;
-	py::exec(kAstAnalyzerSource, scope, scope);
+	const std::string astAnalyzerSource = std::string(kAstAnalyzerSourcePart1)
+		+ kAstAnalyzerSourcePart2;
+	py::exec(astAnalyzerSource.c_str(), scope, scope);
 	py::object module = py::module_::import("types")
 		.attr("ModuleType")(py::str("_spark_ast_analyzer"));
 	module.attr("__dict__").attr("update")(scope);
@@ -532,15 +988,26 @@ PluginMeta PythonEngine::classify(const QString &filePath) const {
 	PluginMeta meta;
 	meta.filePath = filePath;
 
-	QFile file(filePath);
-	if (!file.open(QIODevice::ReadOnly)) {
-		meta.profile = CompatProfile::Rejected;
-		meta.rejectionReason = QStringLiteral("Cannot read plugin file: %1")
-			.arg(filePath);
-		return meta;
+	const bool archive = isArchivePluginPath(filePath);
+	QByteArray source;
+	if (archive) {
+		if (!QFileInfo::exists(filePath)) {
+			meta.profile = CompatProfile::Rejected;
+			meta.rejectionReason = QStringLiteral("Cannot read plugin file: %1")
+				.arg(filePath);
+			return meta;
+		}
+	} else {
+		QFile file(filePath);
+		if (!file.open(QIODevice::ReadOnly)) {
+			meta.profile = CompatProfile::Rejected;
+			meta.rejectionReason = QStringLiteral("Cannot read plugin file: %1")
+				.arg(filePath);
+			return meta;
+		}
+		source = file.readAll();
+		file.close();
 	}
-	const QByteArray source = file.readAll();
-	file.close();
 
 	if (!running()) {
 		meta.profile = CompatProfile::Rejected;
@@ -548,9 +1015,12 @@ PluginMeta PythonEngine::classify(const QString &filePath) const {
 		return meta;
 	}
 
-	const AnalysisResult analysis = onPythonThread([source, filePath] {
+	const QString lang = currentUiLangCode();
+	const AnalysisResult analysis = onPythonThread([archive, source, filePath, lang] {
 		pybind11::gil_scoped_acquire gil;
-		return analyzeSource(source, filePath);
+		return archive
+			? analyzeArchive(filePath, lang)
+			: analyzeSource(source, filePath);
 	});
 
 	if (!analysis.parseError.isEmpty()) {
@@ -582,12 +1052,23 @@ PluginMeta PythonEngine::classify(const QString &filePath) const {
 	meta.sdkVersion = analysis.sdkVersion.isEmpty()
 		? QString::fromUtf8(kSparkSdkTarget)
 		: analysis.sdkVersion;
-	meta.category = analysis.category.isEmpty()
-		? QStringLiteral("tools")
-		: analysis.category.toLower();
+	if (!analysis.categoryCandidates.isEmpty()) {
+		QString picked;
+		for (const QString &cand : analysis.categoryCandidates) {
+			if (validCategories().contains(cand)) {
+				picked = cand;
+				break;
+			}
+		}
+		meta.category = picked.isEmpty() ? QStringLiteral("tools") : picked;
+	} else {
+		meta.category = analysis.category.isEmpty()
+			? QStringLiteral("tools")
+			: analysis.category.toLower();
+	}
 	meta.requirements = analysis.requirements;
 
-	// App version: Spark Desktop provides the 12.5.1 baseline. A plugin that
+	// App version: Spark Desktop provides the 13.1.5 baseline. A plugin that
 	// requires a NEWER app than we provide cannot be supported.
 	if (!meta.appVersion.isEmpty()
 		&& compareVersions(meta.appVersion,
@@ -599,12 +1080,14 @@ PluginMeta PythonEngine::classify(const QString &filePath) const {
 		return meta;
 	}
 
-	// SDK version: target 1.4.3.10; accept >= 1.4.3.10, reject older.
-	if (compareVersions(meta.sdkVersion,
-			QString::fromUtf8(kSparkSdkTarget)) < 0) {
+	// SDK version: Spark Desktop provides 1.5.0; reject only if a plugin
+	// explicitly requires a newer SDK than 1.5.0.
+	if (!meta.sdkVersion.isEmpty()
+		&& compareVersions(meta.sdkVersion,
+			QString::fromUtf8(kSparkSdkTarget)) > 0) {
 		meta.profile = CompatProfile::Rejected;
 		meta.rejectionReason = QStringLiteral(
-			"Plugin SDK version %1 is older than the supported %2")
+			"Plugin requires SDK version %1, Spark Desktop provides %2")
 			.arg(meta.sdkVersion, QString::fromUtf8(kSparkSdkTarget));
 		return meta;
 	}
@@ -696,13 +1179,17 @@ QVector<PluginMeta> PythonEngine::discoverPlugins() const {
 		QDirIterator iterator(root,
 			QStringList{
 				QStringLiteral("*.plugin"),
+				QStringLiteral("*.elyx"),
+				QStringLiteral("*.eaf"),
 				QStringLiteral("*.py"),
 			},
 			QDir::Files,
 			QDirIterator::Subdirectories);
 		while (iterator.hasNext()) {
 			const QString path = iterator.next();
-			if (path.contains(QStringLiteral("site-packages"))) {
+			if (path.contains(QStringLiteral("site-packages"))
+				|| path.contains(QStringLiteral(".spark_extracted"))
+				|| path.contains(QStringLiteral("__pycache__"))) {
 				continue;
 			}
 			result.push_back(classify(path));
@@ -715,39 +1202,138 @@ QVector<PluginMeta> PythonEngine::discoverPlugins() const {
 // Loading / unloading
 // ---------------------------------------------------------------------------
 
+QString PythonEngine::loadedKey(
+		AccountId accountId,
+		const QString &pluginId) {
+	return QStringLiteral("%1:%2").arg(accountId).arg(pluginId);
+}
+
 bool PythonEngine::loadPlugin(const PluginMeta &meta) {
 	if (!running() || !meta.enabled()) {
 		return false;
 	}
 	return onPythonThread([this, meta]() -> bool {
 		pybind11::gil_scoped_acquire gil;
+		const AccountId accountId = nativeContextAccount();
+		const QString key = loadedKey(accountId, meta.id);
 		{
 			const auto lock = std::lock_guard(_stateMutex);
-			const auto existing = _loaded.find(meta.id);
-			if (existing != _loaded.end()) {
-				return existing->second.accountId == nativeContextAccount();
+			if (_loaded.find(key) != _loaded.end()) {
+				return true;
 			}
 		}
+		bool elyxActivated = false;
 		try {
 			py::module_ importlib = py::module_::import("importlib.util");
-			const std::string moduleName =
-				"_spark_plugin_" + meta.id.toStdString();
-			auto rollback = LoadRollback(meta.id, moduleName);
-			const auto sourceLoader = py::module_::import("importlib.machinery").attr("SourceFileLoader")(
-				py::str(moduleName), py::str(meta.filePath.toStdString()));
+			py::module_ machinery = py::module_::import("importlib.machinery");
+			py::module_ sys = py::module_::import("sys");
+			py::object sysPath = sys.attr("path");
+			py::object sysModules = sys.attr("modules");
+
+			const std::string suffix =
+				std::to_string(accountId) + "_" + meta.id.toStdString();
+			std::string moduleName = "_spark_plugin_" + suffix;
+			std::string packageName;
+			QString entryPath = meta.filePath;
+			bool isPyc = entryPath.endsWith(QStringLiteral(".pyc"), Qt::CaseInsensitive);
+			bool isPackage = false;
+
+			auto rollback = LoadRollback(meta.id, accountId, moduleName);
+
+			if (isArchivePluginPath(meta.filePath)) {
+				py::module_ analyzer = py::module_::import("_spark_ast_analyzer");
+				const py::dict info = analyzer.attr("extract_archive")(
+					py::str(meta.filePath.toStdString()),
+					py::str(SparkSettings::pluginsDir().toStdString()),
+					py::str(meta.id.toStdString()),
+					py::str(currentUiLangCode().toStdString())).cast<py::dict>();
+
+				const QString extractDir = dictString(info, "extract_dir");
+				entryPath = dictString(info, "main_path");
+				const QString mainDir = dictString(info, "main_dir");
+				const QString stringsDir = dictString(info, "strings_dir");
+				const QString assetsDir = dictString(info, "assets_dir");
+				isPackage = info["is_package"].cast<bool>();
+				isPyc = info["is_pyc"].cast<bool>();
+
+				for (const QString &dirPath : { mainDir, extractDir }) {
+					if (!dirPath.isEmpty()) {
+						const py::str item(dirPath.toStdString());
+						if (!sysPath.attr("__contains__")(item).cast<bool>()) {
+							sysPath.attr("insert")(0, item);
+						}
+					}
+				}
+
+				py::module_ elyxMod = py::module_::import("elyx");
+				elyxMod.attr("_register_plugin")(
+					py::str(meta.id.toStdString()),
+					py::str(stringsDir.toStdString()),
+					py::str(assetsDir.toStdString()),
+					py::str(extractDir.toStdString()),
+					py::str(currentUiLangCode().toStdString()));
+				elyxMod.attr("_set_active_plugin")(
+					py::str(meta.id.toStdString()));
+				elyxActivated = true;
+
+				if (isPackage) {
+					packageName = "_spark_pkg_" + suffix;
+					moduleName = packageName + ".main";
+					py::object pkg = py::module_::import("types")
+						.attr("ModuleType")(py::str(packageName));
+					py::list pkgPath;
+					pkgPath.append(py::str(mainDir.toStdString()));
+					pkg.attr("__path__") = pkgPath;
+					pkg.attr("__package__") = py::str(packageName);
+					pkg.attr("__spark_plugin_id__") = py::str(meta.id.toStdString());
+					sysModules.attr("__setitem__")(py::str(packageName), pkg);
+				}
+				rollback.setModuleNames(moduleName, packageName);
+			}
+
+			py::object loader = isPyc
+				? machinery.attr("SourcelessFileLoader")(
+					py::str(moduleName), py::str(entryPath.toStdString()))
+				: machinery.attr("SourceFileLoader")(
+					py::str(moduleName), py::str(entryPath.toStdString()));
 			py::object spec = importlib.attr("spec_from_file_location")(
-				py::str(moduleName), py::str(meta.filePath.toStdString()),
-				py::arg("loader") = sourceLoader);
+				py::str(moduleName), py::str(entryPath.toStdString()),
+				py::arg("loader") = loader);
 			if (spec.is_none()) {
+				if (elyxActivated) {
+					py::module_::import("elyx").attr("_set_active_plugin")(py::str(""));
+				}
 				appendLog(meta.id,
 					QStringLiteral("importlib produced no spec"));
 				return false;
 			}
 			py::object module = importlib.attr("module_from_spec")(spec);
-			py::module_ sys = py::module_::import("sys");
-			sys.attr("modules").attr("__setitem__")(
-				py::str(moduleName), module);
-			spec.attr("loader").attr("exec_module")(module);
+			if (isPackage && !packageName.empty()) {
+				module.attr("__package__") = py::str(packageName);
+			}
+			module.attr("__spark_plugin_id__") = py::str(meta.id.toStdString());
+			sysModules.attr("__setitem__")(py::str(moduleName), module);
+			if (isPyc) {
+				try {
+					spec.attr("loader").attr("exec_module")(module);
+				} catch (const py::error_already_set &) {
+					QFile pycFile(entryPath);
+					if (!pycFile.open(QIODevice::ReadOnly)) {
+						throw;
+					}
+					const QByteArray raw = pycFile.readAll();
+					if (raw.size() <= 16) {
+						throw;
+					}
+					py::object marshalMod = py::module_::import("marshal");
+					py::object builtins = py::module_::import("builtins");
+					py::object code = marshalMod.attr("loads")(
+						py::bytes(raw.constData() + 16, static_cast<std::size_t>(raw.size() - 16)));
+					builtins.attr("exec")(code, module.attr("__dict__"));
+				}
+			} else {
+				spec.attr("loader").attr("exec_module")(module);
+			}
 
 			py::module_ base = py::module_::import("base_plugin");
 			py::object baseClass = base.attr("BasePlugin");
@@ -774,6 +1360,9 @@ bool PythonEngine::loadPlugin(const PluginMeta &meta) {
 				break;
 			}
 			if (instance.is_none()) {
+				if (elyxActivated) {
+					py::module_::import("elyx").attr("_set_active_plugin")(py::str(""));
+				}
 				appendLog(meta.id,
 					QStringLiteral("no BasePlugin subclass found"));
 				return false;
@@ -781,6 +1370,7 @@ bool PythonEngine::loadPlugin(const PluginMeta &meta) {
 
 			// Mirror the validated metadata onto the instance.
 			instance.attr("_spark_plugin_id") = py::str(meta.id.toStdString());
+			instance.attr("_spark_account_id") = py::int_(accountId);
 			instance.attr("__id__") = py::str(meta.id.toStdString());
 			instance.attr("__name__") = py::str(meta.name.toStdString());
 			instance.attr("__description__") =
@@ -822,22 +1412,34 @@ bool PythonEngine::loadPlugin(const PluginMeta &meta) {
 			instance.attr("on_plugin_load")();
 			instance.attr("on_app_event")(
 				py::int_(Spark::Plugins::kAppStart));
+			if (elyxActivated) {
+				py::module_::import("elyx").attr("_set_active_plugin")(py::str(""));
+				elyxActivated = false;
+			}
 
 			Loaded loaded;
 			loaded.meta = meta;
-			loaded.accountId = nativeContextAccount();
+			loaded.accountId = accountId;
+			loaded.moduleName = std::move(moduleName);
+			loaded.packageName = std::move(packageName);
 			loaded.module = module;
 			loaded.instance = instance;
 			loaded.settings = std::move(descriptors);
 			{
 				const std::lock_guard lock(_stateMutex);
-				_loaded.insert_or_assign(meta.id, std::move(loaded));
+				_loaded.insert_or_assign(key, std::move(loaded));
 			}
 			rollback.commit();
 			refreshMenusUnderGil();
 			appendLog(meta.id, QStringLiteral("loaded"));
 			return true;
 		} catch (py::error_already_set &error) {
+			if (elyxActivated) {
+				try {
+					py::module_::import("elyx").attr("_set_active_plugin")(py::str(""));
+				} catch (const py::error_already_set &) {
+				}
+			}
 			const std::string message = error.what();
 			appendLog(meta.id, QStringLiteral("load error: %1")
 				.arg(QString::fromUtf8(message.c_str())));
@@ -846,45 +1448,57 @@ bool PythonEngine::loadPlugin(const PluginMeta &meta) {
 	});
 }
 
+void PythonEngine::unloadPluginEntryUnderGil(const QString &key) {
+	Loaded loaded;
+	bool found = false;
+	{
+		const std::lock_guard lock(_stateMutex);
+		auto it = _loaded.find(key);
+		if (it != _loaded.end()) {
+			loaded = std::move(it->second);
+			_loaded.erase(it);
+			found = true;
+		}
+	}
+	if (!found) {
+		return;
+	}
+	const auto context = NativeContext(loaded.accountId, 0);
+	try {
+		if (!loaded.instance.is_none()) {
+			loaded.instance.attr("on_app_event")(
+				py::int_(Spark::Plugins::kAppStop));
+			loaded.instance.attr("on_plugin_unload")();
+		}
+	} catch (py::error_already_set &error) {
+		const std::string message = error.what();
+		appendLog(loaded.meta.id, QStringLiteral("unload error: %1")
+			.arg(QString::fromUtf8(message.c_str())));
+	}
+	removePluginMenus(loaded.meta.id, loaded.accountId);
+	cleanupSysModules(loaded.moduleName, loaded.packageName);
+	appendLog(loaded.meta.id, QStringLiteral("unloaded"));
+}
+
 void PythonEngine::unloadPlugin(const QString &id) {
 	if (!running()) {
 		return;
 	}
 	onPythonThread([this, id] {
 		pybind11::gil_scoped_acquire gil;
-		std::unordered_map<QString, Loaded> removed;
+		std::vector<QString> keys;
 		{
 			const std::lock_guard lock(_stateMutex);
-			auto it = _loaded.find(id);
-			if (it == _loaded.end()) {
-				return;
-			}
-			removed.emplace(it->first, std::move(it->second));
-			_loaded.erase(it);
-		}
-		for (auto &entry : removed) {
-			Loaded &loaded = entry.second;
-			const auto context = NativeContext(loaded.accountId, 0);
-			try {
-				if (!loaded.instance.is_none()) {
-					loaded.instance.attr("on_app_event")(
-						py::int_(Spark::Plugins::kAppStop));
-					loaded.instance.attr("on_plugin_unload")();
+			for (const auto &[k, entry] : _loaded) {
+				if (entry.meta.id == id) {
+					keys.push_back(k);
 				}
-			} catch (py::error_already_set &) {
-				// Unload keeps going for the remaining plugins.
 			}
-			removePluginMenus(entry.first);
-			py::module_ sys = py::module_::import("sys");
-			py::object modules = sys.attr("modules");
-			const py::str moduleName = py::str(
-				"_spark_plugin_" + entry.first.toStdString());
-			if (modules.attr("__contains__")(moduleName).cast<bool>()) {
-				modules.attr("__delitem__")(moduleName);
-			}
+		}
+		for (const QString &key : keys) {
+			unloadPluginEntryUnderGil(key);
 		}
 		refreshMenusUnderGil();
-		appendLog(id, QStringLiteral("unloaded"));
 	});
 }
 
@@ -906,7 +1520,6 @@ void PythonEngine::clearLoadedUnderGil() {
 		taken.swap(_loaded);
 	}
 	for (auto &entry : taken) {
-		const QString &id = entry.first;
 		Loaded &loaded = entry.second;
 		const auto context = NativeContext(loaded.accountId, 0);
 		try {
@@ -916,17 +1529,11 @@ void PythonEngine::clearLoadedUnderGil() {
 			}
 		} catch (py::error_already_set &error) {
 			const std::string message = error.what();
-			appendLog(id, QStringLiteral("unload error: %1")
+			appendLog(loaded.meta.id, QStringLiteral("unload error: %1")
 				.arg(QString::fromUtf8(message.c_str())));
 		}
-		removePluginMenus(id);
-		py::module_ sys = py::module_::import("sys");
-		py::object modules = sys.attr("modules");
-		const py::str moduleName = py::str(
-			"_spark_plugin_" + id.toStdString());
-		if (modules.attr("__contains__")(moduleName).cast<bool>()) {
-			modules.attr("__delitem__")(moduleName);
-		}
+		removePluginMenus(loaded.meta.id, loaded.accountId);
+		cleanupSysModules(loaded.moduleName, loaded.packageName);
 	}
 	refreshMenusUnderGil();
 }
@@ -948,6 +1555,23 @@ std::vector<pybind11::object> PythonEngine::instancesUnderGil() const {
 	result.reserve(_loaded.size());
 	for (const auto &entry : _loaded) {
 		if (!entry.second.instance.is_none()) {
+			result.push_back(entry.second.instance);
+		}
+	}
+	return result;
+}
+
+std::vector<pybind11::object> PythonEngine::instancesUnderGilForAccount(
+		AccountId accountId) const {
+	if (accountId == 0) {
+		return instancesUnderGil();
+	}
+	std::vector<pybind11::object> result;
+	const std::lock_guard lock(_stateMutex);
+	result.reserve(_loaded.size());
+	for (const auto &entry : _loaded) {
+		if (entry.second.accountId == accountId
+			&& !entry.second.instance.is_none()) {
 			result.push_back(entry.second.instance);
 		}
 	}
@@ -1082,7 +1706,8 @@ bool PythonEngine::installRequirements(const PluginMeta &meta) {
 // Hook dispatch
 // ---------------------------------------------------------------------------
 
-PythonEngine::ChainResult PythonEngine::runHookChain(
+PythonEngine::ChainResult PythonEngine::runHookChainForAccount(
+		AccountId accountId,
 		const char *hookName,
 		const char *fieldName,
 		pybind11::object payload,
@@ -1090,7 +1715,9 @@ PythonEngine::ChainResult PythonEngine::runHookChain(
 	// GIL is held by the caller.
 	pybind11::object current = std::move(payload);
 	bool cancel = false;
-	const std::vector<pybind11::object> instances = instancesUnderGil();
+	bool modified = false;
+	const std::vector<pybind11::object> instances =
+		instancesUnderGilForAccount(accountId);
 	for (const pybind11::object &instance : instances) {
 		pybind11::object answer;
 		try {
@@ -1117,12 +1744,22 @@ PythonEngine::ChainResult PythonEngine::runHookChain(
 			|| strategy == Spark::Plugins::kHookModifyFinal) {
 			pybind11::object value = tuple[1];
 			current = std::move(value);
+			modified = true;
 		}
 		if (strategy == Spark::Plugins::kHookModifyFinal) {
 			break;
 		}
 	}
-	return ChainResult{ std::move(current), cancel };
+	return ChainResult{ std::move(current), cancel, modified };
+}
+
+PythonEngine::ChainResult PythonEngine::runHookChain(
+		const char *hookName,
+		const char *fieldName,
+		pybind11::object payload,
+		pybind11::tuple extras) const {
+	return runHookChainForAccount(
+		0, hookName, fieldName, std::move(payload), std::move(extras));
 }
 
 HookOutcome PythonEngine::dispatchFromNative(
@@ -1184,6 +1821,74 @@ HookOutcome PythonEngine::onSendMessage(
 		const QJsonObject &fields) {
 	return dispatchFromNative(
 		"on_send_message_hook", "params", tlName, fields);
+}
+
+HookOutcome PythonEngine::onSendMessage(
+		AccountId accountId,
+		PeerId peerId,
+		const QString &text,
+		MsgId replyToMsgId,
+		MsgId replyToTopMsgId) {
+	if (!running()
+		|| !SparkSettings::pluginsEnabled()
+		|| SparkSettings::streamerMode()) {
+		return {};
+	}
+	{
+		const auto lock = std::lock_guard(_stateMutex);
+		if (accountId != 0
+			&& std::find(_liveAccounts.begin(), _liveAccounts.end(), accountId)
+				== _liveAccounts.end()) {
+			return {};
+		}
+		const bool anyForAccount = std::any_of(
+			_loaded.begin(), _loaded.end(),
+			[accountId](const auto &entry) {
+				return accountId == 0 || entry.second.accountId == accountId;
+			});
+		if (!anyForAccount) {
+			return {};
+		}
+	}
+	return onPythonThread([
+			this, accountId, peerId, text,
+			replyToMsgId, replyToTopMsgId]() -> HookOutcome {
+		const auto context = NativeContext(accountId, peerId);
+		pybind11::gil_scoped_acquire gil;
+		QJsonObject fields;
+		fields.insert(QStringLiteral("message"), text);
+		fields.insert(QStringLiteral("caption"), QString());
+		fields.insert(QStringLiteral("entities"), QJsonArray());
+		fields.insert(QStringLiteral("peer"), static_cast<qint64>(peerId));
+		fields.insert(QStringLiteral("replyToMsg"),
+			replyToMsgId
+				? QJsonValue(static_cast<qint64>(replyToMsgId))
+				: QJsonValue(QJsonValue::Null));
+		fields.insert(QStringLiteral("replyToTopMsg"),
+			replyToTopMsgId
+				? QJsonValue(static_cast<qint64>(replyToTopMsgId))
+				: QJsonValue(QJsonValue::Null));
+
+		SchemaBridge &bridge = SchemaBridge::instance();
+		pybind11::object proxy = bridge.makeProxy(
+			QStringLiteral("TL_messages_sendMessage"), fields);
+		ChainResult chain = runHookChainForAccount(
+			accountId,
+			"on_send_message_hook",
+			"params",
+			std::move(proxy),
+			pybind11::make_tuple());
+		HookOutcome outcome;
+		outcome.cancel = chain.cancel;
+		const QJsonObject resultFields = bridge.toFields(chain.value);
+		const QString resultText = resultFields.value(
+			QStringLiteral("message")).toString();
+		if (chain.modified || resultText != text) {
+			outcome.payload = QString::fromUtf8(
+				QJsonDocument(resultFields).toJson(QJsonDocument::Compact));
+		}
+		return outcome;
+	});
 }
 
 // ---------------------------------------------------------------------------
@@ -1274,16 +1979,19 @@ void PythonEngine::requestLoad(PluginMeta meta, AccountId accountId, std::functi
 
 void PythonEngine::requestUnload(QString id, AccountId accountId, std::function<void(bool)> done) {
 	_pythonQueue->post([this, id = std::move(id), accountId, done = std::move(done)] {
+		const QString key = loadedKey(accountId, id);
 		auto permitted = false;
 		{
 			const auto lock = std::lock_guard(_stateMutex);
-			const auto found = _loaded.find(id);
+			const auto found = _loaded.find(key);
 			permitted = running() && accountId && found != _loaded.end()
 				&& found->second.accountId == accountId;
 		}
 		try {
 			if (permitted) {
-				unloadPlugin(id);
+				pybind11::gil_scoped_acquire gil;
+				unloadPluginEntryUnderGil(key);
+				refreshMenusUnderGil();
 				Storage::setPluginSetting(accountPluginKey(accountId, id), QStringLiteral("enabled"), QStringLiteral("false"));
 			}
 		} catch (...) {
@@ -1317,15 +2025,8 @@ void PythonEngine::notifyMessage(const MessageSnapshot &snapshot) {
 		fields.insert(QStringLiteral("topic_root_id"), QString::number(snapshot.topicRootId));
 		fields.insert(QStringLiteral("text"), snapshot.textPlain);
 		const auto payload = SchemaBridge::jsonToPy(fields);
-		std::vector<py::object> instances;
-		{
-			const auto lock = std::lock_guard(_stateMutex);
-			for (const auto &[id, loaded] : _loaded) {
-				if (loaded.accountId == snapshot.accountId) {
-					instances.push_back(loaded.instance);
-				}
-			}
-		}
+		const std::vector<py::object> instances =
+			instancesUnderGilForAccount(snapshot.accountId);
 		for (const auto &instance : instances) {
 			try {
 				if (py::hasattr(instance, "on_spark_message")) {
@@ -1346,20 +2047,24 @@ void PythonEngine::accountAttached(AccountId accountId) {
 }
 
 void PythonEngine::accountDetached(AccountId accountId) {
-	std::vector<QString> ids;
+	std::vector<QString> keys;
 	{
 		const auto lock = std::lock_guard(_stateMutex);
 		_liveAccounts.erase(std::remove(_liveAccounts.begin(), _liveAccounts.end(), accountId), _liveAccounts.end());
 		_menuCache.erase(std::remove_if(_menuCache.begin(), _menuCache.end(), [=](const auto &item) {
 			return item.accountId == accountId;
 		}), _menuCache.end());
-		for (const auto &[id, loaded] : _loaded) {
-			if (loaded.accountId == accountId) { ids.push_back(id); }
+		for (const auto &[key, loaded] : _loaded) {
+			if (loaded.accountId == accountId) { keys.push_back(key); }
 		}
 	}
-	_pythonQueue->post([this, ids = std::move(ids), accountId] {
+	_pythonQueue->post([this, keys = std::move(keys), accountId] {
 		const auto context = NativeContext(accountId, 0);
-		for (const auto &id : ids) { unloadPlugin(id); }
+		pybind11::gil_scoped_acquire gil;
+		for (const auto &key : keys) {
+			unloadPluginEntryUnderGil(key);
+		}
+		refreshMenusUnderGil();
 	});
 }
 
@@ -1369,7 +2074,17 @@ void PythonEngine::refreshMenusUnderGil() {
 	++_menuGeneration;
 	_menuCache.clear();
 	for (auto menu : registered) {
-		const auto found = _loaded.find(menu.pluginId);
+		auto found = _loaded.end();
+		if (menu.accountId != 0) {
+			found = _loaded.find(loadedKey(menu.accountId, menu.pluginId));
+		} else {
+			for (auto it = _loaded.begin(); it != _loaded.end(); ++it) {
+				if (it->second.meta.id == menu.pluginId) {
+					found = it;
+					break;
+				}
+			}
+		}
 		if (found == _loaded.end()
 			|| std::find(_liveAccounts.begin(), _liveAccounts.end(), found->second.accountId) == _liveAccounts.end()) {
 			continue;
@@ -1422,9 +2137,10 @@ void PythonEngine::requestSettings(QString id, AccountId accountId, std::functio
 	_pythonQueue->post([this, id = std::move(id), accountId, done = std::move(done)] {
 		QJsonArray descriptors;
 		auto permitted = false;
+		const QString key = loadedKey(accountId, id);
 		{
 			const auto lock = std::lock_guard(_stateMutex);
-			const auto found = _loaded.find(id);
+			const auto found = _loaded.find(key);
 			permitted = running() && found != _loaded.end() && found->second.accountId == accountId
 				&& std::find(_liveAccounts.begin(), _liveAccounts.end(), accountId) != _liveAccounts.end();
 			if (permitted) { descriptors = found->second.settings; }
@@ -1433,10 +2149,10 @@ void PythonEngine::requestSettings(QString id, AccountId accountId, std::functio
 		if (permitted) {
 			for (auto i = 0; i < descriptors.size(); ++i) {
 				auto descriptor = descriptors[i].toObject();
-				const auto key = descriptor.value(QStringLiteral("key")).toString();
-				if (!key.isEmpty()) {
+				const auto settingKey = descriptor.value(QStringLiteral("key")).toString();
+				if (!settingKey.isEmpty()) {
 					const auto fallback = descriptor.value(QStringLiteral("default"));
-					const auto stored = Storage::pluginSetting(accountPluginKey(accountId, id), key);
+					const auto stored = Storage::pluginSetting(accountPluginKey(accountId, id), settingKey);
 					const auto values = QJsonDocument::fromJson(QByteArray("[") + stored.toUtf8() + "]").array();
 					descriptor.insert(QStringLiteral("value"), values.size() == 1 ? values[0] : fallback);
 				}
@@ -1454,9 +2170,10 @@ void PythonEngine::requestSettingUpdate(QString id, AccountId accountId, QString
 		QJsonValue value, std::function<void(bool)> done) {
 	_pythonQueue->post([this, id = std::move(id), accountId, key = std::move(key), value, done = std::move(done)] {
 		auto permitted = false;
+		const QString loadedId = loadedKey(accountId, id);
 		{
 			const auto lock = std::lock_guard(_stateMutex);
-			const auto found = _loaded.find(id);
+			const auto found = _loaded.find(loadedId);
 			if (running() && accountId && found != _loaded.end() && found->second.accountId == accountId
 				&& std::find(_liveAccounts.begin(), _liveAccounts.end(), accountId) != _liveAccounts.end()
 				&& key != QStringLiteral("enabled")) {

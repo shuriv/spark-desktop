@@ -6,6 +6,8 @@
 
 #include <sqlite3.h>
 
+#include <QtCore/QStringList>
+
 #include <algorithm>
 #include <chrono>
 #include <string>
@@ -78,6 +80,25 @@ private:
 	return QStringLiteral("\"") + value + QStringLiteral("\"");
 }
 
+[[nodiscard]] QStringList SplitQueryTokens(const QString &query) {
+	QStringList tokens;
+	QString current;
+	for (const QChar ch : query) {
+		if (ch.isSpace()) {
+			if (!current.isEmpty()) {
+				tokens.push_back(std::move(current));
+				current.clear();
+			}
+		} else {
+			current.append(ch);
+		}
+	}
+	if (!current.isEmpty()) {
+		tokens.push_back(std::move(current));
+	}
+	return tokens;
+}
+
 [[nodiscard]] QString Substring(QString value) {
 	value.replace(QStringLiteral("\\"), QStringLiteral("\\\\"));
 	value.replace(QStringLiteral("%"), QStringLiteral("\\%"));
@@ -132,36 +153,85 @@ QVector<SearchHit> HybridSearch::runSearch(
 	limit = (std::min)(limit, 100);
 	const auto candidateLimit = limit * 4 + 20;
 	StorageQueue::instance().flush();
+	const auto tokens = SplitQueryTokens(trimmed);
+	QStringList ftsTerms;
+	QStringList shortTokens;
+	for (const auto &token : tokens) {
+		if (token.size() >= 3) {
+			ftsTerms.push_back(Phrase(token));
+		} else if (!token.isEmpty()) {
+			shortTokens.push_back(token);
+		}
+	}
+	if (shortTokens.size() > 8) {
+		shortTokens.resize(8);
+	}
+
 	const auto lexical = Database::instance().withHandle<QVector<SearchHit>>([=](sqlite3 *db) {
 		QVector<SearchHit> rows;
 		if (!db) {
 			return rows;
 		}
 		const auto scope = std::string(" AND i.account_id=? AND (?=0 OR i.peer_id=?) ");
-		if (TableExists(db, "spark_msg_fts")) {
+		if (!ftsTerms.isEmpty() && TableExists(db, "spark_msg_fts")) {
+			std::string shortFilters;
+			for (int s = 0; s < shortTokens.size(); ++s) {
+				shortFilters += " AND i.text_plain LIKE ? ESCAPE '\\'";
+			}
 			Statement statement(db,
 				"SELECT i.msg_rowid,i.peer_id,i.msg_id,i.topic_root_id,i.text_plain "
 				"FROM spark_msg_fts JOIN spark_msg_index AS i ON i.msg_rowid=spark_msg_fts.rowid "
-				"WHERE spark_msg_fts MATCH ?" + scope
+				"WHERE spark_msg_fts MATCH ?" + shortFilters + scope
 				+ "ORDER BY bm25(spark_msg_fts),i.msg_rowid DESC LIMIT ?;");
-			if (statement.ok() && statement.bindText(1, Phrase(trimmed))
-				&& statement.bindInt(2, accountId) && statement.bindInt(3, peerFilter)
-				&& statement.bindInt(4, peerFilter) && statement.bindInt(5, candidateLimit)) {
-				while (statement.row()) {
-					rows.push_back(ReadHit(statement, accountId));
+			if (statement.ok()) {
+				int idx = 1;
+				bool bound = statement.bindText(idx++, ftsTerms.join(QLatin1Char(' ')));
+				for (const auto &shortTok : shortTokens) {
+					bound = bound && statement.bindText(idx++, Substring(shortTok));
+				}
+				bound = bound
+					&& statement.bindInt(idx++, accountId)
+					&& statement.bindInt(idx++, peerFilter)
+					&& statement.bindInt(idx++, peerFilter)
+					&& statement.bindInt(idx++, candidateLimit);
+				if (bound) {
+					while (statement.row()) {
+						rows.push_back(ReadHit(statement, accountId));
+					}
 				}
 			}
 		}
 		if (rows.isEmpty()) {
+			QStringList likeTokens = tokens;
+			if (likeTokens.size() > 8) {
+				likeTokens.resize(8);
+			}
+			if (likeTokens.isEmpty()) {
+				likeTokens.push_back(trimmed);
+			}
+			std::string likeClause = "i.text_plain LIKE ? ESCAPE '\\'";
+			for (int k = 1; k < likeTokens.size(); ++k) {
+				likeClause += " AND i.text_plain LIKE ? ESCAPE '\\'";
+			}
 			Statement statement(db,
 				"SELECT i.msg_rowid,i.peer_id,i.msg_id,i.topic_root_id,i.text_plain "
-				"FROM spark_msg_index AS i WHERE i.text_plain LIKE ? ESCAPE '\\'" + scope
+				"FROM spark_msg_index AS i WHERE " + likeClause + scope
 				+ "ORDER BY i.msg_rowid DESC LIMIT ?;");
-			if (statement.ok() && statement.bindText(1, Substring(trimmed))
-				&& statement.bindInt(2, accountId) && statement.bindInt(3, peerFilter)
-				&& statement.bindInt(4, peerFilter) && statement.bindInt(5, candidateLimit)) {
-				while (statement.row()) {
-					rows.push_back(ReadHit(statement, accountId));
+			if (statement.ok()) {
+				int idx = 1;
+				bool bound = true;
+				for (const auto &tok : likeTokens) {
+					bound = bound && statement.bindText(idx++, Substring(tok));
+				}
+				bound = bound
+					&& statement.bindInt(idx++, accountId)
+					&& statement.bindInt(idx++, peerFilter)
+					&& statement.bindInt(idx++, peerFilter)
+					&& statement.bindInt(idx++, candidateLimit);
+				if (bound) {
+					while (statement.row()) {
+						rows.push_back(ReadHit(statement, accountId));
+					}
 				}
 			}
 		}
@@ -178,24 +248,26 @@ QVector<SearchHit> HybridSearch::runSearch(
 				if (!db || !TableExists(db, "spark_msg_vec_accounts")) {
 					return rows;
 				}
-				std::vector<PeerId> peers;
-				if (peerFilter) {
-					peers.push_back(peerFilter);
-				} else {
-					Statement partitions(db, "SELECT DISTINCT peer_id FROM spark_msg_index WHERE account_id=?;");
-					if (partitions.ok() && partitions.bindInt(1, accountId)) {
-						while (partitions.row()) {
-							peers.push_back(partitions.integer(0));
-						}
-					}
-				}
-				for (const auto peer : peers) {
+				if (peerFilter != 0) {
 					Statement statement(db,
 						"SELECT msg_rowid,distance FROM spark_msg_vec_accounts "
-						"WHERE embedding MATCH vec_int8(?) AND k=" + std::to_string(candidateLimit)
-						+ " AND account_id=? AND peer_id=?;");
+						"WHERE embedding MATCH vec_int8(?1) AND account_id=?2 "
+						"AND peer_id=?3 AND k=?4;");
 					if (statement.ok() && statement.bindBlob(1, vector)
-						&& statement.bindInt(2, accountId) && statement.bindInt(3, peer)) {
+						&& statement.bindInt(2, accountId)
+						&& statement.bindInt(3, peerFilter)
+						&& statement.bindInt(4, candidateLimit)) {
+						while (statement.row()) {
+							rows.push_back({ statement.integer(0), statement.real(1) });
+						}
+					}
+				} else {
+					Statement statement(db,
+						"SELECT msg_rowid,distance FROM spark_msg_vec_accounts "
+						"WHERE embedding MATCH vec_int8(?1) AND account_id=?2 AND k=?3;");
+					if (statement.ok() && statement.bindBlob(1, vector)
+						&& statement.bindInt(2, accountId)
+						&& statement.bindInt(3, candidateLimit)) {
 						while (statement.row()) {
 							rows.push_back({ statement.integer(0), statement.real(1) });
 						}
@@ -219,25 +291,56 @@ QVector<SearchHit> HybridSearch::runSearch(
 		hit.score = 1.F / static_cast<float>(kRrfK + hit.lexicalRank);
 		fused.emplace(hit.msgRowId, std::move(hit));
 	}
-	const auto metadata = Database::instance().withHandle<QVector<SearchHit>>([=](sqlite3 *db) {
-		QVector<SearchHit> rows;
-		for (const auto &vector : vectors) {
-			Statement statement(db,
-				"SELECT msg_rowid,peer_id,msg_id,topic_root_id,text_plain FROM spark_msg_index "
-				"WHERE msg_rowid=? AND account_id=? AND (?=0 OR peer_id=?);");
-			if (statement.ok() && statement.bindInt(1, vector.rowId)
-				&& statement.bindInt(2, accountId) && statement.bindInt(3, peerFilter)
-				&& statement.bindInt(4, peerFilter) && statement.row()) {
-				rows.push_back(ReadHit(statement, accountId));
-			}
+	std::unordered_map<RowId, SearchHit> byRowId;
+	if (!vectors.empty()) {
+		byRowId = Database::instance().withHandle<std::unordered_map<RowId, SearchHit>>(
+			[&](sqlite3 *db) {
+				std::unordered_map<RowId, SearchHit> rows;
+				if (!db) {
+					return rows;
+				}
+				std::string placeholders;
+				placeholders.reserve(vectors.size() * 2);
+				for (std::size_t i = 0; i < vectors.size(); ++i) {
+					if (i > 0) {
+						placeholders.push_back(',');
+					}
+					placeholders.push_back('?');
+				}
+				Statement statement(db,
+					"SELECT msg_rowid,peer_id,msg_id,topic_root_id,text_plain "
+					"FROM spark_msg_index "
+					"WHERE msg_rowid IN (" + placeholders + ") "
+					"AND account_id=? AND (?=0 OR peer_id=?);");
+				if (!statement.ok()) {
+					return rows;
+				}
+				int idx = 1;
+				for (const auto &v : vectors) {
+					if (!statement.bindInt(idx++, v.rowId)) {
+						return rows;
+					}
+				}
+				if (!statement.bindInt(idx++, accountId)
+					|| !statement.bindInt(idx++, peerFilter)
+					|| !statement.bindInt(idx++, peerFilter)) {
+					return rows;
+				}
+				while (statement.row()) {
+					auto hit = ReadHit(statement, accountId);
+					rows.emplace(hit.msgRowId, std::move(hit));
+				}
+				return rows;
+			});
+	}
+	for (std::size_t i = 0; i < vectors.size(); ++i) {
+		const auto it = byRowId.find(vectors[i].rowId);
+		if (it == byRowId.end()) {
+			continue;
 		}
-		return rows;
-	});
-	for (auto i = 0; i < metadata.size(); ++i) {
-		const auto &value = metadata[i];
-		auto [position, inserted] = fused.try_emplace(value.msgRowId, value);
+		auto [position, inserted] = fused.try_emplace(it->second.msgRowId, it->second);
 		auto &hit = position->second;
-		hit.vectorRank = i + 1;
+		hit.vectorRank = static_cast<int>(i) + 1;
 		hit.source = SearchSource::Semantic;
 		hit.score += 1.F / static_cast<float>(kRrfK + hit.vectorRank);
 	}

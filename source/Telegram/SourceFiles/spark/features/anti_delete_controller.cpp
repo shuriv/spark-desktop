@@ -20,11 +20,19 @@
 #if defined(SPARK_DESKTOP_BUILD)
 #include "base/unixtime.h"
 #include "data/data_document.h"
+#include "data/data_document_media.h"
 #include "data/data_media_types.h"
+#include "data/data_photo.h"
+#include "data/data_photo_media.h"
 #include "data/data_session.h"
 #include "history/history.h"
 #include "history/history_item.h"
 #include "main/main_session.h"
+#include "ui/image/image.h"
+
+#include <QtCore/QFile>
+#include <QtCore/QFileInfo>
+#include <QtGui/QImage>
 #else
 #include <QtCore/QDateTime>
 #endif
@@ -60,7 +68,9 @@ namespace {
 } // namespace
 
 #if defined(SPARK_DESKTOP_BUILD)
-MessageSnapshot snapshotFromItem(const HistoryItem *item) {
+MessageSnapshot snapshotFromItem(
+		const HistoryItem *item,
+		bool persistMediaToVault) {
 	MessageSnapshot snapshot;
 	if (!item) {
 		return snapshot;
@@ -85,8 +95,192 @@ MessageSnapshot snapshotFromItem(const HistoryItem *item) {
 	snapshot.textPlain = text.text;
 	snapshot.entitiesJson = SerializeEntities(text);
 	if (const auto *media = item->media()) {
-		if (const auto *doc = media->document()) {
+		const bool canPersist = persistMediaToVault
+			&& !SparkSettings::streamerMode()
+			&& snapshot.accountId != 0
+			&& snapshot.peerId != 0
+			&& snapshot.msgId > 0;
+		if (auto *photo = media->photo()) {
+			if (canPersist) {
+				const auto vaultPath = SparkSettings::mediaVaultDir()
+					+ u"/deleted_%1_%2_%3.jpg"_q
+						.arg(snapshot.accountId)
+						.arg(snapshot.peerId)
+						.arg(snapshot.msgId);
+				bool saved = QFileInfo::exists(vaultPath)
+					&& (QFileInfo(vaultPath).size() > 0);
+				int photoW = photo->width();
+				int photoH = photo->height();
+				if (!saved) {
+					auto photoView = photo->activeMediaView();
+					if (!photoView) {
+						photoView = photo->createMediaView();
+					}
+					if (photoView) {
+						auto bytes = photoView->imageBytes(
+							Data::PhotoSize::Large);
+						auto *img = photoView->image(
+							Data::PhotoSize::Large);
+						if (bytes.isEmpty() && (!img || img->isNull())) {
+							bytes = photoView->imageBytes(
+								Data::PhotoSize::Thumbnail);
+							img = photoView->image(
+								Data::PhotoSize::Thumbnail);
+						}
+						if (img && !img->isNull()) {
+							if (photoW <= 0) {
+								photoW = img->width();
+							}
+							if (photoH <= 0) {
+								photoH = img->height();
+							}
+						}
+						if (!bytes.isEmpty()) {
+							if (photoW <= 0 || photoH <= 0) {
+								const auto decoded = QImage::fromData(bytes);
+								if (!decoded.isNull()) {
+									photoW = decoded.width();
+									photoH = decoded.height();
+								}
+							}
+							QFile file(vaultPath);
+							if (file.open(QIODevice::WriteOnly)) {
+								saved = (file.write(bytes) == bytes.size());
+							}
+						} else if (img && !img->isNull()) {
+							saved = img->original().save(vaultPath, "JPG");
+						}
+					}
+				}
+				if (saved) {
+					snapshot.mediaPath = vaultPath;
+					QJsonObject meta;
+					meta.insert(u"kind"_q, u"photo"_q);
+					meta.insert(u"w"_q, photoW);
+					meta.insert(u"h"_q, photoH);
+					snapshot.mediaMetaJson = QJsonDocument(meta).toJson(
+						QJsonDocument::Compact);
+				}
+			}
+		} else if (auto *doc = media->document()) {
 			snapshot.mediaPath = doc->filepath(true);
+			QString kind = u"file"_q;
+			if (doc->isVoiceMessage()) {
+				kind = u"voice"_q;
+			} else if (doc->isVideoMessage()) {
+				kind = u"round"_q;
+			} else if (doc->sticker()) {
+				kind = u"sticker"_q;
+			} else if (doc->isAnimation()) {
+				kind = u"gif"_q;
+			} else if (doc->isVideoFile()) {
+				kind = u"video"_q;
+			} else if (doc->isAudioFile() || doc->isSong()) {
+				kind = u"audio"_q;
+			}
+
+			QString stickerAlt;
+			QString stickerType;
+			if (const auto *st = doc->sticker()) {
+				stickerAlt = st->alt;
+				stickerType = st->isLottie()
+					? u"tgs"_q
+					: (st->isWebm() ? u"webm"_q : u"webp"_q);
+			}
+
+			if (persistMediaToVault) {
+				QJsonObject meta;
+				meta.insert(u"kind"_q, kind);
+				meta.insert(u"mime"_q, doc->mimeString());
+				meta.insert(u"filename"_q, doc->filename());
+				meta.insert(u"w"_q, doc->dimensions.width());
+				meta.insert(u"h"_q, doc->dimensions.height());
+				meta.insert(
+					u"durationMs"_q,
+					doc->hasDuration()
+						? static_cast<qint64>(doc->duration())
+						: qint64(-1));
+				if (const auto *v = doc->voice(); v && !v->waveform.isEmpty()) {
+					const QByteArray rawWave(
+						reinterpret_cast<const char*>(v->waveform.constData()),
+						v->waveform.size());
+					meta.insert(
+						u"waveform"_q,
+						QString::fromLatin1(rawWave.toBase64()));
+				}
+				if (!stickerAlt.isEmpty() || !stickerType.isEmpty()) {
+					meta.insert(u"stickerAlt"_q, stickerAlt);
+					meta.insert(u"stickerType"_q, stickerType);
+				}
+				if (const auto *song = doc->song()) {
+					if (!song->title.isEmpty()) {
+						meta.insert(u"songTitle"_q, song->title);
+					}
+					if (!song->performer.isEmpty()) {
+						meta.insert(u"songPerformer"_q, song->performer);
+					}
+				}
+				snapshot.mediaMetaJson = QJsonDocument(meta).toJson(
+					QJsonDocument::Compact);
+			}
+
+			if (canPersist) {
+				auto safeName = QFileInfo(doc->filename()).fileName();
+				safeName.replace(QChar('/'), QChar('_'));
+				safeName.replace(QChar('\\'), QChar('_'));
+				safeName.replace(QChar(':'), QChar('_'));
+				if (safeName.isEmpty()) {
+					if (kind == u"voice"_q) {
+						safeName = u"voice.ogg"_q;
+					} else if (kind == u"round"_q) {
+						safeName = u"round.mp4"_q;
+					} else if (kind == u"sticker"_q) {
+						safeName = (stickerType == u"tgs"_q)
+							? u"sticker.tgs"_q
+							: (stickerType == u"webm"_q
+								? u"sticker.webm"_q
+								: u"sticker.webp"_q);
+					} else if (kind == u"gif"_q) {
+						safeName = u"anim.mp4"_q;
+					} else if (kind == u"video"_q) {
+						safeName = u"video.mp4"_q;
+					} else if (kind == u"audio"_q) {
+						safeName = u"audio.mp3"_q;
+					} else {
+						safeName = u"file.bin"_q;
+					}
+				}
+				const auto vaultPath = SparkSettings::mediaVaultDir()
+					+ u"/deleted_%1_%2_%3_%4"_q
+						.arg(snapshot.accountId)
+						.arg(snapshot.peerId)
+						.arg(snapshot.msgId)
+						.arg(safeName);
+				if (QFileInfo::exists(vaultPath)
+					&& QFileInfo(vaultPath).size() > 0) {
+					snapshot.mediaPath = vaultPath;
+				} else if (!snapshot.mediaPath.isEmpty()
+					&& QFileInfo::exists(snapshot.mediaPath)) {
+					if (QFile::copy(snapshot.mediaPath, vaultPath)) {
+						snapshot.mediaPath = vaultPath;
+					}
+				} else {
+					auto docView = doc->activeMediaView();
+					if (!docView) {
+						docView = doc->createMediaView();
+					}
+					const auto bytes = docView
+						? docView->bytes()
+						: QByteArray();
+					if (!bytes.isEmpty()) {
+						QFile file(vaultPath);
+						if (file.open(QIODevice::WriteOnly)
+							&& (file.write(bytes) == bytes.size())) {
+							snapshot.mediaPath = vaultPath;
+						}
+					}
+				}
+			}
 		}
 		if (snapshot.textPlain.isEmpty()) {
 			if (media->photo()) {
@@ -124,6 +318,12 @@ MessageSnapshot snapshotFromItem(const HistoryItem *item) {
 		}
 	}
 	return snapshot;
+}
+
+MessageSnapshot AntiDeleteController::snapshotFromItem(
+		const HistoryItem *item,
+		bool persistMediaToVault) {
+	return Spark::snapshotFromItem(item, persistMediaToVault);
 }
 #endif
 
@@ -273,7 +473,7 @@ void AntiDeleteController::onItemsDeletion(
 	auto &queue = StorageQueue::instance();
 
 	for (const auto *item : items) {
-		const auto snapshot = snapshotFromItem(item);
+		const auto snapshot = snapshotFromItem(item, true);
 		if (!snapshot.valid()) {
 			continue;
 		}
@@ -318,7 +518,7 @@ void AntiDeleteController::snapshotForDeletion(
 	auto &queue = StorageQueue::instance();
 
 	for (const MsgId msgId : ids) {
-		const auto snapshot = snapshotFromItem(resolve(msgId));
+		const auto snapshot = snapshotFromItem(resolve(msgId), true);
 		if (!snapshot.valid()) {
 			continue;
 		}

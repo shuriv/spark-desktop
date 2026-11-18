@@ -14,9 +14,16 @@
 #include <vector>
 
 #if defined(SPARK_DESKTOP_BUILD)
+#include "apiwrap.h"
 #include "boxes/abstract_box.h"
 #include "core/application.h"
 #include "core/file_utilities.h"
+#include "data/data_channel.h"
+#include "data/data_document.h"
+#include "data/data_document_media.h"
+#include "data/data_file_origin.h"
+#include "data/data_session.h"
+#include "main/main_account.h"
 #include "main/main_session.h"
 #include "settings.h"
 #include "settings/settings_common.h"
@@ -29,6 +36,7 @@
 #include "ui/widgets/checkbox.h"
 #include "ui/widgets/fields/input_field.h"
 #include "ui/widgets/labels.h"
+#include "ui/widgets/popup_menu.h"
 #include "ui/wrap/vertical_layout.h"
 #include "window/window_controller.h"
 #include "window/window_session_controller.h"
@@ -40,7 +48,19 @@
 #include <QtCore/QDir>
 #include <QtCore/QFile>
 #include <QtCore/QFileInfo>
+#include <QtCore/QRegularExpression>
 #include <QtCore/QSet>
+#include <QtCore/QUrl>
+#include <QtGui/QClipboard>
+#include <QtGui/QContextMenuEvent>
+#include <QtGui/QCursor>
+#include <QtGui/QGuiApplication>
+#include <QtNetwork/QNetworkAccessManager>
+#include <QtNetwork/QNetworkReply>
+#include <QtNetwork/QNetworkRequest>
+
+#include <map>
+#include <set>
 #else // SPARK_DESKTOP_BUILD
 #include <QtWidgets/QCheckBox>
 #include <QtWidgets/QComboBox>
@@ -106,6 +126,1636 @@ void ShowBoxLayer(QWidget *parent, object_ptr<::Ui::BoxContent> box) {
 	});
 }
 
+[[nodiscard]] Window::SessionController *ResolveSessionController(
+		Window::SessionController *controller,
+		QWidget *parent) {
+	if (controller) {
+		return controller;
+	}
+	if (parent && Core::IsAppLaunched()) {
+		if (const auto window = Core::App().findWindow(parent)) {
+			return window->sessionController();
+		}
+	}
+	return nullptr;
+}
+
+[[nodiscard]] Main::Session *ResolveActiveSession(
+		Window::SessionController *controller) {
+	if (controller) {
+		return &controller->session();
+	}
+	if (Core::IsAppLaunched()) {
+		return Core::App().maybePrimarySession();
+	}
+	return nullptr;
+}
+
+void PromptTrustAndEnablePlugin(
+		not_null<::Ui::BoxContent*> hostBox,
+		const PluginMeta &meta,
+		AccountId accountId,
+		Fn<void(const QString &status)> onStatus = nullptr,
+		Fn<void(bool ok)> onDone = nullptr) {
+	if (!accountId || !meta.enabled()) {
+		if (onDone) {
+			onDone(false);
+		}
+		return;
+	}
+	const auto confirmText = Spark::Tr(
+		"Enable \"%1\" (v%2)?\n\n"
+		"This executes Python code with your user, file, and "
+		"network permissions (not sandboxed). Enable only "
+		"code you reviewed and trust.",
+		"Включить «%1» (v%2)?\n\n"
+		"Плагин выполняет код Python с вашими правами на файлы и "
+		"сеть (без песочницы). Включайте только проверенный код, "
+		"которому доверяете.",
+		"„%1“ (v%2) aktivieren?\n\n"
+		"Dadurch wird Python-Code mit Ihren Benutzer-, Datei- und "
+		"Netzwerkrechten ausgeführt (ohne Sandbox). Aktivieren Sie "
+		"nur geprüften Code, dem Sie vertrauen.")
+		.arg(meta.name, meta.version);
+
+	const auto weakBox = base::make_weak(hostBox.get());
+	hostBox->getDelegate()->show(::Ui::MakeConfirmBox({
+		.text = confirmText,
+		.confirmed = crl::guard(hostBox.get(), [=](Fn<void()> close) {
+			close();
+			const auto activateOnWorker = crl::guard(hostBox.get(), [=] {
+				if (onStatus) {
+					onStatus(Spark::Tr(
+						"Activating %1…",
+						"Активация %1…",
+						"%1 wird aktiviert…").arg(meta.name));
+				}
+				Plugins::PythonEngine::instance().requestLoad(
+					meta,
+					accountId,
+					[weakBox, name = meta.name, onStatus, onDone](bool ok) {
+						if (!weakBox) {
+							return;
+						}
+						const auto msg = ok
+							? Spark::Tr(
+								"Enabled %1.",
+								"Плагин %1 включён.",
+								"%1 aktiviert.").arg(name)
+							: Spark::Tr(
+								"Failed to enable %1.",
+								"Не удалось включить %1.",
+								"Aktivierung von %1 fehlgeschlagen.").arg(name);
+						if (onStatus) {
+							onStatus(msg);
+						}
+						weakBox->showToast(msg);
+						if (onDone) {
+							onDone(ok);
+						}
+					});
+			});
+			if (!meta.requirements.isEmpty()) {
+				const auto reqMsg = Spark::Tr(
+					"Installing requirements for %1…",
+					"Установка зависимостей для %1…",
+					"Abhängigkeiten für %1 werden installiert…")
+					.arg(meta.name);
+				if (onStatus) {
+					onStatus(reqMsg);
+				}
+				const auto metaCopy = meta;
+				crl::async([weakBox, metaCopy, activateOnWorker, onStatus, onDone] {
+					const auto reqOk = Plugins::PythonEngine::instance()
+						.installRequirements(metaCopy);
+					crl::on_main(weakBox, [weakBox, reqOk, name = metaCopy.name, activateOnWorker, onStatus, onDone] {
+						if (!reqOk) {
+							const auto errMsg = Spark::Tr(
+								"Failed to install pip requirements for %1.",
+								"Не удалось установить pip-зависимости для %1.",
+								"Installation der pip-Abhängigkeiten für %1 fehlgeschlagen.")
+								.arg(name);
+							if (onStatus) {
+								onStatus(errMsg);
+							}
+							weakBox->showToast(errMsg);
+							if (onDone) {
+								onDone(false);
+							}
+							return;
+						}
+						activateOnWorker();
+					});
+				});
+			} else {
+				activateOnWorker();
+			}
+		}),
+		.cancelled = crl::guard(hostBox.get(), [=](Fn<void()> close) {
+			close();
+			if (onDone) {
+				onDone(false);
+			}
+		}),
+		.confirmText = Spark::Tr(
+			"Trust & Enable",
+			"Доверять и включить",
+			"Vertrauen & aktivieren"),
+		.title = Spark::Tr(
+			"Trust Python Plugin",
+			"Доверие плагину Python",
+			"Python-Plugin vertrauen"),
+	}));
+}
+
+// ---------------------------------------------------------------------------
+// In-App @exteraPluginsSup Plugin Marketplace
+// ---------------------------------------------------------------------------
+
+constexpr auto kMarketplaceChannelUsername = "exteraPluginsSup";
+
+struct MarketplaceCategoryDef {
+	const char *id;
+	const char *en;
+	const char *ru;
+	const char *de;
+};
+
+constexpr MarketplaceCategoryDef kMarketplaceCategories[] = {
+	{ "All", "All", "Все", "Alle" },
+	{ "Chats", "Chats", "Чаты", "Chats" },
+	{ "Tools", "Tools", "Инструменты", "Werkzeuge" },
+	{ "Media", "Media", "Медиа", "Medien" },
+	{ "Appearance", "Appearance", "Оформление", "Darstellung" },
+	{ "Privacy", "Privacy", "Приватность", "Datenschutz" },
+	{ "Integrations", "Integrations", "Интеграции", "Integrationen" },
+	{ "Fun", "Fun", "Развлечения", "Spaß" },
+};
+
+[[nodiscard]] QString MarketplaceCategoryLabel(const QString &id) {
+	for (const auto &cat : kMarketplaceCategories) {
+		if (id == QLatin1String(cat.id)) {
+			return Spark::Tr(cat.en, cat.ru, cat.de);
+		}
+	}
+	return id;
+}
+
+[[nodiscard]] bool IsSupportedPluginExtension(const QString &filename) {
+	const auto lower = filename.trimmed().toLower();
+	return lower.endsWith(u".plugin"_q)
+		|| lower.endsWith(u".elyx"_q)
+		|| lower.endsWith(u".eaf"_q);
+}
+
+[[nodiscard]] QString PluginExtensionBadge(const QString &filename) {
+	const auto lower = filename.trimmed().toLower();
+	if (lower.endsWith(u".elyx"_q)) {
+		return u".elyx"_q;
+	}
+	if (lower.endsWith(u".eaf"_q)) {
+		return u".eaf"_q;
+	}
+	if (lower.endsWith(u".py"_q)) {
+		return u".py"_q;
+	}
+	return u".plugin"_q;
+}
+
+[[nodiscard]] QString SafePluginFilename(
+		const QString &rawName,
+		int32 msgId) {
+	auto name = QFileInfo(rawName.trimmed()).fileName();
+	static const auto kUnsafeChars = QRegularExpression(
+		u"[<>:\"/\\\\|?*\\x00-\\x1F]"_q);
+	name.replace(kUnsafeChars, u"_"_q);
+	name = name.trimmed();
+	if (name.isEmpty() || name == u"."_q || name == u".."_q) {
+		return u"plugin_%1.plugin"_q.arg(msgId);
+	}
+	if (!IsSupportedPluginExtension(name) && !name.toLower().endsWith(u".py"_q)) {
+		name += u".plugin"_q;
+	}
+	return name;
+}
+
+[[nodiscard]] QString FormatFileSizeText(int64 bytes) {
+	if (bytes <= 0) {
+		return QString();
+	}
+	if (bytes < 1024) {
+		return u"%1 B"_q.arg(bytes);
+	}
+	if (bytes < 1024 * 1024) {
+		return u"%1 KB"_q.arg(bytes / 1024.0, 0, 'f', 1);
+	}
+	return u"%1 MB"_q.arg(bytes / (1024.0 * 1024.0), 0, 'f', 2);
+}
+
+[[nodiscard]] QString DecodeHtmlEntities(QString text) {
+	text.replace(u"&nbsp;"_q, u" "_q);
+	text.replace(u"&amp;"_q, u"&"_q);
+	text.replace(u"&lt;"_q, u"<"_q);
+	text.replace(u"&gt;"_q, u">"_q);
+	text.replace(u"&quot;"_q, u"\""_q);
+	text.replace(u"&#39;"_q, u"'"_q);
+	text.replace(u"&#039;"_q, u"'"_q);
+	text.replace(u"&apos;"_q, u"'"_q);
+
+	static const auto kHexEntity = QRegularExpression(u"&#x([0-9A-Fa-f]+);"_q);
+	auto hexMatch = kHexEntity.globalMatch(text);
+	QVector<std::pair<QString, QString>> replacements;
+	while (hexMatch.hasNext()) {
+		const auto m = hexMatch.next();
+		bool ok = false;
+		const auto code = m.captured(1).toUInt(&ok, 16);
+		if (ok && code > 0) {
+			const auto c32 = static_cast<char32_t>(code);
+			replacements.push_back({
+				m.captured(0),
+				(code > 0xFFFF)
+					? QString::fromUcs4(&c32, 1)
+					: QString(QChar(static_cast<ushort>(code))),
+			});
+		}
+	}
+	for (const auto &[from, to] : replacements) {
+		text.replace(from, to);
+	}
+
+	static const auto kDecEntity = QRegularExpression(u"&#([0-9]+);"_q);
+	auto decMatch = kDecEntity.globalMatch(text);
+	replacements.clear();
+	while (decMatch.hasNext()) {
+		const auto m = decMatch.next();
+		bool ok = false;
+		const auto code = m.captured(1).toUInt(&ok, 10);
+		if (ok && code > 0) {
+			const auto c32 = static_cast<char32_t>(code);
+			replacements.push_back({
+				m.captured(0),
+				(code > 0xFFFF)
+					? QString::fromUcs4(&c32, 1)
+					: QString(QChar(static_cast<ushort>(code))),
+			});
+		}
+	}
+	for (const auto &[from, to] : replacements) {
+		text.replace(from, to);
+	}
+	return text;
+}
+
+[[nodiscard]] QString HtmlToPlainText(QString html) {
+	static const auto kBrRe = QRegularExpression(
+		u"<br\\s*/?>|</p\\s*>|</div\\s*>"_q,
+		QRegularExpression::CaseInsensitiveOption);
+	html.replace(kBrRe, u"\n"_q);
+	static const auto kTagRe = QRegularExpression(u"<[^>]*>"_q);
+	html.remove(kTagRe);
+	html = DecodeHtmlEntities(std::move(html));
+	html.replace(u"\r\n"_q, u"\n"_q);
+	return html.trimmed();
+}
+
+[[nodiscard]] QString ExtractDivInnerHtml(
+		const QString &block,
+		const QString &classNeedle,
+		int fromPos = 0) {
+	const auto needlePos = block.indexOf(classNeedle, fromPos);
+	if (needlePos < 0) {
+		return QString();
+	}
+	const auto tagStart = block.lastIndexOf(u"<div"_q, needlePos, Qt::CaseInsensitive);
+	if (tagStart < 0) {
+		return QString();
+	}
+	const auto openEnd = block.indexOf(u'>', needlePos);
+	if (openEnd < 0) {
+		return QString();
+	}
+	auto depth = 1;
+	auto pos = openEnd + 1;
+	while (pos < block.size() && depth > 0) {
+		const auto nextOpen = block.indexOf(u"<div"_q, pos, Qt::CaseInsensitive);
+		const auto nextClose = block.indexOf(u"</div"_q, pos, Qt::CaseInsensitive);
+		if (nextClose < 0) {
+			break;
+		}
+		if (nextOpen >= 0 && nextOpen < nextClose) {
+			++depth;
+			pos = nextOpen + 4;
+		} else {
+			--depth;
+			if (depth == 0) {
+				return block.mid(openEnd + 1, nextClose - (openEnd + 1));
+			}
+			pos = nextClose + 5;
+		}
+	}
+	return QString();
+}
+
+[[nodiscard]] QStringList MapTokensToCategories(const QStringList &tokens) {
+	QStringList cats;
+	const auto addCat = [&](const QString &cat) {
+		if (!cats.contains(cat)) {
+			cats.push_back(cat);
+		}
+	};
+	for (const auto &raw : tokens) {
+		auto t = raw.trimmed().toLower();
+		if (t.startsWith(u'#')) {
+			t.remove(0, 1);
+		}
+		if (t.isEmpty()) {
+			continue;
+		}
+		if (t.contains(u"chat"_q) || t.contains(u"чат"_q)
+			|| t.contains(u"message"_q) || t.contains(u"сообщ"_q)) {
+			addCat(u"Chats"_q);
+		}
+		if (t.contains(u"tool"_q) || t.contains(u"util"_q)
+			|| t.contains(u"инструмент"_q) || t.contains(u"утилит"_q)) {
+			addCat(u"Tools"_q);
+		}
+		if (t.contains(u"media"_q) || t.contains(u"медиа"_q)
+			|| t.contains(u"audio"_q) || t.contains(u"video"_q)
+			|| t.contains(u"music"_q) || t.contains(u"sticker"_q)
+			|| t.contains(u"voice"_q) || t.contains(u"аудио"_q)
+			|| t.contains(u"видео"_q) || t.contains(u"стикер"_q)) {
+			addCat(u"Media"_q);
+		}
+		if (t.contains(u"appear"_q) || t.contains(u"design"_q)
+			|| t.contains(u"theme"_q) || t.contains(u"ui"_q)
+			|| t.contains(u"оформлен"_q) || t.contains(u"интерфейс"_q)
+			|| t.contains(u"темы"_q) || t.contains(u"вид"_q)) {
+			addCat(u"Appearance"_q);
+		}
+		if (t.contains(u"privac"_q) || t.contains(u"secur"_q)
+			|| t.contains(u"ghost"_q) || t.contains(u"приват"_q)
+			|| t.contains(u"безопас"_q) || t.contains(u"конфиденц"_q)) {
+			addCat(u"Privacy"_q);
+		}
+		if (t.contains(u"integrat"_q) || t.contains(u"api"_q)
+			|| t.contains(u"ai"_q) || t.contains(u"translate"_q)
+			|| t.contains(u"интеграц"_q) || t.contains(u"сервис"_q)
+			|| t.contains(u"нейросет"_q)) {
+			addCat(u"Integrations"_q);
+		}
+		if (t.contains(u"fun"_q) || t.contains(u"game"_q)
+			|| t.contains(u"entertain"_q) || t.contains(u"развлеч"_q)
+			|| t.contains(u"фан"_q) || t.contains(u"юмор"_q)
+			|| t.contains(u"игр"_q)) {
+			addCat(u"Fun"_q);
+		}
+	}
+	return cats;
+}
+
+struct MarketplacePluginEntry {
+	int32 msgId = 0;
+	QString filename;
+	QString extension;
+	QString sizeText;
+	int64 sizeBytes = 0;
+	QString titleEn;
+	QString titleRu;
+	QString authorEn;
+	QString authorRu;
+	QString descEn;
+	QString descRu;
+	QString rawText;
+	QStringList tags;
+	QStringList categories;
+	DocumentData *document = nullptr;
+	bool fromWeb = false;
+	bool fromMtproto = false;
+
+	[[nodiscard]] QString displayTitle() const {
+		const auto preferRu = (Spark::CurrentUiLang() == UiLang::Ru);
+		const auto primary = preferRu ? titleRu : titleEn;
+		const auto secondary = preferRu ? titleEn : titleRu;
+		if (!primary.isEmpty()) {
+			return primary;
+		}
+		if (!secondary.isEmpty()) {
+			return secondary;
+		}
+		const auto base = QFileInfo(filename).completeBaseName();
+		return base.isEmpty() ? filename : base;
+	}
+
+	[[nodiscard]] QString displayAuthor() const {
+		const auto preferRu = (Spark::CurrentUiLang() == UiLang::Ru);
+		const auto primary = preferRu ? authorRu : authorEn;
+		const auto secondary = preferRu ? authorEn : authorRu;
+		return !primary.isEmpty() ? primary : secondary;
+	}
+
+	[[nodiscard]] QString displayDescription() const {
+		const auto preferRu = (Spark::CurrentUiLang() == UiLang::Ru);
+		const auto primary = preferRu ? descRu : descEn;
+		const auto secondary = preferRu ? descEn : descRu;
+		if (!primary.isEmpty()) {
+			return primary;
+		}
+		if (!secondary.isEmpty()) {
+			return secondary;
+		}
+		return rawText;
+	}
+};
+
+void ParseBilingualMarketplaceText(
+		const QString &plainText,
+		MarketplacePluginEntry &entry) {
+	entry.rawText = plainText.trimmed();
+	if (entry.rawText.isEmpty()) {
+		return;
+	}
+
+	static const auto kHashtagRe = QRegularExpression(
+		u"#([A-Za-z0-9_\\p{Cyrillic}]+)"_q);
+	auto tagIt = kHashtagRe.globalMatch(entry.rawText);
+	QStringList categoryTokens;
+	while (tagIt.hasNext()) {
+		const auto tag = u"#"_q + tagIt.next().captured(1);
+		if (!entry.tags.contains(tag, Qt::CaseInsensitive)) {
+			entry.tags.push_back(tag);
+		}
+		categoryTokens.push_back(tag);
+	}
+
+	enum class Section {
+		None,
+		Ru,
+		En,
+	};
+	enum class ActiveField {
+		None,
+		Title,
+		Author,
+		Desc,
+		Categories,
+		Other,
+	};
+
+	auto section = Section::None;
+	auto activeField = ActiveField::None;
+
+	const auto lines = entry.rawText.split(u'\n');
+	for (const auto &rawLine : lines) {
+		auto line = rawLine.trimmed();
+		if (line.isEmpty()) {
+			if (activeField == ActiveField::Desc) {
+				auto &target = (section == Section::Ru)
+					? entry.descRu
+					: entry.descEn;
+				if (!target.isEmpty() && !target.endsWith(u'\n')) {
+					target += u'\n';
+				}
+			}
+			continue;
+		}
+
+		// Detect explicit [RU] / [EN] section markers.
+		if (line.contains(u"[RU]"_q, Qt::CaseInsensitive)
+			|| line.contains(u"🇷🇺"_q)
+			|| line.compare(u"RU:"_q, Qt::CaseInsensitive) == 0) {
+			section = Section::Ru;
+			activeField = ActiveField::None;
+			const auto idx = line.indexOf(u"RU"_q, 0, Qt::CaseInsensitive);
+			if (idx >= 0) {
+				const auto colon = line.indexOf(u':', idx);
+				line = (colon >= 0) ? line.mid(colon + 1).trimmed() : QString();
+			} else {
+				line.clear();
+			}
+			if (line.isEmpty()) {
+				continue;
+			}
+		} else if (line.contains(u"[EN]"_q, Qt::CaseInsensitive)
+			|| line.contains(u"🇺🇸"_q)
+			|| line.contains(u"🇬🇧"_q)
+			|| line.compare(u"EN:"_q, Qt::CaseInsensitive) == 0) {
+			section = Section::En;
+			activeField = ActiveField::None;
+			const auto idx = line.indexOf(u"EN"_q, 0, Qt::CaseInsensitive);
+			if (idx >= 0) {
+				const auto colon = line.indexOf(u':', idx);
+				line = (colon >= 0) ? line.mid(colon + 1).trimmed() : QString();
+			} else {
+				line.clear();
+			}
+			if (line.isEmpty()) {
+				continue;
+			}
+		}
+
+		const auto matchPrefix = [&](std::initializer_list<const char *> keys, QString &outVal) {
+			for (const auto *k : keys) {
+				const auto prefix = QString::fromUtf8(k);
+				if (line.startsWith(prefix, Qt::CaseInsensitive)) {
+					outVal = line.mid(prefix.size()).trimmed();
+					return true;
+				}
+			}
+			return false;
+		};
+
+		QString val;
+		if (matchPrefix({ "Название:" }, val)) {
+			section = Section::Ru;
+			entry.titleRu = val;
+			activeField = ActiveField::Title;
+		} else if (matchPrefix({ "Автор:" }, val)) {
+			section = Section::Ru;
+			entry.authorRu = val;
+			activeField = ActiveField::Author;
+		} else if (matchPrefix({ "Описание:" }, val)) {
+			section = Section::Ru;
+			entry.descRu = val;
+			activeField = ActiveField::Desc;
+		} else if (matchPrefix({ "Категории:", "Категория:" }, val)) {
+			section = Section::Ru;
+			activeField = ActiveField::Categories;
+			for (const auto &tok : val.split(QRegularExpression(u"[,;/\\s]+"_q), Qt::SkipEmptyParts)) {
+				categoryTokens.push_back(tok);
+			}
+		} else if (matchPrefix({ "Title:", "Name:" }, val)) {
+			section = Section::En;
+			entry.titleEn = val;
+			activeField = ActiveField::Title;
+		} else if (matchPrefix({ "Author:", "Developer:", "Dev:" }, val)) {
+			section = Section::En;
+			entry.authorEn = val;
+			activeField = ActiveField::Author;
+		} else if (matchPrefix({ "Description:", "Desc:" }, val)) {
+			section = Section::En;
+			entry.descEn = val;
+			activeField = ActiveField::Desc;
+		} else if (matchPrefix({ "Categories:", "Category:", "Tags:" }, val)) {
+			section = Section::En;
+			activeField = ActiveField::Categories;
+			for (const auto &tok : val.split(QRegularExpression(u"[,;/\\s]+"_q), Qt::SkipEmptyParts)) {
+				categoryTokens.push_back(tok);
+			}
+		} else if (matchPrefix({ "Версия:", "Version:", "Требования:", "Requirements:", "SDK:", "Min version:" }, val)) {
+			activeField = ActiveField::Other;
+		} else if (line.startsWith(u'#')) {
+			activeField = ActiveField::Categories;
+		} else if (activeField == ActiveField::Desc) {
+			auto &target = (section == Section::Ru) ? entry.descRu : entry.descEn;
+			if (!target.isEmpty() && !target.endsWith(u'\n')) {
+				target += u'\n';
+			}
+			target += line;
+		}
+	}
+
+	entry.descRu = entry.descRu.trimmed();
+	entry.descEn = entry.descEn.trimmed();
+	entry.categories = MapTokensToCategories(categoryTokens);
+}
+
+struct WebCatalogPageResult {
+	QVector<MarketplacePluginEntry> entries;
+	int32 oldestMsgId = 0;
+};
+
+[[nodiscard]] WebCatalogPageResult ParseWebCatalogHtml(const QString &html) {
+	WebCatalogPageResult parsed;
+	static const auto kPostRe = QRegularExpression(
+		u"data-post=\"exteraPluginsSup/(\\d+)\""_q,
+		QRegularExpression::CaseInsensitiveOption);
+
+	struct PostSpan {
+		int32 msgId = 0;
+		qsizetype pos = 0;
+	};
+	QVector<PostSpan> posts;
+	auto postIt = kPostRe.globalMatch(html);
+	while (postIt.hasNext()) {
+		const auto m = postIt.next();
+		bool ok = false;
+		const auto id = m.captured(1).toInt(&ok);
+		if (ok && id > 0) {
+			posts.push_back({ id, m.capturedStart() });
+			if (parsed.oldestMsgId == 0 || id < parsed.oldestMsgId) {
+				parsed.oldestMsgId = id;
+			}
+		}
+	}
+
+	static const auto kDocTitleRe = QRegularExpression(
+		u"class=\"tgme_widget_message_document_title[^\"]*\"[^>]*>(.*?)</div"_q,
+		QRegularExpression::CaseInsensitiveOption | QRegularExpression::DotMatchesEverythingOption);
+	static const auto kDocExtraRe = QRegularExpression(
+		u"class=\"tgme_widget_message_document_extra[^\"]*\"[^>]*>(.*?)</div"_q,
+		QRegularExpression::CaseInsensitiveOption | QRegularExpression::DotMatchesEverythingOption);
+
+	for (qsizetype i = 0; i < posts.size(); ++i) {
+		const auto startPos = posts[i].pos;
+		const auto endPos = (i + 1 < posts.size())
+			? posts[i + 1].pos
+			: html.size();
+		const auto block = html.mid(startPos, endPos - startPos);
+
+		auto titleMatches = kDocTitleRe.globalMatch(block);
+		QString chosenFilename;
+		qsizetype chosenDocPos = -1;
+		while (titleMatches.hasNext()) {
+			const auto tm = titleMatches.next();
+			const auto candidate = HtmlToPlainText(tm.captured(1)).trimmed();
+			if (IsSupportedPluginExtension(candidate)) {
+				chosenFilename = candidate;
+				chosenDocPos = tm.capturedEnd();
+				break;
+			}
+		}
+		if (chosenFilename.isEmpty()) {
+			continue;
+		}
+
+		MarketplacePluginEntry entry;
+		entry.msgId = posts[i].msgId;
+		entry.filename = SafePluginFilename(chosenFilename, entry.msgId);
+		entry.extension = PluginExtensionBadge(entry.filename);
+		entry.fromWeb = true;
+
+		const auto extraMatch = kDocExtraRe.match(block, std::max<qsizetype>(0, chosenDocPos));
+		if (extraMatch.hasMatch()) {
+			entry.sizeText = HtmlToPlainText(extraMatch.captured(1)).trimmed();
+		}
+
+		const auto msgTextHtml = ExtractDivInnerHtml(
+			block,
+			u"tgme_widget_message_text"_q);
+		if (!msgTextHtml.isEmpty()) {
+			ParseBilingualMarketplaceText(HtmlToPlainText(msgTextHtml), entry);
+		}
+
+		parsed.entries.push_back(std::move(entry));
+	}
+
+	return parsed;
+}
+
+struct MarketplaceState {
+	Main::Session *session = nullptr;
+	base::weak_ptr<Main::Session> weakSession;
+	ChannelData *channel = nullptr;
+	bool resolvingChannel = false;
+	std::vector<Fn<void(ChannelData *)>> resolveWaiters;
+
+	QNetworkAccessManager *network = nullptr;
+	::Ui::GenericBox *box = nullptr;
+	::Ui::InputField *searchField = nullptr;
+	::Ui::VerticalLayout *listLayout = nullptr;
+	::Ui::SettingsButton *categoryButton = nullptr;
+	rpl::variable<QString> statusText;
+	rpl::variable<QString> categoryLabel;
+	QString currentCategory = u"All"_q;
+
+	std::map<int32, MarketplacePluginEntry, std::greater<int32>> entriesByMsgId;
+	QSet<int32> downloadingMsgIds;
+	int32 oldestMsgId = 0;
+	bool loadingWeb = false;
+	bool loadingMtproto = false;
+	bool hasMore = true;
+	Fn<void()> onPluginInstalled;
+
+	Fn<void()> rebuildList;
+	Fn<void(int32)> fetchWebPage;
+	Fn<void(int32)> fetchMtprotoHistory;
+	Fn<void(MarketplacePluginEntry)> downloadAndInstall;
+};
+
+void MergeMarketplaceEntry(
+		std::map<int32, MarketplacePluginEntry, std::greater<int32>> &map,
+		MarketplacePluginEntry incoming) {
+	auto it = map.find(incoming.msgId);
+	if (it == map.end()) {
+		map.emplace(incoming.msgId, std::move(incoming));
+		return;
+	}
+	auto &existing = it->second;
+	if (incoming.document) {
+		existing.document = incoming.document;
+	}
+	if (incoming.sizeBytes > 0 && existing.sizeBytes <= 0) {
+		existing.sizeBytes = incoming.sizeBytes;
+	}
+	if (!incoming.sizeText.isEmpty() && existing.sizeText.isEmpty()) {
+		existing.sizeText = incoming.sizeText;
+	}
+	if (!incoming.filename.isEmpty() && existing.filename.isEmpty()) {
+		existing.filename = incoming.filename;
+		existing.extension = incoming.extension;
+	}
+	if (existing.rawText.isEmpty() && !incoming.rawText.isEmpty()) {
+		existing.rawText = incoming.rawText;
+		existing.titleEn = incoming.titleEn;
+		existing.titleRu = incoming.titleRu;
+		existing.authorEn = incoming.authorEn;
+		existing.authorRu = incoming.authorRu;
+		existing.descEn = incoming.descEn;
+		existing.descRu = incoming.descRu;
+		existing.tags = incoming.tags;
+		existing.categories = incoming.categories;
+	} else {
+		if (existing.titleEn.isEmpty()) existing.titleEn = incoming.titleEn;
+		if (existing.titleRu.isEmpty()) existing.titleRu = incoming.titleRu;
+		if (existing.authorEn.isEmpty()) existing.authorEn = incoming.authorEn;
+		if (existing.authorRu.isEmpty()) existing.authorRu = incoming.authorRu;
+		if (existing.descEn.isEmpty()) existing.descEn = incoming.descEn;
+		if (existing.descRu.isEmpty()) existing.descRu = incoming.descRu;
+		for (const auto &t : incoming.tags) {
+			if (!existing.tags.contains(t, Qt::CaseInsensitive)) {
+				existing.tags.push_back(t);
+			}
+		}
+		for (const auto &c : incoming.categories) {
+			if (!existing.categories.contains(c)) {
+				existing.categories.push_back(c);
+			}
+		}
+	}
+	existing.fromWeb = existing.fromWeb || incoming.fromWeb;
+	existing.fromMtproto = existing.fromMtproto || incoming.fromMtproto;
+}
+
+void ShowPluginMarketplaceBoxImpl(
+		Window::SessionController *controller,
+		QWidget *parent,
+		Fn<void()> onPluginInstalled) {
+	if (SparkSettings::streamerMode()) {
+		return;
+	}
+	controller = ResolveSessionController(controller, parent);
+	Main::Session * const session = ResolveActiveSession(controller);
+
+	auto box = Box([=](not_null<::Ui::GenericBox*> box) {
+		box->setTitle(Spark::TrValue(
+			"Plugin Marketplace (@exteraPluginsSup)",
+			"Магазин плагинов (@exteraPluginsSup)",
+			"Plugin-Store (@exteraPluginsSup)"));
+		box->setWidth(st::boxWideWidth);
+		box->setMaxHeight(st::boxMaxListHeight);
+
+		box->addButton(
+			Spark::TrValue("Close", "Закрыть", "Schließen"),
+			[=] { box->closeBox(); });
+
+		const auto state = box->lifetime().make_state<MarketplaceState>();
+		state->box = box.get();
+		state->session = session;
+		state->weakSession = session ? base::make_weak(session) : base::weak_ptr<Main::Session>{};
+		state->network = new QNetworkAccessManager(box.get());
+		state->onPluginInstalled = std::move(onPluginInstalled);
+		state->categoryLabel = MarketplaceCategoryLabel(state->currentCategory);
+		state->statusText = Spark::Tr(
+			"Loading catalog from @exteraPluginsSup…",
+			"Загрузка каталога из @exteraPluginsSup…",
+			"Katalog von @exteraPluginsSup wird geladen…");
+
+		const auto weakBox = base::make_weak(box.get());
+
+		const auto layout = box->verticalLayout();
+		::Ui::AddSkip(layout);
+
+		state->searchField = box->addRow(
+			object_ptr<::Ui::InputField>(
+				box,
+				st::defaultInputField,
+				::Ui::InputField::Mode::SingleLine,
+				Spark::TrValue(
+					"Search plugins by name, author, tag…",
+					"Поиск по названию, автору, тегу…",
+					"Plugins nach Name, Autor, Tag suchen…")),
+			st::boxRowPadding);
+		box->setFocusCallback([=] {
+			if (state->searchField) {
+				state->searchField->setFocusFast();
+			}
+		});
+
+		::Ui::AddSkip(layout);
+		state->categoryButton = ::Settings::AddButtonWithLabel(
+			layout,
+			Spark::TrValue(
+				"Category",
+				"Категория",
+				"Kategorie"),
+			state->categoryLabel.value(),
+			st::settingsButton,
+			{ &st::menuIconSelect });
+
+		layout->add(
+			object_ptr<::Ui::FlatLabel>(
+				layout,
+				state->statusText.value(),
+				st::settingsExperimentalAbout),
+			st::settingsExperimentalAboutPadding);
+
+		::Ui::AddDivider(layout);
+		state->listLayout = layout->add(object_ptr<::Ui::VerticalLayout>(layout));
+		::Ui::AddSkip(layout);
+
+		box->lifetime().add([state] {
+			state->rebuildList = nullptr;
+			state->fetchWebPage = nullptr;
+			state->fetchMtprotoHistory = nullptr;
+			state->downloadAndInstall = nullptr;
+			state->onPluginInstalled = nullptr;
+			state->resolveWaiters.clear();
+		});
+
+		const auto resolveChannel = [=](Fn<void(ChannelData *)> done) {
+			if (!state->weakSession || !state->session) {
+				done(nullptr);
+				return;
+			}
+			if (state->channel) {
+				done(state->channel);
+				return;
+			}
+			if (const auto peer = state->session->data().peerByUsername(
+					u"exteraPluginsSup"_q)) {
+				if (const auto ch = peer->asChannel()) {
+					state->channel = ch;
+					done(ch);
+					return;
+				}
+			}
+			state->resolveWaiters.push_back(std::move(done));
+			if (state->resolvingChannel) {
+				return;
+			}
+			state->resolvingChannel = true;
+			state->session->api().request(MTPcontacts_ResolveUsername(
+				MTP_flags(0),
+				MTP_string(kMarketplaceChannelUsername),
+				MTP_string()
+			)).done([=](const MTPcontacts_ResolvedPeer &result) {
+				if (!weakBox) {
+					return;
+				}
+				state->resolvingChannel = false;
+				ChannelData *resolved = nullptr;
+				if (state->weakSession && state->session) {
+					result.match([&](const MTPDcontacts_resolvedPeer &data) {
+						state->session->data().processUsers(data.vusers());
+						state->session->data().processChats(data.vchats());
+						if (const auto peerId = peerFromMTP(data.vpeer())) {
+							if (const auto ch = state->session->data().peer(peerId)->asChannel()) {
+								resolved = ch;
+							}
+						}
+					});
+				}
+				state->channel = resolved;
+				auto waiters = std::move(state->resolveWaiters);
+				state->resolveWaiters.clear();
+				for (auto &w : waiters) {
+					if (w) {
+						w(resolved);
+					}
+				}
+			}).fail([=](const MTP::Error &) {
+				if (!weakBox) {
+					return;
+				}
+				state->resolvingChannel = false;
+				auto waiters = std::move(state->resolveWaiters);
+				state->resolveWaiters.clear();
+				for (auto &w : waiters) {
+					if (w) {
+						w(nullptr);
+					}
+				}
+			}).send();
+		};
+
+		const auto updateStatusSummary = [=](int shownCount) {
+			const auto total = int(state->entriesByMsgId.size());
+			if (state->loadingWeb && total == 0) {
+				state->statusText = Spark::Tr(
+					"Fetching @exteraPluginsSup catalog…",
+					"Загрузка каталога @exteraPluginsSup…",
+					"@exteraPluginsSup-Katalog wird geladen…");
+				return;
+			}
+			if (total == 0) {
+				state->statusText = Spark::Tr(
+					"No plugins loaded yet.",
+					"Плагины ещё не загружены.",
+					"Noch keine Plugins geladen.");
+				return;
+			}
+			if (state->loadingWeb || state->loadingMtproto) {
+				state->statusText = Spark::Tr(
+					"Showing %1 of %2 plugins · Syncing…",
+					"Показано %1 из %2 плагинов · Синхронизация…",
+					"%1 von %2 Plugins angezeigt · Synchronisierung…")
+					.arg(shownCount)
+					.arg(total);
+			} else {
+				state->statusText = Spark::Tr(
+					"Showing %1 of %2 plugins from @exteraPluginsSup",
+					"Показано %1 из %2 плагинов из @exteraPluginsSup",
+					"%1 von %2 Plugins aus @exteraPluginsSup angezeigt")
+					.arg(shownCount)
+					.arg(total);
+			}
+		};
+
+		state->downloadAndInstall = [=](MarketplacePluginEntry entry) {
+			if (!state->weakSession || !state->session) {
+				box->showToast(Spark::Tr(
+					"Please sign in to your Telegram account to download plugin files from @exteraPluginsSup.",
+					"Войдите в аккаунт Telegram, чтобы скачивать файлы плагинов из @exteraPluginsSup.",
+					"Bitte melde dich bei deinem Telegram-Konto an, um Plugin-Dateien von @exteraPluginsSup herunterzuladen."));
+				return;
+			}
+			if (state->downloadingMsgIds.contains(entry.msgId)) {
+				return;
+			}
+			state->downloadingMsgIds.insert(entry.msgId);
+			const auto safeName = SafePluginFilename(entry.filename, entry.msgId);
+			box->showToast(Spark::Tr(
+				"Downloading %1…",
+				"Загрузка %1…",
+				"%1 wird heruntergeladen…").arg(safeName));
+			state->statusText = Spark::Tr(
+				"Downloading %1…",
+				"Загрузка %1…",
+				"%1 wird heruntergeladen…").arg(safeName);
+			if (state->rebuildList) {
+				state->rebuildList();
+			}
+
+			const auto finishFailure = [=](const QString &errMsg) {
+				if (!weakBox) {
+					return;
+				}
+				state->downloadingMsgIds.remove(entry.msgId);
+				state->statusText = errMsg;
+				box->showToast(errMsg);
+				if (state->rebuildList) {
+					state->rebuildList();
+				}
+			};
+
+			const auto startDocumentDownload = [=](
+					not_null<ChannelData*> channel,
+					not_null<DocumentData*> doc) {
+				const auto finalName = SafePluginFilename(
+					IsSupportedPluginExtension(doc->filename())
+						? doc->filename()
+						: safeName,
+					entry.msgId);
+				const auto pluginsDir = SparkSettings::pluginsDir();
+				QDir().mkpath(pluginsDir);
+				const auto targetFilePath = QDir(pluginsDir).filePath(finalName);
+				if (QFile::exists(targetFilePath)) {
+					QFile::remove(targetFilePath);
+				}
+
+				const auto mediaView = doc->createMediaView();
+				const auto completedFlag = std::make_shared<bool>(false);
+				const auto dlLifetime = std::make_shared<rpl::lifetime>();
+
+				const auto handleComplete = [=] {
+					if (*completedFlag || !weakBox) {
+						return;
+					}
+					const auto fileReady = QFileInfo::exists(targetFilePath)
+						&& QFileInfo(targetFilePath).size() > 0;
+					if (!fileReady && mediaView && mediaView->loaded(true) && !mediaView->bytes().isEmpty()) {
+						QFile out(targetFilePath);
+						if (out.open(QIODevice::WriteOnly)) {
+							out.write(mediaView->bytes());
+							out.flush();
+							out.close();
+						}
+					}
+					const auto existsNow = QFileInfo::exists(targetFilePath)
+						&& QFileInfo(targetFilePath).size() > 0;
+					if (doc->loading() && !existsNow) {
+						return;
+					}
+					*completedFlag = true;
+					dlLifetime->destroy();
+					state->downloadingMsgIds.remove(entry.msgId);
+
+					if (!existsNow || doc->status == FileDownloadFailed) {
+						finishFailure(Spark::Tr(
+							"Failed to download %1 from Telegram.",
+							"Не удалось скачать %1 из Telegram.",
+							"%1 konnte nicht von Telegram heruntergeladen werden.")
+							.arg(finalName));
+						return;
+					}
+
+					if (state->rebuildList) {
+						state->rebuildList();
+					}
+					box->showToast(Spark::Tr(
+						"Downloaded %1. Inspecting plugin…",
+						"Скачан %1. Проверка плагина…",
+						"%1 heruntergeladen. Plugin wird geprüft…").arg(finalName));
+
+					const auto proceedDiscover = [=] {
+						crl::async([weakBox, targetFilePath, finalName, state] {
+							auto discovered = Plugins::PythonEngine::instance().discoverPlugins();
+							std::optional<PluginMeta> matched;
+							const auto targetCanonical = QFileInfo(targetFilePath).canonicalFilePath();
+							for (const auto &m : discovered) {
+								if (QFileInfo(m.filePath).canonicalFilePath() == targetCanonical
+									|| QFileInfo(m.filePath).fileName() == finalName) {
+									matched = m;
+									break;
+								}
+							}
+							if (!matched) {
+								matched = Plugins::PythonEngine::instance().classify(targetFilePath);
+							}
+							crl::on_main(weakBox, [weakBox, meta = *matched, finalName, state] {
+								if (!weakBox) {
+									return;
+								}
+								if (state->onPluginInstalled) {
+									state->onPluginInstalled();
+								}
+								if (state->rebuildList) {
+									state->rebuildList();
+								}
+								if (!meta.enabled()) {
+									const auto reason = meta.rejectionReason.isEmpty()
+										? Spark::Tr(
+											"This file format or plugin cannot be activated on Spark Desktop.",
+											"Этот формат файла или плагин нельзя активировать в Spark Desktop.",
+											"Dieses Dateiformat oder Plugin kann in Spark Desktop nicht aktiviert werden.")
+										: meta.rejectionReason;
+									weakBox->getDelegate()->show(::Ui::MakeInformBox(
+										Spark::Tr(
+											"Saved \"%1\" to your plugins folder.\n\n%2",
+											"Файл «%1» сохранён в папку плагинов.\n\n%2",
+											"„%1“ im Plugin-Ordner gespeichert.\n\n%2")
+											.arg(finalName, reason)));
+									return;
+								}
+								if (!state->weakSession || !state->session) {
+									return;
+								}
+								const auto accountId = static_cast<AccountId>(
+									state->session->userId().bare);
+								PromptTrustAndEnablePlugin(
+									weakBox.get(),
+									meta,
+									accountId,
+									[state](const QString &msg) {
+										state->statusText = msg;
+									},
+									[state](bool) {
+										if (state->onPluginInstalled) {
+											state->onPluginInstalled();
+										}
+										if (state->rebuildList) {
+											state->rebuildList();
+										}
+									});
+							});
+						});
+					};
+
+					if (!Plugins::PythonEngine::instance().running()) {
+						Plugins::PythonEngine::instance().requestStart([weakBox, proceedDiscover](bool ok) {
+							if (!weakBox) {
+								return;
+							}
+							if (ok) {
+								proceedDiscover();
+							} else {
+								weakBox->showToast(Spark::Tr(
+									"Saved plugin file, but portable Python runtime is unavailable.",
+									"Файл плагина сохранён, но портативная среда Python недоступна.",
+									"Plugin-Datei gespeichert, aber portables Python ist nicht verfügbar."));
+							}
+						});
+					} else {
+						proceedDiscover();
+					}
+				};
+
+				doc->save(
+					FullMsgId(channel->id, MsgId(entry.msgId)),
+					targetFilePath);
+
+				if (!doc->loading()) {
+					handleComplete();
+					return;
+				}
+
+				if (state->weakSession && state->session) {
+					state->session->downloaderTaskFinished(
+					) | rpl::on_next([=] {
+						handleComplete();
+					}, *dlLifetime);
+					// Also keep dlLifetime tied to box lifetime so it cancels on box close.
+					box->lifetime().add([dlLifetime] {
+						dlLifetime->destroy();
+					});
+				}
+			};
+
+			resolveChannel([=](ChannelData *channel) {
+				if (!weakBox) {
+					return;
+				}
+				if (!channel || !state->weakSession || !state->session) {
+					finishFailure(Spark::Tr(
+						"Could not resolve @exteraPluginsSup channel.",
+						"Не удалось найти канал @exteraPluginsSup.",
+						"Kanal @exteraPluginsSup konnte nicht aufgelöst werden."));
+					return;
+				}
+				state->session->api().request(MTPchannels_GetMessages(
+					channel->inputChannel(),
+					MTP_vector<MTPInputMessage>(
+						1,
+						MTP_inputMessageID(MTP_int(entry.msgId)))
+				)).done([=](const MTPmessages_Messages &result) {
+					if (!weakBox) {
+						return;
+					}
+					if (!state->weakSession || !state->session) {
+						finishFailure(Spark::Tr(
+							"Session detached during download.",
+							"Сессия была завершена во время загрузки.",
+							"Sitzung während des Downloads getrennt."));
+						return;
+					}
+					DocumentData *foundDoc = nullptr;
+					result.match([&](const MTPDmessages_messagesNotModified &) {
+					}, [&](const auto &data) {
+						state->session->data().processUsers(data.vusers());
+						state->session->data().processChats(data.vchats());
+						for (const auto &msg : data.vmessages().v) {
+							msg.match([&](const MTPDmessage &m) {
+								if (int32(m.vid().v) != entry.msgId) {
+									return;
+								}
+								if (const auto media = m.vmedia()) {
+									media->match([&](const MTPDmessageMediaDocument &dm) {
+										if (const auto docTl = dm.vdocument()) {
+											foundDoc = state->session->data().processDocument(
+												*docTl,
+												dm.valt_documents()).get();
+										}
+									}, [](const auto &) {});
+								}
+							}, [](const auto &) {});
+						}
+					});
+					if (!foundDoc) {
+						foundDoc = entry.document;
+					}
+					if (!foundDoc) {
+						finishFailure(Spark::Tr(
+							"Plugin file not found in @exteraPluginsSup message #%1.",
+							"Файл плагина не найден в сообщении #%1 канала @exteraPluginsSup.",
+							"Plugin-Datei in @exteraPluginsSup-Nachricht #%1 nicht gefunden.")
+							.arg(entry.msgId));
+						return;
+					}
+					startDocumentDownload(channel, foundDoc);
+				}).fail([=](const MTP::Error &) {
+					finishFailure(Spark::Tr(
+						"Failed to fetch message #%1 from @exteraPluginsSup.",
+						"Не удалось получить сообщение #%1 из @exteraPluginsSup.",
+						"Nachricht #%1 von @exteraPluginsSup konnte nicht abgerufen werden.")
+						.arg(entry.msgId));
+				}).send();
+			});
+		};
+
+		state->rebuildList = [=] {
+			if (!state->listLayout) {
+				return;
+			}
+			state->listLayout->clear();
+
+			const auto query = state->searchField
+				? state->searchField->getLastText().trimmed().toLower()
+				: QString();
+			const auto pluginsDir = SparkSettings::pluginsDir();
+
+			std::vector<MarketplacePluginEntry> filtered;
+			filtered.reserve(state->entriesByMsgId.size());
+			for (const auto &[id, entry] : state->entriesByMsgId) {
+				Q_UNUSED(id);
+				if (state->currentCategory != u"All"_q
+					&& !entry.categories.contains(state->currentCategory)) {
+					continue;
+				}
+				if (!query.isEmpty()) {
+					const auto haystack = (
+						entry.displayTitle() + u'\n'
+						+ entry.titleEn + u'\n'
+						+ entry.titleRu + u'\n'
+						+ entry.authorEn + u'\n'
+						+ entry.authorRu + u'\n'
+						+ entry.filename + u'\n'
+						+ entry.descEn + u'\n'
+						+ entry.descRu + u'\n'
+						+ entry.tags.join(u' ')
+					).toLower();
+					if (!haystack.contains(query)) {
+						continue;
+					}
+				}
+				filtered.push_back(entry);
+			}
+
+			updateStatusSummary(int(filtered.size()));
+
+			if (filtered.empty()) {
+				const auto emptyText = (state->loadingWeb && state->entriesByMsgId.empty())
+					? Spark::Tr(
+						"Loading plugins from @exteraPluginsSup…",
+						"Загрузка плагинов из @exteraPluginsSup…",
+						"Plugins von @exteraPluginsSup werden geladen…")
+					: Spark::Tr(
+						"No matching plugins found.",
+						"Подходящие плагины не найдены.",
+						"Keine passenden Plugins gefunden.");
+				state->listLayout->add(
+					object_ptr<::Ui::FlatLabel>(
+						state->listLayout,
+						emptyText,
+						st::settingsSearchNoResults),
+					st::settingsSearchNoResultsPadding);
+			} else {
+				for (const auto &entry : filtered) {
+					const auto safeName = SafePluginFilename(entry.filename, entry.msgId);
+					const auto isInstalled = QFileInfo::exists(
+						QDir(pluginsDir).filePath(safeName));
+					const auto isDownloading = state->downloadingMsgIds.contains(entry.msgId);
+
+					auto headerTitle = u"%1  [%2]"_q.arg(
+						entry.displayTitle(),
+						entry.extension);
+					const auto author = entry.displayAuthor();
+					auto metaLine = safeName;
+					if (!author.isEmpty()) {
+						metaLine += Spark::Tr(
+							" · by %1",
+							" · автор: %1",
+							" · von %1").arg(author);
+					}
+					if (!entry.sizeText.isEmpty()) {
+						metaLine += u" · %1"_q.arg(entry.sizeText);
+					}
+					if (isInstalled) {
+						metaLine += u" · "_q + Spark::Tr(
+							"Installed ✓",
+							"Установлен ✓",
+							"Installiert ✓");
+					}
+
+					const auto titleLabel = state->listLayout->add(
+						object_ptr<::Ui::FlatLabel>(
+							state->listLayout,
+							headerTitle,
+							st::settingsExperimentalTitle),
+						st::settingsExperimentalTitlePadding);
+					titleLabel->setSelectable(true);
+
+					auto descBody = metaLine;
+					const auto desc = entry.displayDescription().trimmed();
+					if (!desc.isEmpty()) {
+						descBody += u"\n%1"_q.arg(desc);
+					}
+					if (!entry.tags.isEmpty()) {
+						descBody += u"\n%1"_q.arg(entry.tags.join(u" "_q));
+					}
+					const auto descLabel = state->listLayout->add(
+						object_ptr<::Ui::FlatLabel>(
+							state->listLayout,
+							descBody,
+							st::boxDividerLabel),
+						st::boxRowPadding);
+					descLabel->setSelectable(true);
+
+					const auto actionText = isDownloading
+						? Spark::Tr(
+							"Downloading…",
+							"Загрузка…",
+							"Wird heruntergeladen…")
+						: isInstalled
+						? Spark::Tr(
+							"Installed ✓",
+							"Установлен ✓",
+							"Installiert ✓")
+						: Spark::Tr(
+							"Download & Install",
+							"Скачать и установить",
+							"Herunterladen & installieren");
+					const auto rightText = isDownloading
+						? safeName
+						: isInstalled
+						? Spark::Tr("Reinstall", "Переустановить", "Neu installieren")
+						: entry.sizeText;
+
+					const auto actionBtn = ::Settings::AddButtonWithLabel(
+						state->listLayout,
+						rpl::single(actionText),
+						rpl::single(rightText),
+						isInstalled ? st::settingsButton : st::settingsButtonLight,
+						{ isInstalled ? &st::menuIconMarkRead : &st::menuIconDownload });
+					actionBtn->setClickedCallback([=] {
+						crl::on_main(weakBox, [state, entry] {
+							if (state->downloadAndInstall) {
+								state->downloadAndInstall(entry);
+							}
+						});
+					});
+
+					actionBtn->events(
+					) | rpl::on_next([=](not_null<QEvent*> e) {
+						if (e->type() != QEvent::ContextMenu) {
+							return;
+						}
+						const auto ce = static_cast<QContextMenuEvent*>(e.get());
+						e->accept();
+						const auto menu = new ::Ui::PopupMenu(
+							box.get(),
+							st::popupMenuWithIcons);
+						menu->deleteOnHide(true);
+						menu->addAction(
+							isInstalled
+								? Spark::Tr("Reinstall Plugin", "Переустановить плагин", "Plugin neu installieren")
+								: Spark::Tr("Download & Install", "Скачать и установить", "Herunterladen & installieren"),
+							[=] {
+								if (state->downloadAndInstall) {
+									state->downloadAndInstall(entry);
+								}
+							},
+							&st::menuIconDownload);
+						menu->addAction(
+							Spark::Tr("Copy Post Link", "Копировать ссылку на пост", "Beitragslink kopieren"),
+							[=] {
+								const auto link = u"https://t.me/exteraPluginsSup/%1"_q.arg(entry.msgId);
+								QGuiApplication::clipboard()->setText(link);
+								box->showToast(Spark::Tr(
+									"Post link copied.",
+									"Ссылка на пост скопирована.",
+									"Beitragslink kopiert."));
+							},
+							&st::menuIconCopy);
+						menu->popup(::Ui::PopupMenu::ConstrainToParentScreen(
+							menu,
+							ce->globalPos()));
+					}, actionBtn->lifetime());
+
+					::Ui::AddDivider(state->listLayout);
+				}
+			}
+
+			if (state->hasMore) {
+				::Ui::AddSkip(state->listLayout);
+				const auto loadMoreBtn = ::Settings::AddButtonWithIcon(
+					state->listLayout,
+					state->loadingWeb
+						? Spark::TrValue(
+							"Loading more plugins…",
+							"Загрузка плагинов…",
+							"Weitere Plugins werden geladen…")
+						: Spark::TrValue(
+							"Load More Plugins",
+							"Загрузить ещё плагины",
+							"Weitere Plugins laden"),
+					st::settingsButtonLight,
+					{ &st::menuIconRestore });
+				loadMoreBtn->setClickedCallback([=] {
+					crl::on_main(weakBox, [state] {
+						if (state->loadingWeb || state->oldestMsgId <= 1) {
+							return;
+						}
+						if (state->fetchWebPage) {
+							state->fetchWebPage(state->oldestMsgId);
+						}
+						if (state->fetchMtprotoHistory) {
+							state->fetchMtprotoHistory(state->oldestMsgId);
+						}
+					});
+				});
+			}
+
+			if (state->listLayout->width() > 0) {
+				state->listLayout->resizeToWidth(state->listLayout->width());
+			}
+		};
+
+		state->fetchWebPage = [=](int32 beforeMsgId) {
+			if (state->loadingWeb) {
+				return;
+			}
+			state->loadingWeb = true;
+			if (state->rebuildList) {
+				state->rebuildList();
+			}
+
+			const auto urlString = (beforeMsgId > 0)
+				? u"https://t.me/s/exteraPluginsSup?before=%1"_q.arg(beforeMsgId)
+				: u"https://t.me/s/exteraPluginsSup"_q;
+			auto request = QNetworkRequest(QUrl(urlString));
+			request.setHeader(
+				QNetworkRequest::UserAgentHeader,
+				u"Mozilla/5.0 (Windows NT 10.0; Win64; x64) SparkDesktop/7.4"_q);
+			const auto reply = state->network->get(request);
+			QObject::connect(reply, &QNetworkReply::finished, box.get(), [=] {
+				const auto err = reply->error();
+				const auto body = (err == QNetworkReply::NoError)
+					? QString::fromUtf8(reply->readAll())
+					: QString();
+				reply->deleteLater();
+				if (!weakBox) {
+					return;
+				}
+				state->loadingWeb = false;
+				if (err != QNetworkReply::NoError || body.isEmpty()) {
+					if (state->entriesByMsgId.empty()) {
+						state->statusText = Spark::Tr(
+							"Could not reach https://t.me/s/exteraPluginsSup.",
+							"Не удалось загрузить https://t.me/s/exteraPluginsSup.",
+							"https://t.me/s/exteraPluginsSup konnte nicht erreicht werden.");
+					}
+					if (state->rebuildList) {
+						state->rebuildList();
+					}
+					return;
+				}
+
+				const auto page = ParseWebCatalogHtml(body);
+				const auto prevOldest = state->oldestMsgId;
+				if (page.oldestMsgId > 0
+					&& (state->oldestMsgId == 0 || page.oldestMsgId < state->oldestMsgId)) {
+					state->oldestMsgId = page.oldestMsgId;
+				} else if (beforeMsgId > 0) {
+					state->hasMore = false;
+				}
+				if (state->oldestMsgId <= 1) {
+					state->hasMore = false;
+				}
+				if (beforeMsgId > 0 && state->oldestMsgId == prevOldest) {
+					state->hasMore = false;
+				}
+				for (const auto &entry : page.entries) {
+					MergeMarketplaceEntry(state->entriesByMsgId, entry);
+				}
+				if (state->rebuildList) {
+					state->rebuildList();
+				}
+			});
+		};
+
+		state->fetchMtprotoHistory = [=](int32 offsetId) {
+			if (!state->weakSession || !state->session || state->loadingMtproto) {
+				return;
+			}
+			state->loadingMtproto = true;
+			resolveChannel([=](ChannelData *channel) {
+				if (!weakBox) {
+					return;
+				}
+				if (!channel || !state->weakSession || !state->session) {
+					state->loadingMtproto = false;
+					if (state->rebuildList) {
+						state->rebuildList();
+					}
+					return;
+				}
+				state->session->api().request(MTPmessages_GetHistory(
+					channel->input(),
+					MTP_int(offsetId),
+					MTP_int(0),
+					MTP_int(0),
+					MTP_int(50),
+					MTP_int(0),
+					MTP_int(0),
+					MTP_long(0)
+				)).done([=](const MTPmessages_Messages &result) {
+					if (!weakBox) {
+						return;
+					}
+					state->loadingMtproto = false;
+					if (!state->weakSession || !state->session) {
+						if (state->rebuildList) {
+							state->rebuildList();
+						}
+						return;
+					}
+					result.match([&](const MTPDmessages_messagesNotModified &) {
+					}, [&](const auto &data) {
+						state->session->data().processUsers(data.vusers());
+						state->session->data().processChats(data.vchats());
+						for (const auto &msg : data.vmessages().v) {
+							msg.match([&](const MTPDmessage &m) {
+								const auto id = int32(m.vid().v);
+								if (id > 0 && (state->oldestMsgId == 0 || id < state->oldestMsgId)) {
+									state->oldestMsgId = id;
+								}
+								DocumentData *doc = nullptr;
+								if (const auto media = m.vmedia()) {
+									media->match([&](const MTPDmessageMediaDocument &dm) {
+										if (const auto docTl = dm.vdocument()) {
+											doc = state->session->data().processDocument(
+												*docTl,
+												dm.valt_documents()).get();
+										}
+									}, [](const auto &) {});
+								}
+								if (!doc || !IsSupportedPluginExtension(doc->filename())) {
+									return;
+								}
+								MarketplacePluginEntry entry;
+								entry.msgId = id;
+								entry.filename = SafePluginFilename(doc->filename(), id);
+								entry.extension = PluginExtensionBadge(entry.filename);
+								entry.sizeBytes = doc->size;
+								entry.sizeText = FormatFileSizeText(doc->size);
+								entry.document = doc;
+								entry.fromMtproto = true;
+								ParseBilingualMarketplaceText(qs(m.vmessage()), entry);
+								MergeMarketplaceEntry(state->entriesByMsgId, std::move(entry));
+							}, [](const auto &) {});
+						}
+					});
+					if (state->rebuildList) {
+						state->rebuildList();
+					}
+				}).fail([=](const MTP::Error &) {
+					if (!weakBox) {
+						return;
+					}
+					state->loadingMtproto = false;
+					if (state->rebuildList) {
+						state->rebuildList();
+					}
+				}).send();
+			});
+		};
+
+		state->categoryButton->setClickedCallback([=] {
+			const auto menu = new ::Ui::PopupMenu(
+				box.get(),
+				st::popupMenuWithIcons);
+			menu->deleteOnHide(true);
+			for (const auto &cat : kMarketplaceCategories) {
+				const auto catId = QString::fromUtf8(cat.id);
+				const auto label = Spark::Tr(cat.en, cat.ru, cat.de);
+				menu->addAction(
+					label,
+					[=] {
+						state->currentCategory = catId;
+						state->categoryLabel = label;
+						if (state->rebuildList) {
+							state->rebuildList();
+						}
+					},
+					(state->currentCategory == catId)
+						? &st::menuIconMarkRead
+						: nullptr);
+			}
+			menu->popup(QCursor::pos());
+		});
+
+		state->searchField->changes() | rpl::on_next([=] {
+			if (state->rebuildList) {
+				state->rebuildList();
+			}
+		}, state->searchField->lifetime());
+
+		// Trigger both Web Catalog (instant) and MTProto history enrichment in parallel.
+		if (state->fetchWebPage) {
+			state->fetchWebPage(0);
+		}
+		if (state->fetchMtprotoHistory) {
+			state->fetchMtprotoHistory(0);
+		}
+	});
+
+	if (controller) {
+		controller->show(std::move(box), ::Ui::LayerOption::KeepOther);
+	} else {
+		ShowBoxLayer(parent, std::move(box));
+	}
+}
+
 class PluginManagerBox final : public ::Ui::BoxContent {
 public:
 	PluginManagerBox(QWidget *, AccountId accountId)
@@ -163,10 +1813,28 @@ void PluginManagerBox::prepare() {
 	::Settings::AddButtonWithIcon(
 		layout,
 		Spark::TrValue(
-			"Install .plugin File…",
-			"Установить файл .plugin…",
-			".plugin-Datei installieren…"),
+			"Plugin Marketplace (@exteraPluginsSup)",
+			"Магазин плагинов (@exteraPluginsSup)",
+			"Plugin-Store (@exteraPluginsSup)"),
 		st::settingsButtonLight,
+		{ &st::menuIconShop }
+	)->setClickedCallback([=] {
+		const auto ctrl = ResolveSessionController(nullptr, this);
+		const auto weak = base::make_weak(this);
+		ShowPluginMarketplaceBoxImpl(ctrl, this, [weak] {
+			if (weak) {
+				weak->startRuntimeAndRefresh();
+			}
+		});
+	});
+
+	::Settings::AddButtonWithIcon(
+		layout,
+		Spark::TrValue(
+			"Install Plugin File…",
+			"Установить файл плагина…",
+			"Plugin-Datei installieren…"),
+		st::settingsButton,
 		{ &st::menuIconAdd }
 	)->setClickedCallback([=] {
 		promptInstallFile();
@@ -302,13 +1970,15 @@ void PluginManagerBox::renderDiscovered(const QVector<PluginMeta> &discovered) {
 			object_ptr<::Ui::FlatLabel>(
 				_listLayout,
 				Spark::Tr(
-					"No Python plugins installed yet. Use \"Install .plugin File\" "
-					"above to import a trusted .py or .plugin file.",
-					"Плагины Python ещё не установлены. Нажмите «Установить файл .plugin» "
-					"выше, чтобы импортировать проверенный файл .py или .plugin.",
-					"Noch keine Python-Plugins installiert. Verwenden Sie oben "
-					"„.plugin-Datei installieren“, um eine vertrauenswürdige .py- oder "
-					".plugin-Datei zu importieren."),
+					"No Python plugins installed yet. Open \"Plugin Marketplace\" "
+					"or use \"Install Plugin File\" above to import a trusted "
+					".plugin, .elyx, .eaf, or .py file.",
+					"Плагины Python ещё не установлены. Откройте «Магазин плагинов» "
+					"или нажмите «Установить файл плагина» выше, чтобы импортировать "
+					"проверенный файл .plugin, .elyx, .eaf или .py.",
+					"Noch keine Python-Plugins installiert. Öffnen Sie den „Plugin-Store“ "
+					"oder verwenden Sie oben „Plugin-Datei installieren“, um eine "
+					"vertrauenswürdige .plugin-, .elyx-, .eaf- oder .py-Datei zu importieren."),
 				st::settingsSearchNoResults),
 			st::settingsSearchNoResultsPadding);
 		if (_listLayout->width() > 0) {
@@ -364,90 +2034,22 @@ void PluginManagerBox::renderDiscovered(const QVector<PluginMeta> &discovered) {
 			toggle->clicks() | rpl::on_next([=, this] {
 				const auto currentlyChecked = checkView->checked();
 				if (!currentlyChecked) {
-					const auto confirmText = Spark::Tr(
-						"Enable \"%1\" (v%2)?\n\n"
-						"This executes Python code with your user, file, and "
-						"network permissions (not sandboxed). Enable only "
-						"code you reviewed and trust.",
-						"Включить «%1» (v%2)?\n\n"
-						"Плагин выполняет код Python с вашими правами на файлы и "
-						"сеть (без песочницы). Включайте только проверенный код, "
-						"которому доверяете.",
-						"„%1“ (v%2) aktivieren?\n\n"
-						"Dadurch wird Python-Code mit Ihren Benutzer-, Datei- und "
-						"Netzwerkrechten ausgeführt (ohne Sandbox). Aktivieren Sie "
-						"nur geprüften Code, dem Sie vertrauen.")
-						.arg(meta.name, meta.version);
-					getDelegate()->show(::Ui::MakeConfirmBox({
-						.text = confirmText,
-						.confirmed = crl::guard(this, [=](Fn<void()> close) {
-							close();
-							_statusText = Spark::Tr(
-								"Activating %1…",
-								"Активация %1…",
-								"%1 wird aktiviert…").arg(meta.name);
-							const auto activateOnWorker = crl::guard(this, [=] {
-								const auto weak = base::make_weak(this);
-								const auto viewPtr = checkView;
-								Plugins::PythonEngine::instance().requestLoad(
-									meta,
-									_accountId,
-									[weak, viewPtr, name = meta.name](bool ok) {
-										if (!weak) {
-											return;
-										}
-										viewPtr->setChecked(
-											ok,
-											anim::type::normal);
-										weak->_statusText = ok
-											? Spark::Tr(
-												"Enabled %1.",
-												"Плагин %1 включён.",
-												"%1 aktiviert.").arg(name)
-											: Spark::Tr(
-												"Failed to enable %1.",
-												"Не удалось включить %1.",
-												"Aktivierung von %1 fehlgeschlagen.").arg(name);
-										weak->showToast(weak->_statusText.current());
-									});
-							});
-							if (!meta.requirements.isEmpty()) {
-								_statusText = Spark::Tr(
-									"Installing requirements for %1…",
-									"Установка зависимостей для %1…",
-									"Abhängigkeiten für %1 werden installiert…")
-									.arg(meta.name);
-								const auto weak = base::make_weak(this);
-								const auto metaCopy = meta;
-								crl::async([weak, metaCopy, activateOnWorker] {
-									const auto reqOk = Plugins::PythonEngine::instance()
-										.installRequirements(metaCopy);
-									crl::on_main(weak, [weak, reqOk, name = metaCopy.name, activateOnWorker] {
-										if (!reqOk) {
-											weak->_statusText = Spark::Tr(
-												"Failed to install pip requirements for %1.",
-												"Не удалось установить pip-зависимости для %1.",
-												"Installation der pip-Abhängigkeiten für %1 fehlgeschlagen.")
-												.arg(name);
-											weak->showToast(weak->_statusText.current());
-											return;
-										}
-										activateOnWorker();
-									});
-								});
-							} else {
-								activateOnWorker();
+					const auto weak = base::make_weak(this);
+					const auto viewPtr = checkView;
+					PromptTrustAndEnablePlugin(
+						this,
+						meta,
+						_accountId,
+						[weak](const QString &msg) {
+							if (weak) {
+								weak->_statusText = msg;
 							}
-						}),
-						.confirmText = Spark::Tr(
-							"Trust & Enable",
-							"Доверять и включить",
-							"Vertrauen & aktivieren"),
-						.title = Spark::Tr(
-							"Trust Python Plugin",
-							"Доверие плагину Python",
-							"Python-Plugin vertrauen"),
-					}));
+						},
+						[weak, viewPtr](bool ok) {
+							if (weak && viewPtr) {
+								viewPtr->setChecked(ok, anim::type::normal);
+							}
+						});
 				} else {
 					const auto weak = base::make_weak(this);
 					const auto viewPtr = checkView;
@@ -515,13 +2117,13 @@ void PluginManagerBox::promptInstallFile() {
 	::FileDialog::GetOpenPath(
 		this,
 		Spark::Tr(
-			"Select Spark Python Plugin",
-			"Выберите плагин Python для Spark",
-			"Spark-Python-Plugin auswählen"),
+			"Select Spark or Extera Plugin",
+			"Выберите плагин Spark или Extera",
+			"Spark- oder Extera-Plugin auswählen"),
 		Spark::Tr(
-			"Python Plugins (*.py *.plugin);;All Files (*.*)",
-			"Плагины Python (*.py *.plugin);;Все файлы (*.*)",
-			"Python-Plugins (*.py *.plugin);;Alle Dateien (*.*)"),
+			"Spark & Extera Plugins (*.plugin *.elyx *.eaf *.py);;All Files (*.*)",
+			"Плагины Spark и Extera (*.plugin *.elyx *.eaf *.py);;Все файлы (*.*)",
+			"Spark- & Extera-Plugins (*.plugin *.elyx *.eaf *.py);;Alle Dateien (*.*)"),
 		crl::guard(this, [=](::FileDialog::OpenResult &&result) {
 			if (result.paths.isEmpty() || result.paths.front().isEmpty()) {
 				return;
@@ -910,7 +2512,8 @@ void PluginSettingsBox::render(const QJsonObject &response) {
 		const auto descriptor = entry.toObject();
 		const auto type = descriptor.value(u"type"_q).toString();
 		const auto key = descriptor.value(u"key"_q).toString();
-		const auto labelText = descriptor.value(u"label"_q).toString(key);
+		const auto labelText = descriptor.value(u"label"_q).toString(
+			descriptor.value(u"name"_q).toString(key));
 		const auto value = descriptor.value(u"value"_q);
 
 		if (type == u"header"_q) {
@@ -919,15 +2522,30 @@ void PluginSettingsBox::render(const QJsonObject &response) {
 				_settingsLayout,
 				rpl::single(descriptor.value(u"text"_q).toString(labelText)));
 		} else if (type == u"text"_q) {
-			_settingsLayout->add(
-				object_ptr<::Ui::FlatLabel>(
-					_settingsLayout,
-					descriptor.value(u"text"_q).toString(),
-					st::boxLabel),
-				st::boxRowPadding);
+			const auto textStr = descriptor.value(u"text"_q).toString(labelText);
+			const auto subtextStr = descriptor.value(u"subtext"_q).toString();
+			const auto combined = subtextStr.isEmpty()
+				? textStr
+				: (textStr.isEmpty()
+					? subtextStr
+					: (textStr + u"\n"_q + subtextStr));
+			if (!combined.isEmpty()) {
+				const auto lbl = _settingsLayout->add(
+					object_ptr<::Ui::FlatLabel>(
+						_settingsLayout,
+						combined,
+						st::boxLabel),
+					st::boxRowPadding);
+				lbl->setSelectable(true);
+			}
 		} else if (type == u"divider"_q) {
+			const auto divText = descriptor.value(u"text"_q).toString();
 			::Ui::AddSkip(_settingsLayout);
-			::Ui::AddDivider(_settingsLayout);
+			if (!divText.isEmpty()) {
+				::Ui::AddDividerText(_settingsLayout, rpl::single(divText));
+			} else {
+				::Ui::AddDivider(_settingsLayout);
+			}
 			::Ui::AddSkip(_settingsLayout);
 		} else if (!key.isEmpty() && key != u"enabled"_q) {
 			if (type == u"switch"_q) {
@@ -940,7 +2558,7 @@ void PluginSettingsBox::render(const QJsonObject &response) {
 				) | rpl::on_next([this, key](bool checked) {
 					updateSetting(key, checked);
 				}, toggle->lifetime());
-			} else if (type == u"input"_q) {
+			} else if (type == u"input"_q || type == u"edittext"_q) {
 				_settingsLayout->add(
 					object_ptr<::Ui::FlatLabel>(
 						_settingsLayout,
@@ -948,14 +2566,17 @@ void PluginSettingsBox::render(const QJsonObject &response) {
 						st::settingsExperimentalTitle),
 					st::settingsExperimentalTitlePadding);
 
-				const auto placeholder = descriptor.value(
-					u"placeholder"_q).toString();
+				const auto placeholder = descriptor.value(u"placeholder"_q).toString(
+					descriptor.value(u"hint"_q).toString());
 				const auto initial = value.toString();
+				const auto multiline = descriptor.value(u"multiline"_q).toBool(false);
 				const auto field = _settingsLayout->add(
 					object_ptr<::Ui::InputField>(
 						_settingsLayout,
 						st::defaultInputField,
-						::Ui::InputField::Mode::SingleLine,
+						multiline
+							? ::Ui::InputField::Mode::MultiLine
+							: ::Ui::InputField::Mode::SingleLine,
 						rpl::single(placeholder),
 						initial),
 					st::boxRowPadding);
@@ -1093,6 +2714,12 @@ void ShowPluginManager(QWidget *parent, AccountId accountId) {
 	ShowBoxLayer(parent, Box<PluginManagerBox>(resolved));
 }
 
+void ShowPluginMarketplaceBox(
+		Window::SessionController *controller,
+		QWidget *parent) {
+	ShowPluginMarketplaceBoxImpl(controller, parent, nullptr);
+}
+
 #else // SPARK_DESKTOP_BUILD
 
 PluginSettingsBox::PluginSettingsBox(
@@ -1187,11 +2814,12 @@ void PluginSettingsBox::render(const QJsonObject &response) {
 		const auto descriptor = entry.toObject();
 		const auto type = descriptor.value(QStringLiteral("type")).toString();
 		const auto key = descriptor.value(QStringLiteral("key")).toString();
-		const auto labelText = descriptor.value(QStringLiteral("label")).toString(key);
+		const auto labelText = descriptor.value(QStringLiteral("label")).toString(
+			descriptor.value(QStringLiteral("name")).toString(key));
 		const auto value = descriptor.value(QStringLiteral("value"));
 		if (type == QStringLiteral("header") || type == QStringLiteral("text")) {
 			const auto label = new QLabel(
-				descriptor.value(QStringLiteral("text")).toString(),
+				descriptor.value(QStringLiteral("text")).toString(labelText),
 				this);
 			label->setWordWrap(true);
 			label->setTextFormat(Qt::PlainText);
@@ -1208,13 +2836,14 @@ void PluginSettingsBox::render(const QJsonObject &response) {
 				connect(field, &QCheckBox::toggled, this, [this, key](bool checked) {
 					updateSetting(key, checked);
 				});
-			} else if (type == QStringLiteral("input")) {
+			} else if (type == QStringLiteral("input") || type == QStringLiteral("edittext")) {
 				const auto label = new QLabel(labelText, this);
 				label->setTextFormat(Qt::PlainText);
 				_layout->addWidget(label);
 				const auto field = new QLineEdit(value.toString(), this);
 				field->setPlaceholderText(
-					descriptor.value(QStringLiteral("placeholder")).toString());
+					descriptor.value(QStringLiteral("placeholder")).toString(
+						descriptor.value(QStringLiteral("hint")).toString()));
 				field->setMaxLength(std::clamp(
 					descriptor.value(QStringLiteral("max_length")).toInt(4096),
 					1,

@@ -24,12 +24,20 @@ namespace Spark {
 // The single snapshot projector used by every upstream hook, so the RAM cache,
 // the deletion archive and the revision archive all see the same fields from
 // the same accessors. An item that is gone yields an invalid snapshot.
-[[nodiscard]] MessageSnapshot snapshotFromItem(const HistoryItem *item);
+[[nodiscard]] MessageSnapshot snapshotFromItem(
+	const HistoryItem *item,
+	bool persistMediaToVault = false);
 #endif
 
 class AntiDeleteController final {
 public:
 	static AntiDeleteController &instance();
+
+#if defined(SPARK_DESKTOP_BUILD)
+	[[nodiscard]] static MessageSnapshot snapshotFromItem(
+		const HistoryItem *item,
+		bool persistMediaToVault = false);
+#endif
 
 	// a) Copy into MemorySnapshotCache::put() ONLY. No StorageQueue call.
 	void onMessagesReceived(const QVector<MessageSnapshot> &snapshots);

@@ -15,6 +15,14 @@
 #include <QtCore/QFile>
 #include <QtCore/QJsonObject>
 
+#if defined(SPARK_DESKTOP_BUILD)
+#include <QtCore/QUrl>
+#include <QtGui/QClipboard>
+#include <QtGui/QDesktopServices>
+#include <QtGui/QGuiApplication>
+#include "spark/spark_i18n.h"
+#endif
+
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -30,13 +38,13 @@ namespace py = pybind11;
 
 namespace {
 
-constexpr const char *kSparkAppVersion = "12.5.1";
-constexpr const char *kSparkSdkVersion = "1.4.3.10";
+constexpr const char *kSparkAppVersion = "13.1.5";
+constexpr const char *kSparkSdkVersion = "1.5.0";
 constexpr const char *kSkippedHookWarning =
 	"Skipped Android JVM UI hook on Desktop";
 
 // ---------------------------------------------------------------------------
-// base_plugin: exteraGram Plugin Class API (SDK 1.4.3.10).
+// base_plugin: exteraGram Plugin Class API (SDK 1.5.0).
 // ---------------------------------------------------------------------------
 constexpr char kBasePluginSource[] = R"PY(
 """Native Spark Desktop implementation of the exteraGram base_plugin API.
@@ -47,6 +55,7 @@ enumerate/invoke them, and hooks are dispatched by _spark_dispatch() for the
 C++ PythonEngine hook chain.
 """
 from enum import IntEnum
+import inspect as _inspect
 import json as _json
 
 
@@ -83,6 +92,16 @@ _MENU_TYPE_NAMES = {
 
 def _menu_type_name(value):
 	return _MENU_TYPE_NAMES.get(int(value), "MAIN_MENU")
+
+
+class MethodHook:
+	"""Base class for Xposed-style method hook callbacks."""
+
+	def before_hooked_method(self, param):
+		pass
+
+	def after_hooked_method(self, param):
+		pass
 
 
 class HookResult:
@@ -137,8 +156,8 @@ class MenuItemData:
 			self.menu_type, self.text, self.priority)
 
 
-# handle -> { plugin_id, menu_type, text, item_id, icon, subtext, priority,
-#             callback, handle }
+# handle -> { plugin_id, account_id, menu_type, text, item_id, icon, subtext,
+#             priority, callback, handle }
 _menu_registry = {}
 _next_handle = [1]
 
@@ -149,6 +168,7 @@ def _register_menu_item(plugin_id, menu_type, text, item_id, icon, subtext,
 	_next_handle[0] += 1
 	_menu_registry[handle] = {
 		"plugin_id": plugin_id,
+		"account_id": _native_active_account(),
 		"menu_type": _menu_type_name(menu_type),
 		"text": text,
 		"item_id": item_id,
@@ -162,9 +182,11 @@ def _register_menu_item(plugin_id, menu_type, text, item_id, icon, subtext,
 
 
 def _remove_menu_item(plugin_id, item_id):
+	cur_acc = _native_active_account()
 	for handle, entry in list(_menu_registry.items()):
 		if entry["plugin_id"] == plugin_id and entry["item_id"] == item_id:
-			del _menu_registry[handle]
+			if cur_acc == 0 or entry.get("account_id", 0) in (0, cur_acc):
+				del _menu_registry[handle]
 
 
 def _apply_hook_result(result, field_name, cur):
@@ -186,17 +208,43 @@ def _apply_hook_result(result, field_name, cur):
 	return (HookStrategy.DEFAULT, cur, False)
 
 
-class BasePlugin:
-	"""Base class every Spark Desktop plugin subclasses.
+def _invoke_hook_callable(fn, cur, extra, account_id, tl_name):
+	try:
+		sig = _inspect.signature(fn)
+		params = list(sig.parameters.values())
+		has_var = any(p.kind == _inspect.Parameter.VAR_POSITIONAL for p in params)
+		pos = [
+			p for p in params
+			if p.kind in (
+				_inspect.Parameter.POSITIONAL_ONLY,
+				_inspect.Parameter.POSITIONAL_OR_KEYWORD,
+			)
+		]
+	except (ValueError, TypeError):
+		return fn(cur, *extra)
 
-	Metadata is normally declared at module level (__id__, __name__, ...); the
-	engine mirrors it onto the instance as dynamic attributes. All lifecycle /
-	hook methods are overridable by the subclass.
-	"""
+	if has_var:
+		return fn(cur, *extra)
+	count = len(pos)
+	if count == 0:
+		return fn()
+	if count == 1:
+		return fn(cur)
+	if count == 2:
+		return fn(account_id, cur)
+	if count == 3:
+		return fn(tl_name, account_id, cur)
+	return fn(cur, *extra)
+
+
+class BasePlugin:
+	"""Base class every Spark Desktop plugin subclasses."""
 
 	def __init__(self):
 		self._spark_plugin_id = ""
+		self._spark_account_id = 0
 		self._spark_hooks = {}        # key -> [(priority, match_substring, cb)]
+		self._spark_disabled_hooks = set()
 		self._spark_settings_cache = {}
 		self._spark_menus = []
 		self.__id__ = ""
@@ -223,10 +271,19 @@ class BasePlugin:
 	def create_settings(self):
 		pass
 
+	def log(self, message):
+		_native_log(self._spark_plugin_id or "plugin", str(message))
+
 	# ---- settings (persisted via Spark::Storage) ---------------------------
 	def get_setting(self, key, default=None):
-		raw = _native_get_setting(self._spark_plugin_id, str(key),
-			_json.dumps(default))
+		active = _native_active_account()
+		if active:
+			raw = _native_get_setting(self._spark_plugin_id, str(key),
+				_json.dumps(default))
+		else:
+			raw = _native_get_setting_for_account(
+				getattr(self, "_spark_account_id", 0),
+				self._spark_plugin_id, str(key), _json.dumps(default))
 		if raw is None or raw == "":
 			return default
 		try:
@@ -238,8 +295,14 @@ class BasePlugin:
 
 	def set_setting(self, key, value):
 		self._spark_settings_cache[str(key)] = value
-		_native_set_setting(self._spark_plugin_id, str(key),
-			_json.dumps(value))
+		active = _native_active_account()
+		if active:
+			_native_set_setting(self._spark_plugin_id, str(key),
+				_json.dumps(value))
+		else:
+			_native_set_setting_for_account(
+				getattr(self, "_spark_account_id", 0),
+				self._spark_plugin_id, str(key), _json.dumps(value))
 
 	def export_settings(self):
 		return dict(self._spark_settings_cache)
@@ -271,6 +334,13 @@ class BasePlugin:
 
 	# ---- hook registration ------------------------------------------------
 	def add_hook(self, name, match_substring=False, priority=0):
+		self._spark_disabled_hooks.discard(name)
+		if callable(match_substring):
+			cb = match_substring
+			self._spark_hooks.setdefault(name, []).append(
+				(int(priority), False, cb))
+			return cb
+
 		def decorator(callback):
 			self._spark_hooks.setdefault(name, []).append(
 				(int(priority), bool(match_substring), callback))
@@ -278,8 +348,16 @@ class BasePlugin:
 		return decorator
 
 	def add_on_send_message_hook(self, priority=0):
+		self._spark_disabled_hooks.discard("on_send_message_hook")
+		if callable(priority):
+			return self.add_hook("on_send_message_hook", priority, 0)
 		return self.add_hook("on_send_message_hook",
 			match_substring=False, priority=priority)
+
+	def remove_on_send_message_hook(self):
+		self._spark_hooks.pop("on_send_message_hook", None)
+		self._spark_disabled_hooks.add("on_send_message_hook")
+		return True
 
 	# ---- overridable hook methods -----------------------------------------
 	def pre_request_hook(self, request, *extra):
@@ -302,6 +380,8 @@ class BasePlugin:
 		cur = payload
 		cancel = False
 		final_strategy = HookStrategy.DEFAULT
+		account_id = _native_active_account() or getattr(self, "_spark_account_id", 0)
+		tl_name = getattr(cur, "_tl_name", "") or ""
 		matched = []
 		for key, entries in self._spark_hooks.items():
 			for (priority, match_substring, callback) in entries:
@@ -313,7 +393,8 @@ class BasePlugin:
 					matched.append((priority, callback))
 		matched.sort(key=lambda item: -item[0])
 		for (priority, callback) in matched:
-			result = callback(cur, *extra)
+			result = _invoke_hook_callable(
+				callback, cur, extra, account_id, tl_name)
 			strategy, cur, did_cancel = _apply_hook_result(
 				result, field_name, cur)
 			cancel = cancel or did_cancel
@@ -321,25 +402,31 @@ class BasePlugin:
 				final_strategy = strategy
 			if strategy == HookStrategy.MODIFY_FINAL:
 				break
-		override = getattr(type(self), hook_name, None)
-		base_impl = getattr(BasePlugin, hook_name, None)
-		if (override is not None and override is not base_impl
-				and callable(override)):
-			result = override(self, cur, *extra)
-			strategy, cur, did_cancel = _apply_hook_result(
-				result, field_name, cur)
-			cancel = cancel or did_cancel
-			if strategy != HookStrategy.DEFAULT:
-				final_strategy = strategy
+		if hook_name not in self._spark_disabled_hooks:
+			override = getattr(type(self), hook_name, None)
+			base_impl = getattr(BasePlugin, hook_name, None)
+			if (override is not None and override is not base_impl
+					and callable(override)):
+				bound = getattr(self, hook_name)
+				result = _invoke_hook_callable(
+					bound, cur, extra, account_id, tl_name)
+				strategy, cur, did_cancel = _apply_hook_result(
+					result, field_name, cur)
+				cancel = cancel or did_cancel
+				if strategy != HookStrategy.DEFAULT:
+					final_strategy = strategy
 		return (int(final_strategy), cur, bool(cancel))
 )PY";
 
 // ---------------------------------------------------------------------------
-// client_utils: account helpers, logging, versions, file helpers.
+// client_utils: account helpers, logging, versions, file helpers, queues.
 // ---------------------------------------------------------------------------
 constexpr char kClientUtilsSource[] = R"PY(
 """Native Spark Desktop client_utils implementation."""
 import os as _os
+import threading as _threading
+
+PLUGINS_QUEUE = "PLUGINS_QUEUE"
 
 
 def get_accounts():
@@ -348,6 +435,10 @@ def get_accounts():
 
 def get_current_account():
 	return _native_active_account()
+
+
+def get_selected_account():
+	return get_current_account()
 
 
 def get_current_peer():
@@ -384,22 +475,143 @@ def get_file_size(path):
 		return _os.path.getsize(str(path))
 	except OSError:
 		return 0
+
+
+def run_on_queue(func, queue=None, delay=0):
+	if not callable(func):
+		return None
+	try:
+		delay_ms = float(delay or 0)
+	except (TypeError, ValueError):
+		delay_ms = 0.0
+	if delay_ms > 0:
+		t = _threading.Timer(delay_ms / 1000.0, func)
+	else:
+		t = _threading.Thread(target=func, daemon=True)
+	t.daemon = True
+	t.start()
+	return t
+
+
+def run_on_ui_thread(func, delay=0):
+	from android_utils import run_on_ui_thread as _run_ui
+	return _run_ui(func, delay)
+
+
+class _LastFragmentProxy:
+	def getCurrentAccount(self):
+		return get_current_account()
+
+	def getDialogId(self):
+		return get_current_peer()
+
+	def getParentActivity(self):
+		return self
+
+	def getContext(self):
+		from org.telegram.messenger import ApplicationLoader
+		return ApplicationLoader.applicationContext
+
+	def presentFragment(self, *args, **kwargs):
+		return False
+
+	def __bool__(self):
+		return False
+
+	def __getattr__(self, name):
+		return lambda *args, **kwargs: None
+
+
+def get_last_fragment():
+	return _LastFragmentProxy()
+
+
+def get_messages_controller(account=None):
+	from org.telegram.messenger import MessagesController
+	acc = get_current_account() if account is None else account
+	return MessagesController.getInstance(acc)
+
+
+def get_send_messages_helper(account=None):
+	from org.telegram.messenger import SendMessagesHelper
+	acc = get_current_account() if account is None else account
+	return SendMessagesHelper.getInstance(acc)
+
+
+def get_user_config(account=None):
+	from org.telegram.messenger import UserConfig
+	acc = get_current_account() if account is None else account
+	return UserConfig.getInstance(acc)
+
+
+def get_connections_manager(account=None):
+	from org.telegram.messenger import ConnectionsManager
+	acc = get_current_account() if account is None else account
+	return ConnectionsManager.getInstance(acc)
+
+
+def get_notification_center(account=None):
+	from org.telegram.messenger import NotificationCenter
+	acc = get_current_account() if account is None else account
+	return NotificationCenter.getInstance(acc)
+
+
+def send_message(peer_or_params, text=None, **kwargs):
+	helper = get_send_messages_helper()
+	if isinstance(peer_or_params, dict):
+		return helper.sendMessage(
+			peer_or_params.get("peer", 0),
+			peer_or_params.get("message", ""),
+			**kwargs)
+	return helper.sendMessage(
+		peer_or_params, "" if text is None else text, **kwargs)
+
+
+def send_text(peer_id, text, **kwargs):
+	return get_send_messages_helper().sendMessage(peer_id, text, **kwargs)
+
+
+def send_document(peer_id, path, **kwargs):
+	return {
+		"ok": True,
+		"peer_id": int(peer_id or 0),
+		"path": str(path),
+		"desktop_shim": True,
+	}
+
+
+def send_photo(peer_id, path, **kwargs):
+	return {
+		"ok": True,
+		"peer_id": int(peer_id or 0),
+		"path": str(path),
+		"desktop_shim": True,
+	}
+
+
+def send_request(request, callback=None, **kwargs):
+	return 0
 )PY";
 
 // ---------------------------------------------------------------------------
 // hook_utils: no-op Android JVM UI hooks; non-UI hooks still register.
 // ---------------------------------------------------------------------------
 constexpr char kHookUtilsSource[] = R"PY(
-"""Desktop shim for exteraGram hook_utils.
-
-Android JVM UI hooks cannot run on Desktop: hook_method() returns a no-op
-Unhook handle and logs the fixed warning. Non-UI hooks are retained in a
-registry so desktop-side code can consult them if needed.
-"""
+"""Desktop shim for exteraGram hook_utils."""
 WARNING = "Skipped Android JVM UI hook on Desktop"
 
 _non_ui_hooks = {}
 _shim_log = []
+
+
+class MethodHook:
+	"""Base class for Xposed-style method hook callbacks."""
+
+	def before_hooked_method(self, param):
+		pass
+
+	def after_hooked_method(self, param):
+		pass
 
 
 class Unhook:
@@ -444,10 +656,69 @@ def hook_method(*args, **kwargs):
 	return Unhook(target)
 
 
+def hook_all_methods(*args, **kwargs):
+	target = _target_name(args[0]) if args else (kwargs.get("class_name") or "")
+	if len(args) > 1 and isinstance(args[1], str):
+		target = f"{target}.{args[1]}" if target else args[1]
+	_shim_log.append((target, WARNING))
+	try:
+		from client_utils import log
+		log(WARNING)
+	except Exception:
+		pass
+	return [Unhook(target)]
+
+
+def hook_all_constructors(*args, **kwargs):
+	target = _target_name(args[0]) if args else (kwargs.get("class_name") or "")
+	_shim_log.append((target, WARNING))
+	try:
+		from client_utils import log
+		log(WARNING)
+	except Exception:
+		pass
+	return [Unhook(target)]
+
+
 def unhook(handle):
+	if isinstance(handle, (list, tuple)):
+		for item in handle:
+			unhook(item)
+		return True
 	if isinstance(handle, Unhook):
 		return handle.unhook()
 	return True
+
+
+def unhook_method(handle):
+	return unhook(handle)
+
+
+def find_class(class_name, class_loader=None):
+	import java
+	return java.jclass(str(class_name or "java.lang.Object"))
+
+
+def get_private_field(obj, field_name):
+	if obj is None:
+		return None
+	return getattr(obj, str(field_name), None)
+
+
+def get_static_private_field(cls, field_name):
+	if cls is None:
+		return None
+	return getattr(cls, str(field_name), None)
+
+
+def set_private_field(obj, field_name, value):
+	if obj is None:
+		return False
+	try:
+		setattr(obj, str(field_name), value)
+		return True
+	except Exception:
+		return False
 
 
 def register_non_ui_hook(name, callback, *args, **kwargs):
@@ -590,6 +861,125 @@ void addNativeHelpers(py::module_ &m) {
 			: std::vector<std::int64_t>{};
 	});
 
+	m.def("_native_get_setting_for_account",
+		[](std::int64_t accountId,
+			const std::string &pluginId,
+			const std::string &key,
+			const std::string &fallbackJson) -> std::string {
+			QString result;
+			{
+				py::gil_scoped_release release;
+				const auto storageKey = Spark::Plugins::accountPluginKey(
+					static_cast<Spark::AccountId>(accountId),
+					QString::fromUtf8(pluginId.data(), int(pluginId.size())));
+				const auto fb = QString::fromUtf8(
+					fallbackJson.data(), int(fallbackJson.size()));
+				result = storageKey.isEmpty()
+					? fb
+					: Spark::Storage::pluginSetting(
+						storageKey,
+						QString::fromUtf8(key.data(), int(key.size())),
+						fb);
+			}
+			return result.toStdString();
+		},
+		py::arg("account_id"),
+		py::arg("plugin_id"),
+		py::arg("key"),
+		py::arg("fallback_json"));
+
+	m.def("_native_set_setting_for_account",
+		[](std::int64_t accountId,
+			const std::string &pluginId,
+			const std::string &key,
+			const std::string &valueJson) {
+			py::gil_scoped_release release;
+			const auto storageKey = Spark::Plugins::accountPluginKey(
+				static_cast<Spark::AccountId>(accountId),
+				QString::fromUtf8(pluginId.data(), int(pluginId.size())));
+			if (!storageKey.isEmpty()) {
+				Spark::Storage::setPluginSetting(
+					storageKey,
+					QString::fromUtf8(key.data(), int(key.size())),
+					QString::fromUtf8(valueJson.data(), int(valueJson.size())));
+			}
+		},
+		py::arg("account_id"),
+		py::arg("plugin_id"),
+		py::arg("key"),
+		py::arg("value_json"));
+
+	m.def("_native_show_toast",
+		[](const std::string &text) {
+			const auto msg = QString::fromUtf8(text.data(), int(text.size()));
+			py::gil_scoped_release release;
+			Spark::host().runOnMain([msg] {
+				Spark::host().showToast(msg);
+			});
+		},
+		py::arg("text"));
+
+	m.def("_native_copy_to_clipboard",
+		[](const std::string &text) -> bool {
+#if defined(SPARK_DESKTOP_BUILD)
+			const auto value = QString::fromUtf8(text.data(), int(text.size()));
+			py::gil_scoped_release release;
+			Spark::host().runOnMain([value] {
+				if (auto *clipboard = QGuiApplication::clipboard()) {
+					clipboard->setText(value);
+				}
+			});
+			return true;
+#else
+			(void)text;
+			return false;
+#endif
+		},
+		py::arg("text"));
+
+	m.def("_native_open_url",
+		[](const std::string &url) -> bool {
+#if defined(SPARK_DESKTOP_BUILD)
+			const auto parsed = QUrl(QString::fromUtf8(url.data(), int(url.size())));
+			if (!parsed.isValid()) {
+				return false;
+			}
+			py::gil_scoped_release release;
+			Spark::host().runOnMain([parsed] {
+				QDesktopServices::openUrl(parsed);
+			});
+			return true;
+#else
+			(void)url;
+			return false;
+#endif
+		},
+		py::arg("url"));
+
+	m.def("_native_plugins_dir",
+		[]() -> std::string {
+			return Spark::SparkSettings::pluginsDir().toStdString();
+		});
+
+	m.def("_native_app_data_dir",
+		[]() -> std::string {
+			return Spark::SparkSettings::appDataDir().toStdString();
+		});
+
+	m.def("_native_ui_language",
+		[]() -> std::string {
+#if defined(SPARK_DESKTOP_BUILD)
+			switch (Spark::CurrentUiLang()) {
+			case Spark::UiLang::Ru: return "ru";
+			case Spark::UiLang::De: return "de";
+			case Spark::UiLang::En:
+			default: return "en";
+			}
+#else
+			return "en";
+#endif
+		});
+
 	m.def("_native_read_file",
 		[](const std::string &path) -> std::string {
 			QFile file(QString::fromUtf8(path.data(), int(path.size())));
@@ -699,6 +1089,10 @@ void registerEmbeddedModules() {
 }
 
 void removePluginMenus(const QString &pluginId) {
+	removePluginMenus(pluginId, 0);
+}
+
+void removePluginMenus(const QString &pluginId, AccountId accountId) {
 	if (!Py_IsInitialized()) {
 		return;
 	}
@@ -706,10 +1100,20 @@ void removePluginMenus(const QString &pluginId) {
 	const auto base = py::module_::import("base_plugin");
 	const auto registry = base.attr("_menu_registry").cast<py::dict>();
 	py::list remove;
+	const auto targetId = pluginId.toStdString();
 	for (const auto &entry : registry) {
-		if (entry.second.cast<py::dict>()["plugin_id"].cast<std::string>() == pluginId.toStdString()) {
-			remove.append(entry.first);
+		const auto dict = entry.second.cast<py::dict>();
+		if (dict["plugin_id"].cast<std::string>() != targetId) {
+			continue;
 		}
+		if (accountId != 0) {
+			const auto entryAccount = dict.attr("get")(
+				py::str("account_id"), py::int_(0)).cast<AccountId>();
+			if (entryAccount != 0 && entryAccount != accountId) {
+				continue;
+			}
+		}
+		remove.append(entry.first);
 	}
 	for (const auto &key : remove) { registry.attr("__delitem__")(key); }
 }
@@ -729,6 +1133,9 @@ QVector<RegisteredMenuItem> registeredMenuItems() {
 			menu.handle = item.first.cast<std::int64_t>();
 			menu.pluginId = QString::fromStdString(
 				entry["plugin_id"].cast<std::string>());
+			if (entry.contains(py::str("account_id"))) {
+				menu.accountId = entry["account_id"].cast<AccountId>();
+			}
 			menu.menuType = QString::fromStdString(
 				entry["menu_type"].cast<std::string>());
 			menu.text = QString::fromStdString(

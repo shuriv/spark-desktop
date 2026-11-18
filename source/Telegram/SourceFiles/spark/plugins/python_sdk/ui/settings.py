@@ -1,14 +1,10 @@
-"""Spark Desktop - Python-side settings descriptors (SDK 1.4.3.10).
+"""Spark Desktop - Python-side settings descriptors (SDK 1.5.0).
 
-These are the declarative descriptors a plugin returns from
-``BasePlugin.create_settings()``. The C++ ``Spark::Ui::PluginSettingsBox`` walks
-``to_dict()`` and maps each descriptor onto the corresponding
-``Ui::VerticalLayout`` builder (Header -> section title, Switch -> checkbox,
-Input -> line edit, Selector -> combo, Divider -> separator, Text -> label).
-
-Every descriptor validates its constructor arguments and current value so a
-malformed plugin setting fails fast with a clear error instead of producing a
-broken widget. No native/Qt calls are made here.
+Supports both the original Spark descriptor signatures (``label=``,
+``description=``, ``options=``) and the full exteraGram descriptor signatures
+(``text=``, ``subtext=``, ``items=``, ``icon=``, ``on_change=``, ``on_click=``,
+``create_sub_fragment=``, plus ``EditText``, ``Custom``,
+``SimpleSettingFactory``).
 """
 
 from __future__ import annotations
@@ -56,7 +52,7 @@ class Header(SettingDescriptor):
 
     kind = "header"
 
-    def __init__(self, text):
+    def __init__(self, text="", **kwargs):
         self.text = self._require_str(
             text, "text", allow_none=False, allow_empty=False)
 
@@ -65,27 +61,43 @@ class Header(SettingDescriptor):
 
 
 class Text(SettingDescriptor):
-    """A static (non-interactive) text label / hint."""
+    """A static or clickable text row."""
 
     kind = "text"
 
-    def __init__(self, text):
+    def __init__(self, text="", icon=None, accent=False, subtext=None,
+                 on_click=None, create_sub_fragment=None, on_long_click=None,
+                 **kwargs):
         self.text = self._require_str(
-            text, "text", allow_none=False, allow_empty=True)
+            "" if text is None else str(text),
+            "text", allow_none=False, allow_empty=True)
+        self.icon = self._require_str(icon, "icon")
+        self.accent = bool(accent)
+        self.subtext = self._require_str(subtext, "subtext")
+        self.on_click = on_click
+        self.create_sub_fragment = create_sub_fragment
+        self.on_long_click = on_long_click
 
     def to_dict(self):
-        return {"type": "text", "text": self.text}
+        out = {"type": "text", "text": self.text}
+        if self.subtext is not None:
+            out["subtext"] = self.subtext
+        if self.icon is not None:
+            out["icon"] = self.icon
+        return out
 
 
 class Divider(SettingDescriptor):
-    """A horizontal separator."""
+    """A horizontal separator (with optional explanatory text)."""
 
     kind = "divider"
 
-    def __init__(self):
-        pass
+    def __init__(self, text=None, **kwargs):
+        self.text = self._require_str(text, "text")
 
     def to_dict(self):
+        if self.text is not None:
+            return {"type": "divider", "text": self.text}
         return {"type": "divider"}
 
 
@@ -95,14 +107,19 @@ class Switch(SettingDescriptor):
     kind = "switch"
 
     def __init__(self, key, default=False, label=None, description=None,
-            icon=None):
+                 icon=None, text=None, subtext=None, on_change=None,
+                 link_alias=None, **kwargs):
         self.key = self._require_key(key)
         if not isinstance(default, bool):
             raise TypeError("Switch default must be a bool")
         self.default = default
-        self.label = self._require_str(label, "label")
-        self.description = self._require_str(description, "description")
+        resolved_label = label if label is not None else text
+        resolved_desc = description if description is not None else subtext
+        self.label = self._require_str(resolved_label, "label")
+        self.description = self._require_str(resolved_desc, "description")
         self.icon = self._require_str(icon, "icon")
+        self.on_change = on_change
+        self.link_alias = link_alias
 
     def validate(self, value):
         return isinstance(value, bool)
@@ -126,13 +143,21 @@ class Input(SettingDescriptor):
     _VALID_INPUT_TYPES = ("text", "password", "number", "email")
 
     def __init__(self, key, default="", label=None, placeholder=None,
-            hint=None, input_type="text", multiline=False, max_length=None):
+                 hint=None, input_type="text", multiline=False,
+                 max_length=None, text=None, subtext=None, icon=None,
+                 on_change=None, link_alias=None, **kwargs):
         self.key = self._require_key(key)
         self.default = self._require_str(
-            default, "default", allow_none=False, allow_empty=True)
-        self.label = self._require_str(label, "label")
-        self.placeholder = self._require_str(placeholder, "placeholder")
+            "" if default is None else default,
+            "default", allow_none=False, allow_empty=True)
+        resolved_label = label if label is not None else text
+        resolved_placeholder = placeholder if placeholder is not None else subtext
+        self.label = self._require_str(resolved_label, "label")
+        self.placeholder = self._require_str(resolved_placeholder, "placeholder")
         self.hint = self._require_str(hint, "hint")
+        self.icon = self._require_str(icon, "icon")
+        self.on_change = on_change
+        self.link_alias = link_alias
         if not isinstance(input_type, str):
             raise TypeError("Input input_type must be a str")
         if input_type not in self._VALID_INPUT_TYPES:
@@ -170,32 +195,67 @@ class Input(SettingDescriptor):
         }
 
 
-class Selector(SettingDescriptor):
-    """A single-choice setting from a list of options.
+class EditText(Input):
+    """exteraGram ``EditText`` descriptor mapped onto :class:`Input`."""
 
-    ``options`` may be a sequence of plain values (str/int) or a sequence of
-    ``(value, label)`` pairs. ``default`` must be one of the option values.
-    """
+    def __init__(self, key, hint="", default="", multiline=False,
+                 max_length=None, text=None, subtext=None, on_change=None,
+                 **kwargs):
+        resolved_label = text if text is not None else (hint or key)
+        super().__init__(
+            key=key,
+            default=default,
+            label=resolved_label,
+            placeholder=subtext if subtext is not None else hint,
+            hint=hint,
+            multiline=multiline,
+            max_length=max_length,
+            on_change=on_change,
+            **kwargs,
+        )
+
+
+class Selector(SettingDescriptor):
+    """A single-choice setting from a list of options or ``items``."""
 
     kind = "selector"
 
-    def __init__(self, key, options, default=None, label=None,
-            description=None):
+    def __init__(self, key, options=None, default=None, label=None,
+                 description=None, items=None, text=None, subtext=None,
+                 icon=None, on_change=None, link_alias=None, **kwargs):
         self.key = self._require_key(key)
-        if isinstance(options, (str, bytes)) or not isinstance(
-                options, (Sequence, Iterable)):
+        raw_options = options if options is not None else items
+        if raw_options is None or isinstance(raw_options, (str, bytes)) or not isinstance(
+                raw_options, (Sequence, Iterable)):
             raise TypeError("Selector options must be a sequence of values")
-        normalized = []
-        for option in options:
-            if isinstance(option, (tuple, list)) and len(option) == 2:
-                value, text = option[0], option[1]
-            else:
-                value, text = option, str(option)
-            if not isinstance(text, str):
-                raise TypeError("Selector option label must be a str")
-            normalized.append({"value": value, "label": text})
-        if not normalized:
+
+        raw_list = list(raw_options)
+        if not raw_list:
             raise ValueError("Selector options must not be empty")
+
+        has_pairs = any(
+            isinstance(opt, (tuple, list)) and len(opt) == 2 for opt in raw_list
+        )
+        normalized = []
+        if has_pairs:
+            for option in raw_list:
+                if isinstance(option, (tuple, list)) and len(option) == 2:
+                    value, opt_text = option[0], option[1]
+                else:
+                    value, opt_text = option, str(option)
+                if not isinstance(opt_text, str):
+                    raise TypeError("Selector option label must be a str")
+                normalized.append({"value": value, "label": opt_text})
+        elif items is not None and options is None and (
+            default is None or (isinstance(default, int) and not isinstance(default, bool))
+        ):
+            # exteraGram Selector(key=..., items=[...], default=0) uses 0-based indices.
+            for idx, option in enumerate(raw_list):
+                normalized.append({"value": idx, "label": str(option)})
+        else:
+            for option in raw_list:
+                normalized.append({"value": option, "label": str(option)})
+
         self.options = normalized
         self._values = [entry["value"] for entry in normalized]
         if default is None:
@@ -204,8 +264,13 @@ class Selector(SettingDescriptor):
             raise ValueError("Selector default %r is not among the options"
                 % (default,))
         self.default = default
-        self.label = self._require_str(label, "label")
-        self.description = self._require_str(description, "description")
+        resolved_label = label if label is not None else text
+        resolved_desc = description if description is not None else subtext
+        self.label = self._require_str(resolved_label, "label")
+        self.description = self._require_str(resolved_desc, "description")
+        self.icon = self._require_str(icon, "icon")
+        self.on_change = on_change
+        self.link_alias = link_alias
 
     def validate(self, value):
         return value in self._values
@@ -221,12 +286,41 @@ class Selector(SettingDescriptor):
         }
 
 
+class SimpleSettingFactory:
+    """Compatibility stub for exteraGram ``SimpleSettingFactory``."""
+
+    def __init__(self, create_view=None, bind_view=None, is_clickable=False,
+                 **kwargs):
+        self.create_view = create_view
+        self.bind_view = bind_view
+        self.is_clickable = bool(is_clickable)
+        self.instance = self
+        self.java = self
+
+
+class Custom(SettingDescriptor):
+    """Compatibility descriptor for custom Android view settings rows."""
+
+    kind = "custom"
+
+    def __init__(self, factory=None, view=None, on_bind=None, **kwargs):
+        self.factory = factory
+        self.view = view
+        self.on_bind = on_bind
+
+    def to_dict(self):
+        return {"type": "custom"}
+
+
 __all__ = [
     "SettingDescriptor",
     "Header",
     "Switch",
     "Input",
+    "EditText",
     "Selector",
     "Divider",
     "Text",
+    "Custom",
+    "SimpleSettingFactory",
 ]

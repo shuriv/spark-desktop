@@ -1,7 +1,9 @@
 #include "spark/features/spark_power_tools.h"
 
+#include "spark/features/spark_media_radar.h"
 #include "spark/spark_settings.h"
 #include "spark/storage/spark_database.h"
+#include "spark/ui/spark_theme_studio.h"
 
 #include <sqlite3.h>
 
@@ -1995,6 +1997,80 @@ QByteArray PowerTools::exportBackupJson(AccountId accountId) {
 	root.insert(QStringLiteral("peerNotes"), noteArr);
 	root.insert(QStringLiteral("pendingReminders"), reminderArr);
 
+	{
+		QJsonObject radarObj;
+		radarObj.insert(
+			QStringLiteral("windowBackdropMaterial"),
+			static_cast<int>(MediaRadar::windowBackdropMaterial()));
+		radarObj.insert(
+			QStringLiteral("customMonoFontFamily"),
+			MediaRadar::customMonoFontFamily());
+		radarObj.insert(
+			QStringLiteral("downloadSpeedPreset"),
+			static_cast<int>(MediaRadar::downloadSpeedPreset()));
+		radarObj.insert(QStringLiteral("radarEnabled"), MediaRadar::radarEnabled());
+		radarObj.insert(
+			QStringLiteral("radarTrackMentions"),
+			MediaRadar::radarTrackMentions());
+		radarObj.insert(
+			QStringLiteral("radarToastEnabled"),
+			MediaRadar::radarToastEnabled());
+		QJsonArray rulesArr;
+		for (const auto &rule : MediaRadar::radarRules()) {
+			QJsonObject rObj;
+			rObj.insert(QStringLiteral("pattern"), rule.pattern);
+			rObj.insert(QStringLiteral("isRegex"), rule.isRegex);
+			rObj.insert(QStringLiteral("enabled"), rule.enabled);
+			rulesArr.append(rObj);
+		}
+		radarObj.insert(QStringLiteral("rules"), rulesArr);
+		root.insert(QStringLiteral("mediaRadar"), radarObj);
+	}
+
+	{
+		ThemeStudio::ensureInitialized();
+		QJsonObject themeObj;
+		themeObj.insert(
+			QStringLiteral("customColorsEnabled"),
+			ThemeStudio::customColorsEnabled());
+		themeObj.insert(
+			QStringLiteral("wallpaperEnabled"),
+			ThemeStudio::wallpaperEnabled());
+		themeObj.insert(
+			QStringLiteral("wallpaperPath"),
+			ThemeStudio::wallpaperPath());
+		themeObj.insert(
+			QStringLiteral("wallpaperDimPercent"),
+			ThemeStudio::wallpaperDimPercent());
+		themeObj.insert(
+			QStringLiteral("wallpaperBlurRadius"),
+			ThemeStudio::wallpaperBlurRadius());
+		themeObj.insert(
+			QStringLiteral("surfaceGlassOpacityPercent"),
+			ThemeStudio::surfaceGlassOpacityPercent());
+		QJsonObject colorsObj;
+		constexpr UiElementColorRole kRoles[] = {
+			UiElementColorRole::SidebarBg,
+			UiElementColorRole::SidebarActiveBg,
+			UiElementColorRole::HeaderBg,
+			UiElementColorRole::ComposerBg,
+			UiElementColorRole::IncomingBubbleBg,
+			UiElementColorRole::OutgoingBubbleBg,
+			UiElementColorRole::AccentColor,
+			UiElementColorRole::PrimaryTextFg,
+		};
+		for (const auto role : kRoles) {
+			if (const auto color = ThemeStudio::elementColor(role);
+					color && color->isValid()) {
+				colorsObj.insert(
+					QString::number(static_cast<int>(role)),
+					color->name(QColor::HexArgb));
+			}
+		}
+		themeObj.insert(QStringLiteral("elementColors"), colorsObj);
+		root.insert(QStringLiteral("themeStudio"), themeObj);
+	}
+
 	return QJsonDocument(root).toJson(QJsonDocument::Indented);
 }
 
@@ -2030,6 +2106,9 @@ bool PowerTools::importBackupJson(
 	int bookmarkCount = 0;
 	int noteCount = 0;
 	int reminderCount = 0;
+	int radarSettingCount = 0;
+	int radarRuleCount = 0;
+	int themeCount = 0;
 
 	if (const auto v = root.value(QStringLiteral("sparkSettings")); v.isObject()) {
 		const auto o = v.toObject();
@@ -2461,6 +2540,134 @@ bool PowerTools::importBackupJson(
 		recomputeNextReminderLocked(s);
 	}
 
+	if (const auto v = root.value(QStringLiteral("mediaRadar")); v.isObject()) {
+		const auto o = v.toObject();
+		if (const auto val = o.value(QStringLiteral("windowBackdropMaterial")); val.isDouble()) {
+			const auto raw = std::clamp(
+				val.toInt(),
+				static_cast<int>(WindowBackdropMaterial::Default),
+				static_cast<int>(WindowBackdropMaterial::MicaAlt));
+			MediaRadar::setWindowBackdropMaterial(
+				static_cast<WindowBackdropMaterial>(raw));
+			++radarSettingCount;
+		}
+		if (const auto val = o.value(QStringLiteral("customMonoFontFamily")); val.isString()) {
+			MediaRadar::setCustomMonoFontFamily(val.toString());
+			++radarSettingCount;
+		}
+		if (const auto val = o.value(QStringLiteral("downloadSpeedPreset")); val.isDouble()) {
+			const auto raw = std::clamp(
+				val.toInt(),
+				static_cast<int>(DownloadSpeedPreset::Standard),
+				static_cast<int>(DownloadSpeedPreset::Turbo));
+			MediaRadar::setDownloadSpeedPreset(
+				static_cast<DownloadSpeedPreset>(raw));
+			++radarSettingCount;
+		}
+		if (const auto val = o.value(QStringLiteral("radarEnabled")); val.isBool()) {
+			MediaRadar::setRadarEnabled(val.toBool());
+			++radarSettingCount;
+		}
+		if (const auto val = o.value(QStringLiteral("radarTrackMentions")); val.isBool()) {
+			MediaRadar::setRadarTrackMentions(val.toBool());
+			++radarSettingCount;
+		}
+		if (const auto val = o.value(QStringLiteral("radarToastEnabled")); val.isBool()) {
+			MediaRadar::setRadarToastEnabled(val.toBool());
+			++radarSettingCount;
+		}
+		if (const auto rulesVal = o.value(QStringLiteral("rules")); rulesVal.isArray()) {
+			const auto existing = MediaRadar::radarRules();
+			for (const auto &item : rulesVal.toArray()) {
+				if (!item.isObject()) {
+					continue;
+				}
+				const auto ro = item.toObject();
+				const auto pattern = ro.value(QStringLiteral("pattern")).toString();
+				const auto isRegex = ro.value(QStringLiteral("isRegex")).toBool(false);
+				const auto enabled = ro.value(QStringLiteral("enabled")).toBool(true);
+				if (pattern.trimmed().isEmpty()) {
+					continue;
+				}
+				std::int64_t foundId = 0;
+				for (const auto &ex : existing) {
+					if (ex.pattern == pattern) {
+						foundId = ex.id;
+						break;
+					}
+				}
+				if (foundId != 0) {
+					MediaRadar::setRadarRuleEnabled(foundId, enabled);
+					++radarRuleCount;
+				} else if (MediaRadar::addRadarRule(pattern, isRegex)) {
+					if (!enabled) {
+						for (const auto &updated : MediaRadar::radarRules()) {
+							if (updated.pattern == pattern) {
+								MediaRadar::setRadarRuleEnabled(updated.id, false);
+								break;
+							}
+						}
+					}
+					++radarRuleCount;
+				}
+			}
+		}
+	}
+
+	if (const auto v = root.value(QStringLiteral("themeStudio")); v.isObject()) {
+		ThemeStudio::ensureInitialized();
+		const auto o = v.toObject();
+		if (const auto val = o.value(QStringLiteral("customColorsEnabled")); val.isBool()) {
+			ThemeStudio::setCustomColorsEnabled(val.toBool());
+			++themeCount;
+		}
+		if (const auto val = o.value(QStringLiteral("wallpaperEnabled")); val.isBool()) {
+			ThemeStudio::setWallpaperEnabled(val.toBool());
+			++themeCount;
+		}
+		if (const auto val = o.value(QStringLiteral("wallpaperPath")); val.isString()) {
+			ThemeStudio::setWallpaperPath(val.toString());
+			++themeCount;
+		}
+		if (const auto val = o.value(QStringLiteral("wallpaperDimPercent")); val.isDouble()) {
+			ThemeStudio::setWallpaperDimPercent(val.toInt());
+			++themeCount;
+		}
+		if (const auto val = o.value(QStringLiteral("wallpaperBlurRadius")); val.isDouble()) {
+			ThemeStudio::setWallpaperBlurRadius(val.toInt());
+			++themeCount;
+		}
+		if (const auto val = o.value(QStringLiteral("surfaceGlassOpacityPercent")); val.isDouble()) {
+			ThemeStudio::setSurfaceGlassOpacityPercent(val.toInt());
+			++themeCount;
+		}
+		if (const auto colorsVal = o.value(QStringLiteral("elementColors")); colorsVal.isObject()) {
+			ThemeStudio::clearAllElementColors();
+			const auto co = colorsVal.toObject();
+			constexpr UiElementColorRole kRoles[] = {
+				UiElementColorRole::SidebarBg,
+				UiElementColorRole::SidebarActiveBg,
+				UiElementColorRole::HeaderBg,
+				UiElementColorRole::ComposerBg,
+				UiElementColorRole::IncomingBubbleBg,
+				UiElementColorRole::OutgoingBubbleBg,
+				UiElementColorRole::AccentColor,
+				UiElementColorRole::PrimaryTextFg,
+			};
+			for (const auto role : kRoles) {
+				const auto key = QString::number(static_cast<int>(role));
+				if (const auto cVal = co.value(key); cVal.isString()) {
+					const QColor color(cVal.toString());
+					if (color.isValid()) {
+						ThemeStudio::setElementColor(role, color);
+						++themeCount;
+					}
+				}
+			}
+		}
+		ThemeStudio::applyPaletteOverrides(true);
+	}
+
 	SparkSettings::publish(QStringLiteral("Power.BackupImported"));
 	notifyFilterRulesChanged();
 	s.bookmarksChangedStream.fire({});
@@ -2469,7 +2676,8 @@ bool PowerTools::importBackupJson(
 		*summaryOrError = QStringLiteral(
 			"Imported %1 Spark setting(s), %2 ghost override(s), %3 power setting(s), "
 			"%4 shadowban(s), %5 spam filter(s), %6 bookmark(s), %7 peer note(s), "
-			"%8 reminder(s).")
+			"%8 reminder(s), %9 radar/media setting(s), %10 radar rule(s), "
+			"%11 theme studio setting(s).")
 			.arg(sparkCount)
 			.arg(overrideCount)
 			.arg(powerCount)
@@ -2477,7 +2685,10 @@ bool PowerTools::importBackupJson(
 			.arg(filterCount)
 			.arg(bookmarkCount)
 			.arg(noteCount)
-			.arg(reminderCount);
+			.arg(reminderCount)
+			.arg(radarSettingCount)
+			.arg(radarRuleCount)
+			.arg(themeCount);
 	}
 	return true;
 }

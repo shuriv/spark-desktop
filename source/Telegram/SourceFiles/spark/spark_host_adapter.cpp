@@ -52,11 +52,8 @@
 #include "window/window_controller.h"
 #include "window/window_history_hider.h"
 #include "window/window_session_controller.h"
+#include "spark/features/anti_delete_controller.h"
 #include "spark/ui/revisions_box.h"
-
-#include <QtCore/QJsonArray>
-#include <QtCore/QJsonDocument>
-#include <QtCore/QJsonObject>
 
 #include <crl/crl_on_main.h>
 #include <rpl/rpl.h>
@@ -133,50 +130,6 @@ protected:
 
 [[nodiscard]] ::MsgId ToTdMsgId(MsgId id) {
 	return ::MsgId(static_cast<std::int64_t>(id));
-}
-
-// Serialise the original TextWithEntities into the entitiesJson blob that the
-// L1 cache and the deleted-message archive carry. This is a runtime mirror of
-// the item's entities, not a TL-schema field.
-[[nodiscard]] QByteArray SerializeEntities(const TextWithEntities &text) {
-	QJsonArray array;
-	for (const auto &entity : text.entities) {
-		QJsonObject object;
-		object.insert(QStringLiteral("type"), static_cast<int>(entity.type()));
-		object.insert(QStringLiteral("offset"), entity.offset());
-		object.insert(QStringLiteral("length"), entity.length());
-		object.insert(QStringLiteral("data"), entity.data());
-		array.append(object);
-	}
-	return QJsonDocument(array).toJson(QJsonDocument::Compact);
-}
-
-// Reconstruct a MessageSnapshot from a live HistoryItem. No MTProto/TL flag is
-// read: every value comes from the item's public runtime accessors.
-[[nodiscard]] MessageSnapshot SnapshotFromItem(
-		AccountId accountId,
-		HistoryItem *item) {
-	MessageSnapshot snapshot;
-	if (!item) {
-		return snapshot;
-	}
-	const auto &text = item->originalText();
-	snapshot.accountId = accountId;
-	snapshot.peerId = static_cast<PeerId>(item->history()->peer->id.value);
-	snapshot.topicRootId = static_cast<TopicRootId>(item->topicRootId().bare);
-	snapshot.msgId = static_cast<MsgId>(item->id.bare);
-	snapshot.senderId = static_cast<SenderId>(item->from()->id.value);
-	snapshot.date = static_cast<TimeId>(item->date());
-	// ttlDestroyAt() is the absolute destruction moment, not a period. Only a
-	// positive difference is a real period; 0 means "no self-destruct timer",
-	// and a deadline already in the past must not become a negative period.
-	const auto destroyAt = static_cast<TimeId>(item->ttlDestroyAt());
-	snapshot.ttlPeriod = (destroyAt > snapshot.date)
-		? (destroyAt - snapshot.date)
-		: TimeId{ 0 };
-	snapshot.textPlain = text.text;
-	snapshot.entitiesJson = SerializeEntities(text);
-	return snapshot;
 }
 
 } // namespace
@@ -601,7 +554,11 @@ std::optional<MessageSnapshot> DesktopHostAdapter::liveSnapshot(
 		if (auto *item = session->data().message(
 				ToTdPeerId(peerId),
 				ToTdMsgId(msgId))) {
-			return SnapshotFromItem(accountId, item);
+			auto snap = AntiDeleteController::snapshotFromItem(item, true);
+			if (accountId != 0) {
+				snap.accountId = accountId;
+			}
+			return snap;
 		}
 	}
 #endif
@@ -801,7 +758,12 @@ QVector<MessageSnapshot> DesktopHostAdapter::unreadSnapshots(
 						if (msgId <= 0) {
 							continue;
 						}
-						auto snap = SnapshotFromItem(accountId, item);
+						auto snap = AntiDeleteController::snapshotFromItem(
+							item,
+							false);
+						if (accountId != 0) {
+							snap.accountId = accountId;
+						}
 						if (snap.textPlain.trimmed().isEmpty()) {
 							continue;
 						}
@@ -941,7 +903,12 @@ void DesktopHostAdapter::sendReadHistory(
 	auto &api = session->api();
 	const auto peer = session->data().peer(ToTdPeerId(peerId));
 	const auto upto = MTP_int(static_cast<int>(maxId));
-	if (const auto channel = peer->asChannel()) {
+	if (topicRootId != kNoTopic && peer->isChannel()) {
+		api.request(MTPmessages_ReadDiscussion(
+			peer->input(),
+			MTP_int(static_cast<int32>(topicRootId)),
+			upto)).send();
+	} else if (const auto channel = peer->asChannel()) {
 		api.request(MTPchannels_ReadHistory(
 			channel->inputChannel(),
 			upto)).send();

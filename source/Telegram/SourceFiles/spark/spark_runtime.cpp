@@ -1,6 +1,9 @@
 #include "spark/spark_runtime.h"
 
 #include "spark/features/ghost_mode_controller.h"
+#include "spark/features/spark_local_premium.h"
+#include "spark/features/spark_media_radar.h"
+#include "spark/features/spark_nextgen.h"
 #include "spark/features/spark_power_tools.h"
 #include "spark/spark_async.h"
 #include "spark/spark_host.h"
@@ -11,6 +14,7 @@
 #include "spark/ai/spark_ai_engine.h"
 #include "spark/plugins/spark_plugin_engine.h"
 #include "spark/plugins/spark_python_modules.h"
+#include "spark/ui/spark_theme_studio.h"
 #include "apiwrap.h"
 #include "base/timer.h"
 #include "base/unixtime.h"
@@ -23,13 +27,18 @@
 #include "history/history.h"
 #include "history/history_item.h"
 #include "main/main_session.h"
+#include "mainwindow.h"
+#include "ui/text/text_utilities.h"
 #include "ui/toast/toast.h"
 #include "window/notifications_manager.h"
+#include "window/window_controller.h"
+#include "window/window_session_controller.h"
 
 #include <algorithm>
 #include <cstdint>
 #include <map>
 #include <vector>
+#include <QtCore/QDateTime>
 #include <QtWidgets/QApplication>
 #include <QtWidgets/QWidget>
 #include <crl/crl_on_main.h>
@@ -202,7 +211,73 @@ void refreshFilteredHistoriesOnMain() {
 
 void powerTimerTick() {
 	auto &runtime = state();
+	if (!Core::App().passcodeLocked()) {
+		NextGen::pollStreamingProcessesAsync();
+	}
 	if (!Core::App().passcodeLocked() && !SparkSettings::streamerMode()) {
+		const auto nowMs = static_cast<qint64>(
+			QDateTime::currentMSecsSinceEpoch());
+		const auto dueSnoozes = NextGen::popDueSnoozedChats(nowMs);
+		for (const auto &entry : dueSnoozes) {
+			const auto title = entry.peerTitle.isEmpty()
+				? Spark::Tr("Chat %1", "Чат %1", "Chat %1").arg(entry.peerId)
+				: entry.peerTitle;
+			const auto body = Spark::Tr(
+				"\u23F0 Snoozed Chat \u00B7 %1",
+				"\u23F0 Отложенный чат \u00B7 %1",
+				"\u23F0 Zurückgestellter Chat \u00B7 %1").arg(title);
+
+			Main::Session *entrySession = nullptr;
+			if (const auto found = runtime.sessionPtrs.find(entry.accountId);
+				found != runtime.sessionPtrs.end()) {
+				entrySession = found->second.get();
+			}
+			auto *controller = entrySession
+				? entrySession->tryResolveWindow()
+				: nullptr;
+			if (controller) {
+				QApplication::alert(controller->widget().get());
+			} else if (auto *activeWin = Core::App().activePrimaryWindow()) {
+				QApplication::alert(activeWin->widget().get());
+			}
+			if (controller) {
+				auto toastText = TextWithEntities{ body };
+				toastText.append(u"  "_q).append(
+					::Ui::Text::Link(
+						::Ui::Text::Semibold(Spark::Tr(
+							"Open",
+							"Открыть",
+							"Öffnen")),
+						u"internal:spark-snooze"_q));
+				const auto controllerWeak = base::make_weak(controller);
+				const auto peerId = entry.peerId;
+				controller->showToast(::Ui::Toast::Config{
+					.text = std::move(toastText),
+					.filter = [controllerWeak, peerId](
+							const ClickHandlerPtr &,
+							Qt::MouseButton button) {
+						if (button == Qt::LeftButton) {
+							if (const auto strong = controllerWeak.get()) {
+								strong->window().activate();
+								strong->showPeerHistory(
+									::PeerId(peerId),
+									::Window::SectionShow::Way::ClearStack,
+									::ShowAtUnreadMsgId);
+								return true;
+							}
+						}
+						return false;
+					},
+					.duration = crl::time(10000),
+				});
+			} else {
+				::Ui::Toast::Show(::Ui::Toast::Config{
+					.text = { body },
+					.duration = crl::time(10000),
+				});
+			}
+		}
+
 		const auto now = static_cast<std::int64_t>(base::unixtime::now());
 		if (PowerTools::hasDueReminders(now)) {
 			runtime.storage.post([now] {
@@ -216,14 +291,89 @@ void powerTimerTick() {
 						return;
 					}
 					for (const auto &entry : due) {
-						::Ui::Toast::Show(
-							Spark::Tr(
-								"\u23F0 Reminder \u00B7 ",
-								"\u23F0 Напоминание \u00B7 ",
-								"\u23F0 Erinnerung \u00B7 ")
-								+ entry.peerName
-								+ u": "_q
-								+ entry.previewText);
+						const auto body = Spark::Tr(
+							"\u23F0 Reminder \u00B7 ",
+							"\u23F0 Напоминание \u00B7 ",
+							"\u23F0 Erinnerung \u00B7 ")
+							+ entry.peerName
+							+ u": "_q
+							+ entry.previewText;
+						Main::Session *entrySession = nullptr;
+						if (const auto found = state().sessionPtrs.find(
+								entry.accountId);
+							found != state().sessionPtrs.end()) {
+							entrySession = found->second.get();
+						}
+						auto *controller = entrySession
+							? entrySession->tryResolveWindow()
+							: nullptr;
+						if (controller) {
+							QApplication::alert(controller->widget().get());
+						} else if (auto *activeWin =
+								Core::App().activePrimaryWindow()) {
+							QApplication::alert(activeWin->widget().get());
+						}
+						auto *peer = entrySession
+							? entrySession->data().peerLoaded(
+								::PeerId(entry.peerId))
+							: nullptr;
+						if (controller && peer) {
+							auto toastText = TextWithEntities{ body };
+							toastText.append(u"  "_q).append(
+								::Ui::Text::Link(
+									::Ui::Text::Semibold(Spark::Tr(
+										"Open",
+										"Открыть",
+										"Öffnen")),
+									u"internal:spark-reminder"_q));
+							const auto controllerWeak =
+								base::make_weak(controller);
+							const auto peerId = entry.peerId;
+							const auto msgId = entry.msgId;
+							controller->showToast(::Ui::Toast::Config{
+								.text = std::move(toastText),
+								.filter = [controllerWeak, peerId, msgId](
+										const ClickHandlerPtr &,
+										Qt::MouseButton button) {
+									if (button == Qt::LeftButton) {
+										if (const auto strong =
+												controllerWeak.get()) {
+											if (auto *target = strong->session()
+													.data()
+													.peerLoaded(
+														::PeerId(peerId))) {
+												strong->window().activate();
+												strong->showPeerHistory(
+													target,
+													::Window::SectionShow(),
+													msgId > 0
+														? ::MsgId(msgId)
+														: ::ShowAtUnreadMsgId);
+												return true;
+											}
+										}
+									}
+									return false;
+								},
+								.duration = crl::time(10000),
+							});
+							if (auto *item = entrySession->data().message(
+									::PeerId(entry.peerId),
+									::MsgId(entry.msgId))) {
+								if (!controller->widget()->isActiveWindow()) {
+									Core::App().notifications()
+										.manager()
+										.showNotification({
+											.item = item,
+										});
+								}
+							}
+						} else {
+							::Ui::Toast::Show(::Ui::Toast::Config{
+								.text = { body },
+								.duration = crl::time(10000),
+							});
+						}
 					}
 				});
 			});
@@ -293,8 +443,31 @@ void sessionStarted(Main::Session *session) {
 	const auto first = runtime.sessions.empty();
 	++runtime.sessions[accountId];
 	runtime.sessionPtrs[accountId] = base::make_weak(session);
+	LocalPremium::applyToSelfUser(session->user());
 	Ai::Engine::instance().start();
 	if (first) {
+		ThemeStudio::ensureInitialized();
+		NextGen::ensureInitialized();
+		crl::on_main([] {
+			ThemeStudio::applyPaletteOverrides(true);
+			NextGen::syncLocalIpcServer();
+		});
+		SparkSettings::changes() | rpl::on_next([](const QString &key) {
+			if (key == u"LocalPremium.Changed"_q
+				|| key == u"Power.LocalPremiumBadge"_q) {
+				crl::on_main([] {
+					for (const auto &[accId, weak] : state().sessionPtrs) {
+						if (const auto s = weak.get()) {
+							LocalPremium::applyToSelfUser(s->user());
+						}
+					}
+				});
+			} else if (key == u"NextGen.IpcChanged"_q) {
+				crl::on_main([] {
+					NextGen::syncLocalIpcServer();
+				});
+			}
+		}, runtime.locks);
 		Core::App().passcodeLockChanges() | rpl::on_next([](bool locked) {
 			auto &runtime = state();
 			if (locked) {
@@ -353,6 +526,7 @@ void privacyModeChanged(bool active) {
 		runtime.storage.post([] {
 			StorageQueue::instance().remount();
 			PowerTools::reloadFromDatabase();
+			MediaRadar::reloadFromDatabase();
 		});
 		scheduleAllSessionsReconcile();
 	}

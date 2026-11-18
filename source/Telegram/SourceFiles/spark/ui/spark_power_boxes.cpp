@@ -3,6 +3,7 @@
 
 #if defined(SPARK_DESKTOP_BUILD)
 
+#include "spark/features/spark_nextgen.h"
 #include "spark/features/spark_power_tools.h"
 #include "spark/spark_i18n.h"
 #include "spark/spark_settings.h"
@@ -11,6 +12,7 @@
 #include "api/api_common.h"
 #include "api/api_sending.h"
 #include "apiwrap.h"
+#include "base/call_delayed.h"
 #include "base/unixtime.h"
 #include "base/weak_ptr.h"
 #include "boxes/abstract_box.h"
@@ -26,6 +28,7 @@
 #include "data/data_photo.h"
 #include "data/data_photo_media.h"
 #include "data/data_session.h"
+#include "data/data_types.h"
 #include "data/data_user.h"
 #include "history/history.h"
 #include "history/history_item.h"
@@ -34,6 +37,7 @@
 #include "settings/settings_common.h"
 #include "storage/localimageloader.h"
 #include "storage/storage_media_prepare.h"
+#include "ui/abstract_button.h"
 #include "ui/boxes/confirm_box.h"
 #include "ui/chat/attach/attach_prepare.h"
 #include "ui/image/image.h"
@@ -1166,13 +1170,119 @@ void ShowPeerStickyNoteBox(
 	const auto peerId = static_cast<PeerId>(peer->id.value);
 	const auto peerName = peer->name();
 	const auto initialNote = PowerTools::peerNote(accountId, peerId);
+	const auto initialTag = NextGen::peerCrmTag(accountId, peerId);
 
 	auto box = Box([=](not_null<::Ui::GenericBox*> box) {
+		const auto selectedTag = box->lifetime().make_state<NextGen::PeerCrmTagInfo>(
+			initialTag);
+
 		box->setTitle(rpl::single(Spark::Tr(
 			"Sticky Note · %1",
 			"Заметка · %1",
 			"Haftnotiz · %1").arg(peerName)));
 		box->setWidth(st::boxWideWidth);
+
+		const auto layout = box->verticalLayout();
+		::Ui::AddSkip(layout);
+		::Ui::AddSubsectionTitle(
+			layout,
+			Spark::TrValue(
+				"CRM Tag",
+				"CRM-тег",
+				"CRM-Tag"));
+
+		const auto tagBar = box->addRow(
+			object_ptr<::Ui::RpWidget>(box),
+			st::boxRowPadding);
+		tagBar->resize(tagBar->width(), 34);
+		tagBar->setMinimumHeight(34);
+
+		struct TagPreset {
+			QString label;
+			QColor color;
+			bool clear = false;
+		};
+		const std::vector<TagPreset> presets = {
+			{ Spark::Tr("VIP", "VIP", "VIP"), QColor(0xFFE5A93B), false },
+			{ Spark::Tr("Work", "Работа", "Arbeit"), QColor(0xFF3B82F6), false },
+			{ Spark::Tr("Client", "Клиент", "Kunde"), QColor(0xFF10B981), false },
+			{ Spark::Tr("Priority", "Приоритет", "Priorität"), QColor(0xFFEF4444), false },
+			{ Spark::Tr("Clear", "Убрать", "Leeren"), QColor(), true },
+		};
+
+		std::vector<::Ui::AbstractButton*> tagButtons;
+		for (const auto &preset : presets) {
+			const auto btn = ::Ui::CreateChild<::Ui::AbstractButton>(tagBar);
+			btn->setPointerCursor(true);
+			const auto label = preset.label;
+			const auto color = preset.color;
+			const auto isClear = preset.clear;
+			btn->paintRequest() | rpl::on_next([=] {
+				QPainter p(btn);
+				p.setRenderHint(QPainter::Antialiasing, true);
+				const auto r = QRectF(btn->rect()).adjusted(1, 1, -1, -1);
+				QPainterPath path;
+				path.addRoundedRect(r, 8.0, 8.0);
+				const auto active = isClear
+					? selectedTag->label.isEmpty()
+					: (selectedTag->label == label);
+				if (isClear) {
+					p.fillPath(
+						path,
+						btn->isOver() ? st::windowBgOver->c : st::windowBg->c);
+					auto border = st::windowSubTextFg->c;
+					border.setAlpha(active ? 160 : 75);
+					p.setPen(QPen(border, active ? 1.5 : 1.0));
+					p.drawPath(path);
+					p.setPen(st::windowSubTextFg->c);
+				} else {
+					auto fill = color;
+					fill.setAlpha(active ? 225 : (btn->isOver() ? 100 : 48));
+					p.fillPath(path, fill);
+					p.setPen(QPen(color, active ? 2.0 : 1.0));
+					p.drawPath(path);
+					p.setPen(active ? QColor(255, 255, 255) : st::windowFg->c);
+				}
+				auto f = p.font();
+				f.setPointSizeF(9.0);
+				f.setWeight(active ? QFont::DemiBold : QFont::Normal);
+				p.setFont(f);
+				p.drawText(r, Qt::AlignCenter, label);
+			}, btn->lifetime());
+			btn->setClickedCallback([=] {
+				if (isClear) {
+					selectedTag->label.clear();
+					selectedTag->color = QColor();
+				} else {
+					selectedTag->label = label;
+					selectedTag->color = color;
+				}
+				tagBar->update();
+			});
+			tagButtons.push_back(btn);
+		}
+
+		tagBar->widthValue() | rpl::on_next([=](int w) {
+			if (w <= 0 || tagButtons.empty()) {
+				return;
+			}
+			const auto gap = 6;
+			const auto count = int(tagButtons.size());
+			const auto btnW = std::max(48, (w - gap * (count - 1)) / count);
+			int x = 0;
+			for (auto *btn : tagButtons) {
+				btn->setGeometry(x, 2, btnW, 30);
+				x += btnW + gap;
+			}
+		}, tagBar->lifetime());
+
+		::Ui::AddSkip(layout);
+		::Ui::AddSubsectionTitle(
+			layout,
+			Spark::TrValue(
+				"Private Sticky Note",
+				"Личная заметка",
+				"Private Haftnotiz"));
 
 		const auto noteField = box->addRow(
 			object_ptr<::Ui::InputField>(
@@ -1195,24 +1305,28 @@ void ShowPeerStickyNoteBox(
 		::Ui::AddDividerText(
 			box->verticalLayout(),
 			Spark::TrValue(
-				"Local-only privacy note: stored strictly in Spark's local "
-				"database on this device and never sent to Telegram.",
-				"Только локальная приватная заметка: хранится исключительно "
-				"в локальной базе Spark на этом устройстве и никогда не "
-				"отправляется в Telegram.",
-				"Nur lokale Datenschutznotiz: Wird ausschließlich in Sparks "
-				"lokaler Datenbank auf diesem Gerät gespeichert und niemals an "
-				"Telegram gesendet."));
+				"Local-only privacy note & CRM tag: stored strictly in Spark's "
+				"local storage on this device and never sent to Telegram.",
+				"Только локальная приватная заметка и CRM-тег: хранятся "
+				"исключительно на этом устройстве и никогда не отправляются "
+				"в Telegram.",
+				"Nur lokale Datenschutznotiz & CRM-Tag: Werden ausschließlich "
+				"lokal auf diesem Gerät gespeichert und niemals an Telegram "
+				"gesendet."));
 
 		box->addLeftButton(
 			Spark::TrValue("Clear", "Очистить", "Leeren"),
 			[=] {
 				noteField->clear();
+				selectedTag->label.clear();
+				selectedTag->color = QColor();
 				PowerTools::setPeerNote(accountId, peerId, QString());
+				NextGen::clearPeerCrmTag(accountId, peerId);
+				SparkSettings::publish(u"NextGen.StickyBarChanged"_q);
 				box->showToast(Spark::Tr(
-					"Sticky note cleared.",
-					"Заметка очищена.",
-					"Haftnotiz geleert."));
+					"Sticky note & CRM tag cleared.",
+					"Заметка и CRM-тег очищены.",
+					"Haftnotiz & CRM-Tag geleert."));
 				box->closeBox();
 			});
 
@@ -1221,15 +1335,25 @@ void ShowPeerStickyNoteBox(
 			[=] {
 				const auto note = noteField->getLastText().trimmed();
 				PowerTools::setPeerNote(accountId, peerId, note);
-				box->showToast(note.isEmpty()
+				if (selectedTag->label.trimmed().isEmpty()) {
+					NextGen::clearPeerCrmTag(accountId, peerId);
+				} else {
+					NextGen::setPeerCrmTag(
+						accountId,
+						peerId,
+						selectedTag->label,
+						selectedTag->color);
+				}
+				SparkSettings::publish(u"NextGen.StickyBarChanged"_q);
+				box->showToast((note.isEmpty() && selectedTag->label.isEmpty())
 					? Spark::Tr(
-						"Sticky note cleared.",
-						"Заметка очищена.",
-						"Haftnotiz geleert.")
+						"Sticky note & CRM tag cleared.",
+						"Заметка и CRM-тег очищены.",
+						"Haftnotiz & CRM-Tag geleert.")
 					: Spark::Tr(
-						"Sticky note saved locally.",
-						"Заметка сохранена локально.",
-						"Haftnotiz lokal gespeichert."));
+						"Sticky note & CRM tag saved locally.",
+						"Заметка и CRM-тег сохранены локально.",
+						"Haftnotiz & CRM-Tag lokal gespeichert."));
 				box->closeBox();
 			});
 
@@ -2281,10 +2405,30 @@ void ShowExportChatArchiveBox(
 
 	const auto sharedMessages = std::make_shared<std::vector<ExportMessage>>(
 		std::move(messages));
+	const auto sharedSeenIds = std::make_shared<std::set<MsgId>>(
+		std::move(seenIds));
+	const auto weakSession = base::make_weak(&session);
+	const auto tdPeerId = peer->id;
 
 	auto box = Box([=](not_null<::Ui::GenericBox*> box) {
-		const auto format = box->lifetime().make_state<ExportFormat>(
-			ExportFormat::Html);
+		struct ArchiveState {
+			ExportFormat format = ExportFormat::Html;
+			int serverDepth = 0;
+			bool exporting = false;
+			int fetchedCount = 0;
+			mtpRequestId activeRequestId = 0;
+			::Ui::FlatLabel *progressLabel = nullptr;
+		};
+		const auto st = box->lifetime().make_state<ArchiveState>();
+
+		box->lifetime().add([weakSession, st] {
+			if (st->activeRequestId) {
+				if (const auto s = weakSession.get()) {
+					s->api().request(st->activeRequestId).cancel();
+				}
+				st->activeRequestId = 0;
+			}
+		});
 
 		box->setTitle(rpl::single(Spark::Tr(
 			"Export Chat Archive · %1",
@@ -2301,7 +2445,7 @@ void ShowExportChatArchiveBox(
 				"Состав архива",
 				"Archivumfang"));
 
-		box->addRow(
+		st->progressLabel = box->addRow(
 			object_ptr<::Ui::FlatLabel>(
 				box,
 				Spark::Tr(
@@ -2321,12 +2465,55 @@ void ShowExportChatArchiveBox(
 		::Ui::AddSubsectionTitle(
 			layout,
 			Spark::TrValue(
+				"Server History Depth",
+				"Глубина истории с сервера",
+				"Server-Verlaufstiefe"));
+
+		const auto depthGroup = std::make_shared<::Ui::RadioenumGroup<int>>(0);
+		const auto addDepthRadio = [&](int depth, const QString &label) {
+			box->addRow(
+				object_ptr<::Ui::Radioenum<int>>(
+					box,
+					depthGroup,
+					depth,
+					label,
+					st::defaultCheckbox),
+				st::boxRowPadding);
+		};
+		addDepthRadio(
+			0,
+			Spark::Tr(
+				"Loaded Messages Only",
+				"Только загруженные сообщения",
+				"Nur geladene Nachrichten"));
+		addDepthRadio(
+			500,
+			Spark::Tr(
+				"Fetch up to 500 Messages from Server",
+				"Догрузить до 500 сообщений с сервера",
+				"Bis zu 500 Nachrichten vom Server abrufen"));
+		addDepthRadio(
+			2000,
+			Spark::Tr(
+				"Fetch up to 2,000 Messages from Server",
+				"Догрузить до 2 000 сообщений с сервера",
+				"Bis zu 2.000 Nachrichten vom Server abrufen"));
+		depthGroup->setChangedCallback([=](int next) {
+			if (!st->exporting) {
+				st->serverDepth = next;
+			}
+		});
+
+		::Ui::AddSkip(layout);
+		::Ui::AddSubsectionTitle(
+			layout,
+			Spark::TrValue(
 				"Output Format",
 				"Формат вывода",
 				"Ausgabeformat"));
 
 		const auto group = std::make_shared<::Ui::RadioenumGroup<ExportFormat>>(
-			*format);
+			st->format);
 		box->addRow(
 			object_ptr<::Ui::Radioenum<ExportFormat>>(
 				box,
@@ -2350,13 +2537,184 @@ void ShowExportChatArchiveBox(
 				st::defaultCheckbox),
 			st::boxRowPadding);
 		group->setChangedCallback([=](ExportFormat next) {
-			*format = next;
+			if (!st->exporting) {
+				st->format = next;
+			}
 		});
+
+		const auto weakBox = QPointer<::Ui::GenericBox>(box.get());
+
+		const auto writeArchiveFile = [=](const QString &path, bool isHtml) {
+			if (!weakBox) {
+				return;
+			}
+			std::sort(
+				sharedMessages->begin(),
+				sharedMessages->end(),
+				[](const ExportMessage &a, const ExportMessage &b) {
+					if (a.date != b.date) {
+						return a.date < b.date;
+					}
+					return a.msgId < b.msgId;
+				});
+			const auto bytes = isHtml
+				? BuildDarkModeArchiveHtml(
+					peerName,
+					peerId,
+					*sharedMessages).toUtf8()
+				: BuildArchiveJsonBytes(
+					peerName,
+					peerId,
+					*sharedMessages);
+			QString err;
+			if (WriteBytesAtomically(path, bytes, &err)) {
+				weakBox->showToast(Spark::Tr(
+					"Exported %1 messages to %2.",
+					"Экспортировано %1 сообщений в %2.",
+					"%1 Nachrichten nach %2 exportiert.").arg(
+					QString::number(sharedMessages->size()),
+					QFileInfo(path).fileName()));
+				weakBox->closeBox();
+			} else {
+				st->exporting = false;
+				weakBox->showToast(Spark::Tr(
+					"Export failed: %1",
+					"Ошибка экспорта: %1",
+					"Export fehlgeschlagen: %1").arg(err));
+			}
+		};
+
+		const auto fetchChunk = std::make_shared<Fn<void(
+			int32,
+			int,
+			QString,
+			bool)>>();
+		*fetchChunk = [=](
+				int32 offsetId,
+				int targetDepth,
+				const QString &outPath,
+				bool isHtml) {
+			if (!weakBox) {
+				return;
+			}
+			const auto s = weakSession.get();
+			const auto targetPeer = s ? s->data().peerLoaded(tdPeerId) : nullptr;
+			if (!s || !targetPeer) {
+				writeArchiveFile(outPath, isHtml);
+				return;
+			}
+			const auto chunkLimit = std::clamp(
+				targetDepth - st->fetchedCount,
+				1,
+				100);
+			st->activeRequestId = s->api().request(MTPmessages_GetHistory(
+				targetPeer->input(),
+				MTP_int(offsetId),
+				MTP_int(0),
+				MTP_int(0),
+				MTP_int(chunkLimit),
+				MTP_int(0),
+				MTP_int(0),
+				MTP_long(0)
+			)).done([=](const MTPmessages_Messages &result) {
+				st->activeRequestId = 0;
+				if (!weakBox) {
+					return;
+				}
+				const auto s2 = weakSession.get();
+				if (!s2) {
+					writeArchiveFile(outPath, isHtml);
+					return;
+				}
+				int batchCount = 0;
+				int32 minBatchId = offsetId;
+				bool hasMinId = false;
+
+				result.match([&](const MTPDmessages_messagesNotModified &) {
+				}, [&](const auto &data) {
+					s2->data().processUsers(data.vusers());
+					s2->data().processChats(data.vchats());
+					s2->data().processMessages(
+						data.vmessages(),
+						NewMessageType::Existing);
+
+					const auto &vec = data.vmessages().v;
+					batchCount = int(vec.size());
+					for (const auto &msg : vec) {
+						const auto tdMsgId = IdFromMessage(msg);
+						const auto rawId = static_cast<int32>(tdMsgId.bare);
+						if (rawId > 0 && (!hasMinId || rawId < minBatchId)) {
+							minBatchId = rawId;
+							hasMinId = true;
+						}
+						const auto sparkId = static_cast<MsgId>(tdMsgId.bare);
+						if (sparkId <= 0
+							|| !sharedSeenIds->insert(sparkId).second) {
+							continue;
+						}
+						if (const auto item = s2->data().message(
+								tdPeerId,
+								tdMsgId)) {
+							sharedMessages->push_back(ExportMessage{
+								.msgId = sparkId,
+								.date = item->date(),
+								.senderName = item->from()->name(),
+								.text = DescribeItemTextForArchive(item),
+								.deleted = item->sparkDeleted(),
+								.outgoing = item->out(),
+							});
+						}
+					}
+				});
+
+				st->fetchedCount += batchCount;
+				if (st->progressLabel) {
+					st->progressLabel->setText(Spark::Tr(
+						"Fetched %1 / %2 messages from server (%3 total in archive)...",
+						"Загружено %1 / %2 сообщений с сервера (всего в архиве: %3)...",
+						"%1 / %2 Nachrichten vom Server abgerufen (%3 gesamt)...")
+						.arg(QString::number(st->fetchedCount))
+						.arg(QString::number(targetDepth))
+						.arg(QString::number(sharedMessages->size())));
+				}
+
+				const auto canContinue = (batchCount > 0)
+					&& hasMinId
+					&& (minBatchId > 1)
+					&& (offsetId == 0 || minBatchId < offsetId)
+					&& (st->fetchedCount < targetDepth);
+				if (!canContinue) {
+					writeArchiveFile(outPath, isHtml);
+					return;
+				}
+				base::call_delayed(crl::time(250), weakBox.data(), [=] {
+					if (weakBox && st->exporting) {
+						(*fetchChunk)(minBatchId, targetDepth, outPath, isHtml);
+					}
+				});
+			}).fail([=](const MTP::Error &error) {
+				st->activeRequestId = 0;
+				if (!weakBox) {
+					return;
+				}
+				weakBox->showToast(Spark::Tr(
+					"Server fetch paused (%1); exporting %2 collected messages.",
+					"Загрузка с сервера прервана (%1); экспорт %2 сообщений.",
+					"Serverabruf gestoppt (%1); %2 gesammelte Nachrichten werden exportiert.")
+					.arg(error.type())
+					.arg(sharedMessages->size()));
+				writeArchiveFile(outPath, isHtml);
+			}).send();
+		};
 
 		box->addButton(
 			Spark::TrValue("Export...", "Экспорт...", "Exportieren..."),
 			[=] {
-				const auto isHtml = (*format == ExportFormat::Html);
+				if (st->exporting) {
+					return;
+				}
+				const auto isHtml = (st->format == ExportFormat::Html);
+				const auto depth = st->serverDepth;
 				const auto ext = isHtml ? u".html"_q : u".json"_q;
 				const auto filter = isHtml
 					? Spark::Tr(
@@ -2370,7 +2728,7 @@ void ShowExportChatArchiveBox(
 						"JSON-Archiv (*.json);;")
 						+ ::FileDialog::AllFilesFilter();
 				::FileDialog::GetWritePath(
-					QPointer<QWidget>(box.get()),
+					weakBox,
 					Spark::Tr(
 						"Export Chat Archive",
 						"Экспорт архива чата",
@@ -2378,33 +2736,23 @@ void ShowExportChatArchiveBox(
 					filter,
 					filedialogDefaultName(u"spark_chat_archive"_q, ext),
 					crl::guard(box, [=](QString &&path) {
-						if (path.isEmpty()) {
+						if (path.isEmpty() || !weakBox) {
 							return;
 						}
-						const auto bytes = isHtml
-							? BuildDarkModeArchiveHtml(
-								peerName,
-								peerId,
-								*sharedMessages).toUtf8()
-							: BuildArchiveJsonBytes(
-								peerName,
-								peerId,
-								*sharedMessages);
-						QString err;
-						if (WriteBytesAtomically(path, bytes, &err)) {
-							box->showToast(Spark::Tr(
-								"Exported %1 messages to %2.",
-								"Экспортировано %1 сообщений в %2.",
-								"%1 Nachrichten nach %2 exportiert.").arg(
-								QString::number(sharedMessages->size()),
-								QFileInfo(path).fileName()));
-							box->closeBox();
-						} else {
-							box->showToast(Spark::Tr(
-								"Export failed: %1",
-								"Ошибка экспорта: %1",
-								"Export fehlgeschlagen: %1").arg(err));
+						st->exporting = true;
+						if (depth <= 0) {
+							writeArchiveFile(path, isHtml);
+							return;
 						}
+						st->fetchedCount = 0;
+						if (st->progressLabel) {
+							st->progressLabel->setText(Spark::Tr(
+								"Fetching server history: 0 / %1 messages...",
+								"Загрузка истории с сервера: 0 / %1 сообщений...",
+								"Serververlauf wird abgerufen: 0 / %1 Nachrichten...")
+								.arg(QString::number(depth)));
+						}
+						(*fetchChunk)(0, depth, path, isHtml);
 					}));
 			});
 

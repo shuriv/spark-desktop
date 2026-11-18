@@ -1,15 +1,11 @@
-"""Spark Desktop - hook_utils Python SDK shim (SDK 1.4.3.10).
+"""Spark Desktop - hook_utils Python SDK shim (SDK 1.5.0).
 
-exteraGram plugins use ``hook_utils.hook_method`` for Android JVM / Xposed
-hooks. Those cannot run on Desktop: every UI hook is a no-op that returns an
-:class:`Unhook` handle and logs the exact warning
-``"Skipped Android JVM UI hook on Desktop"``. Non-UI hooks are still accepted
-and kept in a registry via :func:`register_non_ui_hook` so desktop-side code
-can consult them.
-
-This module also installs a synthetic ``java`` / ``java.jclass`` package into
-``sys.modules`` so ``from java import jclass`` / ``import java.jclass`` imports
-from Android-oriented (Profile B) plugins succeed without a JVM.
+exteraGram plugins use ``hook_utils.hook_method``, ``hook_all_methods``,
+``hook_all_constructors``, ``find_class``, ``get_private_field``, and
+``get_static_private_field`` for Android JVM / Xposed hooks. Those cannot run
+on Desktop: every UI hook is a no-op that returns an :class:`Unhook` handle
+(or list of handles) and logs the fixed warning
+``"Skipped Android JVM UI hook on Desktop"``.
 """
 
 from __future__ import annotations
@@ -21,6 +17,16 @@ WARNING = "Skipped Android JVM UI hook on Desktop"
 
 _non_ui_hooks = {}
 _shim_log = []
+
+
+class MethodHook:
+    """Base class for Xposed-style method hook callbacks."""
+
+    def before_hooked_method(self, param):
+        pass
+
+    def after_hooked_method(self, param):
+        pass
 
 
 class Unhook:
@@ -66,11 +72,7 @@ def _target_name(first):
 
 
 def hook_method(*args, **kwargs):
-    """No-op Android JVM UI hook. Returns an :class:`Unhook` handle.
-
-    The first positional argument (or ``class_name`` / ``target`` keyword) is
-    captured only for diagnostics; it is never used to touch a real class.
-    """
+    """No-op Android JVM UI hook. Returns an :class:`Unhook` handle."""
     if args:
         target = _target_name(args[0])
     else:
@@ -79,19 +81,70 @@ def hook_method(*args, **kwargs):
     return Unhook(target)
 
 
+def hook_all_methods(*args, **kwargs):
+    """No-op Android JVM hook across overloads. Returns a list of :class:`Unhook`."""
+    target = _target_name(args[0]) if args else str(kwargs.get("class_name") or "")
+    if len(args) > 1 and isinstance(args[1], str):
+        target = f"{target}.{args[1]}" if target else args[1]
+    _log_warning()
+    return [Unhook(target)]
+
+
+def hook_all_constructors(*args, **kwargs):
+    """No-op Android JVM constructor hook. Returns a list of :class:`Unhook`."""
+    target = _target_name(args[0]) if args else str(kwargs.get("class_name") or "")
+    _log_warning()
+    return [Unhook(target)]
+
+
 def unhook(handle):
     """Release a previously returned :class:`Unhook` handle."""
+    if isinstance(handle, (list, tuple)):
+        for item in handle:
+            unhook(item)
+        return True
     if isinstance(handle, Unhook):
         return handle.unhook()
     return True
 
 
-def register_non_ui_hook(name, callback, *args, **kwargs):
-    """Register a NON-UI hook that desktop code may still consult.
+def unhook_method(handle):
+    """Alias for :func:`unhook`."""
+    return unhook(handle)
 
-    Unlike :func:`hook_method`, this retains the callable so non-UI hooks are
-    not silently lost; a UI-style hook is still skipped and returns an Unhook.
-    """
+
+def find_class(class_name, class_loader=None):
+    """Return a shim class for ``class_name`` without touching a JVM."""
+    return _jclass(str(class_name or "java.lang.Object"))
+
+
+def get_private_field(obj, field_name):
+    """Safely read an attribute/field from a shim or Python object."""
+    if obj is None:
+        return None
+    return getattr(obj, str(field_name), None)
+
+
+def get_static_private_field(cls, field_name):
+    """Safely read a static attribute/field from a shim or Python class."""
+    if cls is None:
+        return None
+    return getattr(cls, str(field_name), None)
+
+
+def set_private_field(obj, field_name, value):
+    """Safely write an attribute/field on a shim or Python object."""
+    if obj is None:
+        return False
+    try:
+        setattr(obj, str(field_name), value)
+        return True
+    except Exception:
+        return False
+
+
+def register_non_ui_hook(name, callback, *args, **kwargs):
+    """Register a NON-UI hook that desktop code may still consult."""
     _non_ui_hooks[name] = callback
     handle = Unhook(name)
     return handle
@@ -104,10 +157,6 @@ def get_registered_hooks():
 def get_shim_log():
     return list(_shim_log)
 
-
-# ---------------------------------------------------------------------------
-# Synthetic java / java.jclass package (Profile B imports).
-# ---------------------------------------------------------------------------
 
 class _JClassPlaceholder:
     """Inert stand-in for ``java.jclass.jclass(name)`` results."""
@@ -150,26 +199,36 @@ def _jclass(name=None, *args, **kwargs):
 def _install_java_shim():
     if "java" not in _sys.modules:
         java_pkg = _types.ModuleType("java")
-        java_pkg.__path__ = []  # mark as a package so java.jclass imports work
+        java_pkg.__path__ = []
         _sys.modules["java"] = java_pkg
     java_pkg = _sys.modules["java"]
-    java_pkg.jclass = _jclass
+    if not hasattr(java_pkg, "jclass"):
+        java_pkg.jclass = _jclass
 
-    jclass_mod = _types.ModuleType("java.jclass")
-    jclass_mod.jclass = _jclass
-    jclass_mod.JClass = _JClassPlaceholder
-    jclass_mod.__all__ = ["jclass", "JClass"]
-    _sys.modules["java.jclass"] = jclass_mod
-    java_pkg.jclass_mod = jclass_mod
+    if "java.jclass" not in _sys.modules:
+        jclass_mod = _types.ModuleType("java.jclass")
+        jclass_mod.jclass = _jclass
+        jclass_mod.JClass = _JClassPlaceholder
+        jclass_mod.__all__ = ["jclass", "JClass"]
+        _sys.modules["java.jclass"] = jclass_mod
+        java_pkg.jclass_mod = jclass_mod
 
 
 _install_java_shim()
 
 __all__ = [
     "WARNING",
+    "MethodHook",
     "Unhook",
     "hook_method",
+    "hook_all_methods",
+    "hook_all_constructors",
     "unhook",
+    "unhook_method",
+    "find_class",
+    "get_private_field",
+    "get_static_private_field",
+    "set_private_field",
     "register_non_ui_hook",
     "get_registered_hooks",
     "get_shim_log",
@@ -177,6 +236,5 @@ __all__ = [
     "JClass",
 ]
 
-# Convenience re-exports matching `from java.jclass import jclass` usage.
 jclass = _jclass
 JClass = _JClassPlaceholder

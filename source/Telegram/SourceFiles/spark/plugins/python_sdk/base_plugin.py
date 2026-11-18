@@ -1,72 +1,81 @@
-"""Spark Desktop - exteraGram Plugin Class API (SDK 1.4.3.10).
+"""Spark Desktop - exteraGram Plugin Class API (SDK 1.5.0).
 
-This is the Python-side SDK shipped next to the executable (``spark_sdk``) and
-added to ``sys.path`` by the embedded runtime. It is intentionally dual-mode:
-
-  * Embedded app: the native C++ ``base_plugin`` module (a pybind11 embedded
-    module) is registered under ``_spark_native_base_plugin``; this file
-    re-exports its enums/value types and provides a subclass ``BasePlugin``
-    bridge onto the native ``BasePlugin`` so settings/menu/hook calls go
-    through the real Spark::Storage / C++ menu registry.
-  * Standalone / tooling: no native backend is importable, so the complete
-    pure-Python fallback below is used. It is fully functional (settings,
-    menus, hooks, lifecycle) and can be imported and instantiated with a plain
-    ``python`` interpreter for tests and offline plugin development.
-
-Metadata keys follow the exteraGram convention and are validated at module
-load time by the C++ PythonEngine AST classifier (without executing the file).
+Dual-mode bridge:
+  * Embedded app: re-exports the native pybind11 ``_spark_native_base_plugin``
+    module and subclasses its ``BasePlugin`` so settings, menus, and hooks go
+    through Spark::Storage and PythonEngine.
+  * Standalone / tooling: complete pure-Python fallback.
 """
 
 from __future__ import annotations
 
+import inspect as _inspect
 import json as _json
 import sys as _sys
 from enum import IntEnum
 
-# SDK / app version constants mirrored from the native side.
-SPARK_APP_VERSION = "12.5.1"
-SPARK_SDK_VERSION = "1.4.3.10"
+SPARK_APP_VERSION = "13.1.5"
+SPARK_SDK_VERSION = "1.5.0"
 
-# ---------------------------------------------------------------------------
-# Dual-mode native backend detection.
-# ---------------------------------------------------------------------------
 _native = _sys.modules.get("_spark_native_base_plugin")
 if _native is None:
     try:
         import _spark_native_base_plugin as _native  # type: ignore
-    except Exception:  # pragma: no cover - standalone fallback
+    except Exception:
         _native = None
 
 __spark_native__ = bool(_native is not None and hasattr(_native, "BasePlugin"))
 
+
+def _invoke_hook_callable(fn, cur, extra, account_id, tl_name):
+    """Invoke a 1-arg ``(cur)``, 2-arg ``(account, cur)``, 3-arg
+    ``(name, account, cur)`` or ``*extra`` hook callable without TypeError."""
+    try:
+        sig = _inspect.signature(fn)
+        params = list(sig.parameters.values())
+        has_var = any(p.kind == _inspect.Parameter.VAR_POSITIONAL for p in params)
+        pos = [
+            p for p in params
+            if p.kind in (
+                _inspect.Parameter.POSITIONAL_ONLY,
+                _inspect.Parameter.POSITIONAL_OR_KEYWORD,
+            )
+        ]
+    except (ValueError, TypeError):
+        return fn(cur, *extra)
+
+    if has_var:
+        return fn(cur, *extra)
+    count = len(pos)
+    if count == 0:
+        return fn()
+    if count == 1:
+        return fn(cur)
+    if count == 2:
+        return fn(account_id, cur)
+    if count == 3:
+        return fn(tl_name, account_id, cur)
+    return fn(cur, *extra)
+
+
 if __spark_native__:
-    # Re-export / subclass bridge onto the native C++ implementation.
     HookStrategy = _native.HookStrategy
     HookResult = _native.HookResult
     AppEvent = _native.AppEvent
     MenuItemType = _native.MenuItemType
     MenuItemData = _native.MenuItemData
+    MethodHook = getattr(_native, "MethodHook", None)
+    if MethodHook is None:
+        from hook_utils import MethodHook  # type: ignore
 
     class BasePlugin(_native.BasePlugin):
-        """Thin subclass bridge: all behaviour comes from the native class.
-
-        Subclassing (rather than a plain alias) keeps ``isinstance``/``issubclass``
-        relationships intact for plugin discovery and lets plugins override any
-        lifecycle or hook method exactly as they would against the native type.
-        """
+        """Thin subclass bridge onto the native C++ BasePlugin."""
 
         __module__ = __name__
-        pass
 
-    # Reuse the native module's registry so C++ registeredMenuItems() sees the
-    # exact same objects.
     _menu_registry = _native._menu_registry
 
 else:
-    # -----------------------------------------------------------------------
-    # Pure-Python fallback (standalone). Fully functional, no native calls.
-    # -----------------------------------------------------------------------
-
     class HookStrategy(IntEnum):
         DEFAULT = 0
         CANCEL = 1
@@ -97,16 +106,17 @@ else:
     def _menu_type_name(value):
         return _MENU_TYPE_NAMES.get(int(value), "MAIN_MENU")
 
-    class HookResult:
-        """Result of a hook callback.
+    class MethodHook:
+        """Base class for Xposed-style method hook callbacks."""
 
-        strategy  - one of :class:`HookStrategy`.
-        request   - modified outgoing request (pre_request_hook).
-        response  - modified response (post_request_hook).
-        update    - modified single update (on_update_hook).
-        updates   - modified update list (on_updates_hook).
-        params    - modified message/send params (on_send_message_hook).
-        """
+        def before_hooked_method(self, param):
+            pass
+
+        def after_hooked_method(self, param):
+            pass
+
+    class HookResult:
+        """Result of a hook callback."""
 
         __slots__ = ("strategy", "request", "response", "update",
             "updates", "params")
@@ -147,8 +157,6 @@ else:
             return "MenuItemData(menu_type=%r, text=%r, priority=%r)" % (
                 self.menu_type, self.text, self.priority)
 
-    # handle -> {plugin_id, menu_type, text, item_id, icon, subtext,
-    #            priority, callback, handle}
     _menu_registry = {}
     _next_handle = [1]
 
@@ -175,12 +183,7 @@ else:
                 del _menu_registry[handle]
 
     class SettingsBackend:
-        """In-memory JSON settings backend used by the standalone fallback.
-
-        The embedded runtime replaces this transparently with the native
-        Spark::Storage-backed implementation; the API (get/set as JSON text)
-        is identical so plugin code never branches on the mode.
-        """
+        """In-memory JSON settings backend used by the standalone fallback."""
 
         def __init__(self):
             self._store = {}
@@ -219,17 +222,13 @@ else:
         return (HookStrategy.DEFAULT, cur, False)
 
     class BasePlugin:
-        """Base class every Spark Desktop plugin subclasses.
-
-        Metadata is normally declared at module level (``__id__``, ``__name__``,
-        ...). The C++ engine mirrors it onto the instance as dynamic attributes;
-        standalone callers may set them directly or pass them to the constructor.
-        All lifecycle and hook methods are overridable by the subclass.
-        """
+        """Base class every Spark Desktop plugin subclasses."""
 
         def __init__(self, **metadata):
             self._spark_plugin_id = metadata.pop("plugin_id", "")
-            self._spark_hooks = {}        # key -> [(priority, match, cb)]
+            self._spark_account_id = 0
+            self._spark_hooks = {}
+            self._spark_disabled_hooks = set()
             self._spark_settings_cache = {}
             self._spark_menus = []
             self.__id__ = metadata.pop("__id__", "")
@@ -258,7 +257,14 @@ else:
         def create_settings(self):
             pass
 
-        # ---- settings (via the settings backend) ---------------------------
+        def log(self, message):
+            try:
+                from client_utils import log as _clog
+                _clog(message, plugin_id=self._spark_plugin_id or "plugin")
+            except Exception:
+                pass
+
+        # ---- settings -----------------------------------------------------
         def get_setting(self, key, default=None):
             raw = _settings_backend.get(self._spark_plugin_id, str(key),
                 _json.dumps(default))
@@ -307,6 +313,13 @@ else:
 
         # ---- hook registration --------------------------------------------
         def add_hook(self, name, match_substring=False, priority=0):
+            self._spark_disabled_hooks.discard(name)
+            if callable(match_substring):
+                cb = match_substring
+                self._spark_hooks.setdefault(name, []).append(
+                    (int(priority), False, cb))
+                return cb
+
             def decorator(callback):
                 self._spark_hooks.setdefault(name, []).append(
                     (int(priority), bool(match_substring), callback))
@@ -314,8 +327,16 @@ else:
             return decorator
 
         def add_on_send_message_hook(self, priority=0):
+            self._spark_disabled_hooks.discard("on_send_message_hook")
+            if callable(priority):
+                return self.add_hook("on_send_message_hook", priority, 0)
             return self.add_hook("on_send_message_hook",
                 match_substring=False, priority=priority)
+
+        def remove_on_send_message_hook(self):
+            self._spark_hooks.pop("on_send_message_hook", None)
+            self._spark_disabled_hooks.add("on_send_message_hook")
+            return True
 
         # ---- overridable hook methods -------------------------------------
         def pre_request_hook(self, request, *extra):
@@ -338,6 +359,8 @@ else:
             cur = payload
             cancel = False
             final_strategy = HookStrategy.DEFAULT
+            account_id = getattr(self, "_spark_account_id", 0)
+            tl_name = getattr(cur, "_tl_name", "") or ""
             matched = []
             for key, entries in self._spark_hooks.items():
                 for (priority, match_substring, callback) in entries:
@@ -349,7 +372,8 @@ else:
                         matched.append((priority, callback))
             matched.sort(key=lambda item: -item[0])
             for (priority, callback) in matched:
-                result = callback(cur, *extra)
+                result = _invoke_hook_callable(
+                    callback, cur, extra, account_id, tl_name)
                 strategy, cur, did_cancel = _apply_hook_result(
                     result, field_name, cur)
                 cancel = cancel or did_cancel
@@ -357,16 +381,19 @@ else:
                     final_strategy = strategy
                 if strategy == HookStrategy.MODIFY_FINAL:
                     break
-            override = getattr(type(self), hook_name, None)
-            base_impl = getattr(BasePlugin, hook_name, None)
-            if (override is not None and override is not base_impl
-                    and callable(override)):
-                result = override(self, cur, *extra)
-                strategy, cur, did_cancel = _apply_hook_result(
-                    result, field_name, cur)
-                cancel = cancel or did_cancel
-                if strategy != HookStrategy.DEFAULT:
-                    final_strategy = strategy
+            if hook_name not in self._spark_disabled_hooks:
+                override = getattr(type(self), hook_name, None)
+                base_impl = getattr(BasePlugin, hook_name, None)
+                if (override is not None and override is not base_impl
+                        and callable(override)):
+                    bound = getattr(self, hook_name)
+                    result = _invoke_hook_callable(
+                        bound, cur, extra, account_id, tl_name)
+                    strategy, cur, did_cancel = _apply_hook_result(
+                        result, field_name, cur)
+                    cancel = cancel or did_cancel
+                    if strategy != HookStrategy.DEFAULT:
+                        final_strategy = strategy
             return (int(final_strategy), cur, bool(cancel))
 
 
@@ -381,6 +408,7 @@ __all__ = [
     "AppEvent",
     "MenuItemType",
     "MenuItemData",
+    "MethodHook",
     "BasePlugin",
     "registered_menu_items",
     "SPARK_APP_VERSION",
