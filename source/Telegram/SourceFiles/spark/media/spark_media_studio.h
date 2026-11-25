@@ -8,7 +8,18 @@
 class QWidget;
 
 #if defined(SPARK_DESKTOP_BUILD)
+#include <memory>
 class PeerData;
+struct FullReplyTo;
+namespace Api {
+struct SendOptions;
+} // namespace Api
+namespace ChatHelpers {
+class Show;
+} // namespace ChatHelpers
+namespace Main {
+class Session;
+} // namespace Main
 namespace Window {
 class SessionController;
 } // namespace Window
@@ -36,6 +47,9 @@ struct RoundVideoTranscodeOptions {
 	double maxDurationSec = 59.0;
 	int squareSize = 400;
 	bool muteAudio = false;
+	double cropZoom = 1.0;    // 1.0 .. 3.0
+	double cropOffsetX = 0.0; // -1.0 .. +1.0
+	double cropOffsetY = 0.0; // -1.0 .. +1.0
 };
 
 struct RoundVideoTranscodeResult {
@@ -66,7 +80,10 @@ struct RoundVideoTranscodeResult {
 
 [[nodiscard]] QImage extractVideoPreviewFrame(
 	const QString &filePath,
-	double atSeconds = 0.0);
+	double atSeconds = 0.0,
+	double cropZoom = 1.0,
+	double cropOffsetX = 0.0,
+	double cropOffsetY = 0.0);
 
 #if defined(SPARK_DESKTOP_BUILD)
 // #12 Native Voice & Round Video Circle Studio dialog
@@ -75,11 +92,29 @@ void ShowMediaCircleVoiceStudioBox(
 	PeerData *targetPeer,
 	qint64 topicRootMsgId = 0);
 
+// Pre-loaded entry point for SendFilesBox / right-click integration
+void ShowMediaCircleVoiceStudioBoxForFile(
+	Window::SessionController *controller,
+	PeerData *targetPeer,
+	const QString &initialFilePath,
+	bool startAsRoundVideo,
+	qint64 topicRootMsgId = 0);
+
 // #13 Windows WASAPI Loopback PC System Audio -> Voice Note recorder dialog
 void ShowSystemAudioRecorderBox(
 	Window::SessionController *controller,
 	PeerData *targetPeer,
 	qint64 topicRootMsgId = 0);
+
+// Async transcode & send helper for SendFilesBox "Send as Voice Note / Video Circle"
+void SendFileAsVoiceOrCircleAsync(
+	Main::Session *session,
+	PeerData *targetPeer,
+	const FullReplyTo &replyTo,
+	const Api::SendOptions &options,
+	const QString &filePath,
+	bool asRoundVideo,
+	std::shared_ptr<ChatHelpers::Show> show);
 #endif
 
 } // namespace Spark::MediaStudio

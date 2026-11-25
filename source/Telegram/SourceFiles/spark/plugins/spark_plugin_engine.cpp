@@ -697,6 +697,19 @@ struct AnalysisResult {
 	return QString::fromStdString(py::str(value).cast<std::string>());
 }
 
+[[nodiscard]] QString pluginIdForInstance(const py::object &instance) {
+	try {
+		if (!instance.is_none() && py::hasattr(instance, "_spark_plugin_id")) {
+			const QString pid = pyToQString(instance.attr("_spark_plugin_id"));
+			if (!pid.isEmpty()) {
+				return pid;
+			}
+		}
+	} catch (const py::error_already_set &) {
+	}
+	return QStringLiteral("system");
+}
+
 [[nodiscard]] QString dictString(const py::dict &dict, const char *key) {
 	const py::object k = py::str(key);
 	if (!dict.attr("__contains__")(k).cast<bool>()) {
@@ -1548,6 +1561,27 @@ QVector<PluginMeta> PythonEngine::loadedPlugins() const {
 	return result;
 }
 
+QVector<PluginMeta> PythonEngine::loadedPlugins(AccountId accountId) const {
+	QVector<PluginMeta> result;
+	const std::lock_guard lock(_stateMutex);
+	for (const auto &entry : _loaded) {
+		if (entry.second.accountId == accountId) {
+			result.push_back(entry.second.meta);
+		}
+	}
+	return result;
+}
+
+bool PythonEngine::isPluginLoaded(
+		AccountId accountId,
+		const QString &pluginId) const {
+	if (pluginId.isEmpty()) {
+		return false;
+	}
+	const std::lock_guard lock(_stateMutex);
+	return _loaded.find(loadedKey(accountId, pluginId)) != _loaded.end();
+}
+
 std::vector<pybind11::object> PythonEngine::instancesUnderGil() const {
 	// GIL is held by the caller; copying py::object increfs under the GIL.
 	std::vector<pybind11::object> result;
@@ -1624,8 +1658,12 @@ void PythonEngine::dispatchAppEvent(int appEvent) {
 			const auto context = NativeContext(accountId, 0);
 			try {
 				instance.attr("on_app_event")(py::int_(event));
-			} catch (const py::error_already_set &) {
-				appendLog(QStringLiteral("system"), QStringLiteral("Plugin app event failed"));
+			} catch (const py::error_already_set &error) {
+				const std::string message = error.what();
+				appendLog(
+					pluginIdForInstance(instance),
+					QStringLiteral("on_app_event error: %1")
+						.arg(QString::fromUtf8(message.c_str())));
 			}
 		}
 	});
@@ -1728,9 +1766,11 @@ PythonEngine::ChainResult PythonEngine::runHookChainForAccount(
 				extras);
 		} catch (py::error_already_set &error) {
 			const std::string message = error.what();
-			appendLog(QStringLiteral("system"),
-				QStringLiteral("hook dispatch error: %1")
-					.arg(QString::fromUtf8(message.c_str())));
+			appendLog(
+				pluginIdForInstance(instance),
+				QStringLiteral("hook dispatch error (%1): %2")
+					.arg(QString::fromLatin1(hookName),
+						QString::fromUtf8(message.c_str())));
 			continue;
 		}
 		const pybind11::tuple tuple = answer.cast<pybind11::tuple>();
@@ -1927,6 +1967,11 @@ QString PythonEngine::consoleLog(const QString &pluginId) const {
 	return result;
 }
 
+void PythonEngine::clearConsoleLog(const QString &pluginId) {
+	const std::lock_guard lock(_stateMutex);
+	_logs.erase(pluginId);
+}
+
 void PythonEngine::requestStart(std::function<void(bool)> done) {
 	if (_pythonQueue->isStopping()) {
 		_pythonQueue = std::make_unique<AsyncQueue>();
@@ -2002,6 +2047,251 @@ void PythonEngine::requestUnload(QString id, AccountId accountId, std::function<
 	});
 }
 
+void PythonEngine::requestReload(PluginMeta meta, AccountId accountId, std::function<void(bool)> done) {
+	if (!_pythonQueue || _pythonQueue->isStopping()) {
+		MainResult([done = std::move(done)] { if (done) { done(false); } });
+		return;
+	}
+	_pythonQueue->post([this, meta = std::move(meta), accountId, done = std::move(done)] {
+		auto permitted = false;
+		{
+			const auto lock = std::lock_guard(_stateMutex);
+			permitted = running()
+				&& accountId != 0
+				&& std::find(_liveAccounts.begin(), _liveAccounts.end(), accountId) != _liveAccounts.end();
+		}
+		if (!permitted) {
+			MainResult([done] { if (done) { done(false); } });
+			return;
+		}
+
+		auto ok = false;
+		try {
+			if (!meta.id.isEmpty()) {
+				const QString oldKey = loadedKey(accountId, meta.id);
+				bool wasLoaded = false;
+				{
+					const auto lock = std::lock_guard(_stateMutex);
+					wasLoaded = (_loaded.find(oldKey) != _loaded.end());
+				}
+				if (wasLoaded) {
+					pybind11::gil_scoped_acquire gil;
+					unloadPluginEntryUnderGil(oldKey);
+					refreshMenusUnderGil();
+				}
+			}
+
+			PluginMeta freshMeta = meta.filePath.isEmpty()
+				? meta
+				: classify(meta.filePath);
+
+			if (freshMeta.enabled()
+				&& !freshMeta.id.isEmpty()
+				&& freshMeta.id != meta.id) {
+				const QString freshKey = loadedKey(accountId, freshMeta.id);
+				bool freshLoaded = false;
+				{
+					const auto lock = std::lock_guard(_stateMutex);
+					freshLoaded = (_loaded.find(freshKey) != _loaded.end());
+				}
+				if (freshLoaded) {
+					pybind11::gil_scoped_acquire gil;
+					unloadPluginEntryUnderGil(freshKey);
+					refreshMenusUnderGil();
+				}
+			}
+
+			const auto context = NativeContext(accountId, 0);
+			if (freshMeta.enabled()) {
+				{
+					pybind11::gil_scoped_acquire gil;
+					try {
+						py::module_::import("importlib").attr("invalidate_caches")();
+					} catch (const py::error_already_set &) {
+					}
+				}
+				ok = loadPlugin(freshMeta);
+				if (ok) {
+					Storage::setPluginSetting(
+						accountPluginKey(accountId, freshMeta.id),
+						QStringLiteral("enabled"),
+						QStringLiteral("true"));
+				}
+			} else {
+				const QString logId = freshMeta.id.isEmpty() ? meta.id : freshMeta.id;
+				if (!logId.isEmpty()) {
+					appendLog(
+						logId,
+						QStringLiteral("reload rejected: %1").arg(freshMeta.rejectionReason));
+				}
+			}
+		} catch (...) {
+			if (!meta.id.isEmpty()) {
+				appendLog(meta.id, QStringLiteral("Plugin reload failed"));
+			}
+			ok = false;
+		}
+		MainResult([done, ok] { if (done) { done(ok); } });
+	});
+}
+
+bool PythonEngine::uninstallPlugin(
+		const QString &filePath,
+		const QString &pluginId,
+		QString *errorOut) {
+	const auto setError = [errorOut](const char *en, const char *ru, const char *de) {
+		if (!errorOut) {
+			return;
+		}
+#if defined(SPARK_DESKTOP_BUILD)
+		*errorOut = Spark::Tr(en, ru, de);
+#else
+		Q_UNUSED(ru);
+		Q_UNUSED(de);
+		*errorOut = QString::fromUtf8(en);
+#endif
+	};
+
+	const QString pluginsRoot = SparkSettings::pluginsDir();
+	const QDir rootDir(pluginsRoot);
+	QString canonicalRoot = rootDir.canonicalPath();
+	if (canonicalRoot.isEmpty()) {
+		canonicalRoot = rootDir.absolutePath();
+	}
+	canonicalRoot = QDir::cleanPath(canonicalRoot);
+	const QString rootPrefix = canonicalRoot.endsWith(QLatin1Char('/'))
+		? canonicalRoot
+		: (canonicalRoot + QLatin1Char('/'));
+
+	QString validatedFileToRemove;
+	if (!filePath.isEmpty()) {
+		const QFileInfo fi(filePath);
+		const QString lowerName = fi.fileName().toLower();
+		const bool allowedExt = lowerName.endsWith(QStringLiteral(".plugin"))
+			|| lowerName.endsWith(QStringLiteral(".elyx"))
+			|| lowerName.endsWith(QStringLiteral(".eaf"))
+			|| lowerName.endsWith(QStringLiteral(".py"));
+		if (!allowedExt) {
+			setError(
+				"Refusing to remove unsupported file type.",
+				"Невозможно удалить файл неподдерживаемого формата.",
+				"Nicht unterstützter Dateityp kann nicht entfernt werden.");
+			return false;
+		}
+		if (fi.exists()) {
+			QString canonicalFile = fi.canonicalFilePath();
+			if (canonicalFile.isEmpty()) {
+				canonicalFile = fi.absoluteFilePath();
+			}
+			canonicalFile = QDir::cleanPath(canonicalFile);
+#if defined(Q_OS_WIN)
+			const bool insidePluginsDir = canonicalFile.startsWith(
+				rootPrefix,
+				Qt::CaseInsensitive);
+#else
+			const bool insidePluginsDir = canonicalFile.startsWith(
+				rootPrefix,
+				Qt::CaseSensitive);
+#endif
+			const bool insideSitePackages = canonicalFile.contains(
+				QStringLiteral("/site-packages/"),
+				Qt::CaseInsensitive);
+			if (!insidePluginsDir || insideSitePackages) {
+				setError(
+					"Plugin file is outside the Spark plugins directory.",
+					"Файл плагина находится вне папки плагинов Spark.",
+					"Die Plugin-Datei liegt außerhalb des Spark-Plugin-Ordners.");
+				return false;
+			}
+			validatedFileToRemove = canonicalFile;
+		}
+	}
+
+	std::vector<AccountId> affectedAccounts;
+	{
+		const std::lock_guard lock(_stateMutex);
+		affectedAccounts = _liveAccounts;
+		if (!pluginId.isEmpty()) {
+			for (const auto &[k, entry] : _loaded) {
+				if (entry.meta.id == pluginId
+					&& std::find(
+						affectedAccounts.begin(),
+						affectedAccounts.end(),
+						entry.accountId) == affectedAccounts.end()) {
+					affectedAccounts.push_back(entry.accountId);
+				}
+			}
+		}
+	}
+
+	if (!pluginId.isEmpty() && running()) {
+		unloadPlugin(pluginId);
+	}
+
+	if (!validatedFileToRemove.isEmpty() && QFile::exists(validatedFileToRemove)) {
+		if (!QFile::remove(validatedFileToRemove)) {
+			setError(
+				"Failed to delete the plugin file from disk.",
+				"Не удалось удалить файл плагина с диска.",
+				"Die Plugin-Datei konnte nicht von der Festplatte gelöscht werden.");
+			return false;
+		}
+	}
+
+	if (!pluginId.isEmpty()
+		&& !pluginId.contains(QLatin1Char('/'))
+		&& !pluginId.contains(QLatin1Char('\\'))
+		&& !pluginId.contains(QStringLiteral(".."))
+		&& pluginId != QStringLiteral(".")) {
+		const QString extractedRoot = QDir(canonicalRoot)
+			.filePath(QStringLiteral(".spark_extracted"));
+		const QString extractedPluginDir = QDir(extractedRoot).filePath(pluginId);
+		QDir extractedDir(extractedPluginDir);
+		if (extractedDir.exists()) {
+			extractedDir.removeRecursively();
+		}
+	}
+
+	if (!pluginId.isEmpty()) {
+		clearConsoleLog(pluginId);
+
+		for (const AccountId acc : affectedAccounts) {
+			if (acc != 0) {
+				Storage::setPluginSetting(
+					accountPluginKey(acc, pluginId),
+					QStringLiteral("enabled"),
+					QStringLiteral("false"));
+			}
+		}
+
+		if (Database::instance().isOpen() && !pluginId.contains(QChar(0))) {
+			QString escapedId = pluginId;
+			escapedId.replace(QLatin1Char('\''), QStringLiteral("''"));
+			const QString suffix = QStringLiteral(":plugin:") + pluginId;
+			QString escapedSuffix = suffix;
+			escapedSuffix.replace(QLatin1Char('\''), QStringLiteral("''"));
+			const int suffixChars = static_cast<int>(suffix.toUcs4().size());
+			const std::string sql = QStringLiteral(
+				"DELETE FROM spark_plugin_settings "
+				"WHERE plugin_id = '%1' "
+				"OR (length(plugin_id) > %2 "
+				"AND substr(plugin_id, 1, 8) = 'account:' "
+				"AND substr(plugin_id, length(plugin_id) - %2 + 1) = '%3');")
+				.arg(escapedId)
+				.arg(suffixChars)
+				.arg(escapedSuffix)
+				.toStdString();
+			Database::instance().withHandle<void>([sql](sqlite3 *db) {
+				if (db) {
+					Database::exec(db, sql);
+				}
+			});
+		}
+	}
+
+	return true;
+}
+
 void PythonEngine::notifyMessage(const MessageSnapshot &snapshot) {
 	if (!running() || !snapshot.accountId || !snapshot.valid()) {
 		return;
@@ -2032,8 +2322,12 @@ void PythonEngine::notifyMessage(const MessageSnapshot &snapshot) {
 				if (py::hasattr(instance, "on_spark_message")) {
 					instance.attr("on_spark_message")(payload);
 				}
-			} catch (const py::error_already_set &) {
-				appendLog(QStringLiteral("system"), QStringLiteral("Native message plugin callback failed"));
+			} catch (const py::error_already_set &error) {
+				const std::string message = error.what();
+				appendLog(
+					pluginIdForInstance(instance),
+					QStringLiteral("on_spark_message error: %1")
+						.arg(QString::fromUtf8(message.c_str())));
 			}
 		}
 	});

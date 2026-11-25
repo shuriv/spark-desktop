@@ -35,7 +35,10 @@ void ShowSnippetsManagerBox(Window::SessionController *controller);
 void ShowImageOcrResultBox(
 	Window::SessionController *controller,
 	const QImage &image,
-	QWidget *fallbackParent = nullptr);
+	QWidget *fallbackParent = nullptr,
+	PeerId sourcePeerId = 0,
+	MsgId sourceMsgId = 0,
+	TopicRootId sourceTopicRootId = 0);
 
 // #9 Morning Briefing Cross-Chat Unread Digest
 void ShowMorningBriefingBox(Window::SessionController *controller);

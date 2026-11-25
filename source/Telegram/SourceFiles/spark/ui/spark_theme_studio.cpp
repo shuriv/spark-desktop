@@ -1,4 +1,4 @@
-// Spark Desktop - Per-Element UI Palette Overrides & Whole-App Image/GIF Wallpaper Studio.
+// Spark Desktop - Per-Element UI Palette Overrides & Whole-App Image/GIF/Video Wallpaper Studio 2.0.
 #include "spark/ui/spark_theme_studio.h"
 
 #include "spark/spark_i18n.h"
@@ -6,10 +6,16 @@
 
 #include <QtCore/QCoreApplication>
 #include <QtCore/QDir>
+#include <QtCore/QEvent>
+#include <QtCore/QFile>
 #include <QtCore/QFileInfo>
+#include <QtCore/QJsonDocument>
+#include <QtCore/QJsonObject>
 #include <QtCore/QMutex>
 #include <QtCore/QMutexLocker>
+#include <QtCore/QObject>
 #include <QtCore/QPointer>
+#include <QtCore/QSaveFile>
 #include <QtCore/QSettings>
 #include <QtCore/QThread>
 #include <QtCore/QTimer>
@@ -19,6 +25,7 @@
 #include <QtGui/QPainter>
 #include <QtGui/QPainterPath>
 #include <QtGui/QPixmap>
+#include <QtGui/QTransform>
 #include <QtWidgets/QWidget>
 
 #include <rpl/rpl.h>
@@ -26,11 +33,15 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <chrono>
 #include <cmath>
+#include <condition_variable>
 #include <cstdint>
 #include <deque>
+#include <memory>
 #include <mutex>
 #include <optional>
+#include <thread>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -39,6 +50,8 @@
 #include "boxes/abstract_box.h"
 #include "core/application.h"
 #include "core/file_utilities.h"
+#include "ffmpeg/ffmpeg_bytes_io_wrap.h"
+#include "ffmpeg/ffmpeg_utility.h"
 #include "lang/lang_keys.h"
 #include "mainwindow.h"
 #include "settings/settings_common.h"
@@ -46,6 +59,7 @@
 #include "styles/style_menu_icons.h"
 #include "styles/style_settings.h"
 #include "styles/style_widgets.h"
+#include "ui/abstract_button.h"
 #include "ui/effects/animations.h"
 #include "ui/image/image_prepare.h"
 #include "ui/layers/generic_box.h"
@@ -61,8 +75,14 @@
 #include "ui/widgets/continuous_sliders.h"
 #include "ui/widgets/labels.h"
 #include "ui/wrap/vertical_layout.h"
+#include "window/themes/window_theme.h"
 #include "window/window_controller.h"
 #include "window/window_session_controller.h"
+
+#include <QtGui/QGuiApplication>
+#include <QtWidgets/QApplication>
+
+#include <crl/crl_on_main.h>
 #endif // SPARK_DESKTOP_BUILD
 
 namespace Spark {
@@ -76,10 +96,16 @@ constexpr auto kKeyWallpaperPath = "Theme.WallpaperPath";
 constexpr auto kKeyWallpaperDim = "Theme.WallpaperDim";
 constexpr auto kKeyWallpaperBlur = "Theme.WallpaperBlur";
 constexpr auto kKeySurfaceGlassOpacity = "Theme.SurfaceGlassOpacity";
+constexpr auto kKeySidebarGlassOpacity = "Theme.SidebarGlassOpacity";
+constexpr auto kKeyHeaderGlassOpacity = "Theme.HeaderGlassOpacity";
+constexpr auto kKeyChatGlassOpacity = "Theme.ChatGlassOpacity";
 
 constexpr int kDefaultDimPercent = 35;
 constexpr int kDefaultBlurRadius = 0;
 constexpr int kDefaultGlassOpacityPercent = 78;
+constexpr int kDefaultSidebarGlassOpacityPercent = 82;
+constexpr int kDefaultHeaderGlassOpacityPercent = 86;
+constexpr int kDefaultChatGlassOpacityPercent = 45;
 
 constexpr int kMinDimPercent = 0;
 constexpr int kMaxDimPercent = 90;
@@ -90,7 +116,13 @@ constexpr int kMaxGlassOpacityPercent = 98;
 
 constexpr int kMaxCachedFrames = 90;
 constexpr qint64 kMaxCacheBytes = qint64(192) * 1024 * 1024;
+constexpr int kMaxVideoWidth = 1920;
+constexpr int kMaxVideoHeight = 1080;
+
+#if defined(SPARK_DESKTOP_BUILD)
 constexpr crl::time kGifMinFrameIntervalMs = 16;
+constexpr crl::time kLiveColorPreviewIntervalMs = 33;
+#endif // SPARK_DESKTOP_BUILD
 
 constexpr int kRoleCount = 8;
 
@@ -147,6 +179,12 @@ constexpr int kRoleCount = 8;
 [[nodiscard]] bool IsMainGuiThread() {
 	const auto *app = QCoreApplication::instance();
 	return app && (QThread::currentThread() == app->thread());
+}
+
+[[nodiscard]] bool IsVideoWallpaperPath(const QString &path) {
+	return path.endsWith(QStringLiteral(".mp4"), Qt::CaseInsensitive)
+		|| path.endsWith(QStringLiteral(".webm"), Qt::CaseInsensitive)
+		|| path.endsWith(QStringLiteral(".mkv"), Qt::CaseInsensitive);
 }
 
 #if defined(SPARK_DESKTOP_BUILD)
@@ -261,7 +299,9 @@ struct FrameCacheEntry final {
 		const QSize &logicalWinSize,
 		qreal dpr,
 		int blurRadius,
-		int dimPercent) {
+		int dimPercent,
+		bool assumeOpaque = false,
+		bool fastVideoMode = false) {
 	if (sourceFrame.isNull() || logicalWinSize.isEmpty()) {
 		return QPixmap();
 	}
@@ -281,17 +321,30 @@ struct FrameCacheEntry final {
 	const auto scaledW = std::max(targetW, int(std::ceil(srcSize.width() * scale)));
 	const auto scaledH = std::max(targetH, int(std::ceil(srcSize.height() * scale)));
 
-	QImage working = sourceFrame.scaled(
-		QSize(scaledW, scaledH),
-		Qt::IgnoreAspectRatio,
-		Qt::SmoothTransformation);
+	const auto transformMode = (fastVideoMode && blurRadius > 0)
+		? Qt::FastTransformation
+		: Qt::SmoothTransformation;
+
+	QImage working = (srcSize == QSize(scaledW, scaledH))
+		? sourceFrame
+		: sourceFrame.scaled(
+			QSize(scaledW, scaledH),
+			Qt::IgnoreAspectRatio,
+			transformMode);
 	if (working.size() != targetSize) {
 		const auto x = std::max(0, (working.width() - targetW) / 2);
 		const auto y = std::max(0, (working.height() - targetH) / 2);
 		working = working.copy(QRect(QPoint(x, y), targetSize));
 	}
 
-	if (working.hasAlphaChannel()) {
+	if (assumeOpaque
+		&& working.format() == QImage::Format_ARGB32_Premultiplied) {
+		if (working.isDetached()) {
+			working.reinterpretAsFormat(QImage::Format_RGB32);
+		} else {
+			working = working.convertToFormat(QImage::Format_RGB32);
+		}
+	} else if (working.hasAlphaChannel()) {
 		QImage opaque(targetSize, QImage::Format_RGB32);
 		opaque.fill(Qt::black);
 		QPainter cp(&opaque);
@@ -304,7 +357,9 @@ struct FrameCacheEntry final {
 	}
 
 	if (blurRadius > 0) {
-		const auto downscale = (blurRadius >= 12) ? 4 : 2;
+		const auto downscale = fastVideoMode
+			? ((blurRadius >= 8) ? 4 : 2)
+			: ((blurRadius >= 12) ? 4 : 2);
 		const auto smallW = std::max(16, targetW / downscale);
 		const auto smallH = std::max(16, targetH / downscale);
 		const auto smallRadius = std::max(
@@ -313,7 +368,7 @@ struct FrameCacheEntry final {
 		auto small = working.scaled(
 			QSize(smallW, smallH),
 			Qt::IgnoreAspectRatio,
-			Qt::SmoothTransformation);
+			fastVideoMode ? Qt::FastTransformation : Qt::SmoothTransformation);
 		if (small.format() != QImage::Format_ARGB32_Premultiplied) {
 			small = std::move(small).convertToFormat(
 				QImage::Format_ARGB32_Premultiplied);
@@ -323,6 +378,10 @@ struct FrameCacheEntry final {
 			targetSize,
 			Qt::IgnoreAspectRatio,
 			Qt::SmoothTransformation);
+		if (working.format() == QImage::Format_ARGB32_Premultiplied
+			&& working.isDetached()) {
+			working.reinterpretAsFormat(QImage::Format_RGB32);
+		}
 	}
 
 	if (dimPercent > 0) {
@@ -352,12 +411,431 @@ void UpdateAllWindows() {
 	});
 }
 
+void OnVideoFrameReadyMain(uint64_t generation);
+
+class VideoWallpaperPlayer final {
+public:
+	struct FrameSnapshot final {
+		QImage image;
+		uint64_t seq = 0;
+		bool hasAlpha = false;
+	};
+
+	VideoWallpaperPlayer(
+		QString path,
+		uint64_t generation,
+		bool startPaused)
+	: _path(std::move(path))
+	, _generation(generation)
+	, _paused(startPaused) {
+	}
+
+	~VideoWallpaperPlayer() {
+		stop();
+	}
+
+	void start() {
+		if (_worker.joinable()) {
+			return;
+		}
+		_worker = std::thread([this] {
+			run();
+		});
+	}
+
+	void stop() {
+		{
+			std::lock_guard lk(_wakeMutex);
+			_stopRequested.store(true, std::memory_order_release);
+		}
+		_wakeCv.notify_all();
+		if (_worker.joinable()) {
+			_worker.join();
+		}
+	}
+
+	void setPaused(bool paused) {
+		{
+			std::lock_guard lk(_wakeMutex);
+			if (_paused.load(std::memory_order_acquire) == paused) {
+				return;
+			}
+			_paused.store(paused, std::memory_order_release);
+		}
+		_wakeCv.notify_all();
+	}
+
+	[[nodiscard]] bool isValid() const noexcept {
+		return _valid.load(std::memory_order_acquire);
+	}
+
+	void clearUiNotifyQueued() noexcept {
+		_uiNotifyQueued.store(false, std::memory_order_release);
+	}
+
+	[[nodiscard]] FrameSnapshot snapshotFrame() {
+		std::lock_guard lk(_frameMutex);
+		return { _latestFrame, _frameSeq, _latestHasAlpha };
+	}
+
+private:
+	void notifyUiFrameReady() {
+		if (_stopRequested.load(std::memory_order_acquire)) {
+			return;
+		}
+		if (!_uiNotifyQueued.exchange(true, std::memory_order_acq_rel)) {
+			const auto gen = _generation;
+			crl::on_main([gen] {
+				OnVideoFrameReadyMain(gen);
+			});
+		}
+	}
+
+	void run() {
+		FFmpeg::ReadFileWrap wrap;
+		wrap.file.setFileName(_path);
+		if (!wrap.file.open(QIODevice::ReadOnly)) {
+			return;
+		}
+
+		auto fmt = FFmpeg::MakeFormatPointer(
+			&wrap,
+			&FFmpeg::ReadFileWrap::Read,
+			nullptr,
+			&FFmpeg::ReadFileWrap::Seek);
+		if (!fmt || avformat_find_stream_info(fmt.get(), nullptr) < 0) {
+			return;
+		}
+
+		const int vIdx = av_find_best_stream(
+			fmt.get(),
+			AVMEDIA_TYPE_VIDEO,
+			-1,
+			-1,
+			nullptr,
+			0);
+		if (vIdx < 0) {
+			return;
+		}
+
+		AVStream *vStream = fmt->streams[vIdx];
+		auto dec = FFmpeg::MakeCodecPointer({ .stream = vStream });
+		if (!dec) {
+			return;
+		}
+
+		const int rotation = FFmpeg::ReadRotationFromMetadata(vStream);
+		const double tbSec = (vStream->time_base.num > 0 && vStream->time_base.den > 0)
+			? av_q2d(vStream->time_base)
+			: 0.0;
+
+		double nativeFps = 24.0;
+		if (vStream->avg_frame_rate.num > 0 && vStream->avg_frame_rate.den > 0) {
+			nativeFps = av_q2d(vStream->avg_frame_rate);
+		} else if (vStream->r_frame_rate.num > 0 && vStream->r_frame_rate.den > 0) {
+			nativeFps = av_q2d(vStream->r_frame_rate);
+		}
+		if (!std::isfinite(nativeFps) || nativeFps < 1.0) {
+			nativeFps = 24.0;
+		}
+		// Cap high-FPS sources (e.g. 60fps) to ~24fps to keep CPU low while
+		// playing at real-time speed; native <= 30fps streams run at native cadence.
+		const double capFps = (nativeFps > 30.0)
+			? 24.0
+			: std::clamp(nativeFps, 1.0, 30.0);
+		const double minPublishDeltaSec = (1.0 / capFps) - 0.002;
+		const double fallbackStepSec = 1.0 / std::clamp(nativeFps, 1.0, 60.0);
+
+		auto frame = FFmpeg::MakeFramePointer();
+		if (!frame) {
+			return;
+		}
+
+		FFmpeg::Packet pkt;
+		FFmpeg::SwscalePointer sws;
+		std::array<QImage, 2> buffers;
+		int bufIndex = 0;
+
+		bool publishedAnyEver = false;
+
+		while (!_stopRequested.load(std::memory_order_acquire)) {
+			bool firstPtsValid = false;
+			double firstPtsSec = 0.0;
+			double lastRelSec = -1.0;
+			double lastPublishedRelSec = -1.0;
+			int framesInLoop = 0;
+			auto loopWallStart = std::chrono::steady_clock::now();
+
+			const auto waitIfPaused = [&]() -> bool {
+				if (!_paused.load(std::memory_order_acquire)) {
+					return !_stopRequested.load(std::memory_order_acquire);
+				}
+				std::unique_lock lk(_wakeMutex);
+				const auto pauseStart = std::chrono::steady_clock::now();
+				_wakeCv.wait(lk, [&] {
+					return _stopRequested.load(std::memory_order_acquire)
+						|| !_paused.load(std::memory_order_acquire);
+				});
+				loopWallStart += (std::chrono::steady_clock::now() - pauseStart);
+				return !_stopRequested.load(std::memory_order_acquire);
+			};
+
+			const auto processDecodedFrames = [&]() -> bool {
+				while (!_stopRequested.load(std::memory_order_acquire)) {
+					const int ret = avcodec_receive_frame(dec.get(), frame.get());
+					if (ret == AVERROR(EAGAIN) || ret == AVERROR_EOF || ret < 0) {
+						break;
+					}
+
+					++framesInLoop;
+					if (frame->width <= 0 || frame->height <= 0) {
+						av_frame_unref(frame.get());
+						continue;
+					}
+
+					// Decode frame 0 immediately so preview/Auto-Palette is ready,
+					// then honor pause before advancing further frames.
+					if (publishedAnyEver && !waitIfPaused()) {
+						av_frame_unref(frame.get());
+						return false;
+					}
+
+					const int64_t ts = (frame->best_effort_timestamp != AV_NOPTS_VALUE)
+						? frame->best_effort_timestamp
+						: frame->pts;
+					double relSec = 0.0;
+					if (ts != AV_NOPTS_VALUE && tbSec > 0.0) {
+						const double ptsSec = double(ts) * tbSec;
+						if (!firstPtsValid) {
+							firstPtsValid = true;
+							firstPtsSec = ptsSec;
+							loopWallStart = std::chrono::steady_clock::now();
+							relSec = 0.0;
+						} else {
+							relSec = ptsSec - firstPtsSec;
+							if (!std::isfinite(relSec)
+								|| relSec < lastRelSec
+								|| (relSec - lastRelSec) > 5.0) {
+								relSec = std::max(0.0, lastRelSec) + fallbackStepSec;
+							}
+						}
+					} else {
+						if (!firstPtsValid) {
+							firstPtsValid = true;
+							loopWallStart = std::chrono::steady_clock::now();
+							relSec = 0.0;
+						} else {
+							relSec = std::max(0.0, lastRelSec) + fallbackStepSec;
+						}
+					}
+					lastRelSec = relSec;
+
+					// Drop intermediate frames when native FPS > 30 to cap around ~24fps
+					// without running sws_scale on skipped frames.
+					if (publishedAnyEver
+						&& lastPublishedRelSec >= 0.0
+						&& (relSec - lastPublishedRelSec) < minPublishDeltaSec) {
+						av_frame_unref(frame.get());
+						continue;
+					}
+
+					// Pace frame presentation in real time using steady_clock.
+					if (publishedAnyEver) {
+						const auto relDur = std::chrono::duration_cast<std::chrono::microseconds>(
+							std::chrono::duration<double>(relSec));
+						auto targetWall = loopWallStart + relDur;
+						const auto now = std::chrono::steady_clock::now();
+						if (now - targetWall > std::chrono::milliseconds(250)) {
+							loopWallStart = now - relDur;
+							targetWall = now;
+						} else if (targetWall > now) {
+							std::unique_lock lk(_wakeMutex);
+							_wakeCv.wait_until(lk, targetWall, [&] {
+								return _stopRequested.load(std::memory_order_acquire)
+									|| _paused.load(std::memory_order_acquire);
+							});
+							if (_stopRequested.load(std::memory_order_acquire)) {
+								av_frame_unref(frame.get());
+								return false;
+							}
+							if (_paused.load(std::memory_order_acquire)) {
+								lk.unlock();
+								if (!waitIfPaused()) {
+									av_frame_unref(frame.get());
+									return false;
+								}
+							}
+						}
+					}
+
+					const QSize rawSize(frame->width, frame->height);
+					const auto aspect = FFmpeg::ValidateAspectRatio(
+						(frame->sample_aspect_ratio.num > 0
+							&& frame->sample_aspect_ratio.den > 0)
+							? frame->sample_aspect_ratio
+							: vStream->sample_aspect_ratio);
+					QSize dstSize = FFmpeg::CorrectByAspect(rawSize, aspect);
+					const QSize fitBounds = (rotation == 90 || rotation == 270)
+						? QSize(kMaxVideoHeight, kMaxVideoWidth)
+						: QSize(kMaxVideoWidth, kMaxVideoHeight);
+					if (dstSize.width() > fitBounds.width()
+						|| dstSize.height() > fitBounds.height()) {
+						dstSize.scale(fitBounds, Qt::KeepAspectRatio);
+					}
+					dstSize.setWidth(std::max(2, dstSize.width() & ~1));
+					dstSize.setHeight(std::max(2, dstSize.height() & ~1));
+
+					sws = FFmpeg::MakeSwscalePointer(frame.get(), dstSize, &sws);
+					if (!sws) {
+						av_frame_unref(frame.get());
+						continue;
+					}
+
+					QImage &slot = buffers[bufIndex];
+					bufIndex = 1 - bufIndex;
+					if (!FFmpeg::GoodStorageForFrame(slot, dstSize)) {
+						slot = FFmpeg::CreateFrameStorage(dstSize);
+					}
+					if (slot.isNull()) {
+						av_frame_unref(frame.get());
+						continue;
+					}
+
+					uint8_t *dstSlice[1] = { slot.bits() };
+					int dstStride[1] = { int(slot.bytesPerLine()) };
+					sws_scale(
+						sws.get(),
+						frame->data,
+						frame->linesize,
+						0,
+						frame->height,
+						dstSlice,
+						dstStride);
+
+					const bool srcHasAlpha = (frame->format == AV_PIX_FMT_YUVA420P)
+						|| (frame->format == AV_PIX_FMT_YUVA422P)
+						|| (frame->format == AV_PIX_FMT_YUVA444P)
+						|| (frame->format == AV_PIX_FMT_RGBA)
+						|| (frame->format == AV_PIX_FMT_BGRA)
+						|| (frame->format == AV_PIX_FMT_ARGB)
+						|| (frame->format == AV_PIX_FMT_ABGR);
+					if (srcHasAlpha) {
+						FFmpeg::PremultiplyInplace(slot);
+					}
+
+					av_frame_unref(frame.get());
+
+					QImage publishImg = slot;
+					if (rotation == 90 || rotation == 180 || rotation == 270) {
+						QTransform xform;
+						xform.rotate(rotation);
+						publishImg = slot.transformed(xform);
+					}
+
+					{
+						std::lock_guard flk(_frameMutex);
+						_latestFrame = std::move(publishImg);
+						_latestHasAlpha = srcHasAlpha;
+						++_frameSeq;
+					}
+					_valid.store(true, std::memory_order_release);
+					publishedAnyEver = true;
+					lastPublishedRelSec = relSec;
+					notifyUiFrameReady();
+
+					// If started paused, pause immediately after frame 0 is published.
+					if (_paused.load(std::memory_order_acquire) && !waitIfPaused()) {
+						return false;
+					}
+				}
+				return true;
+			};
+
+			while (!_stopRequested.load(std::memory_order_acquire)) {
+				if (publishedAnyEver && !waitIfPaused()) {
+					break;
+				}
+				const int readRes = av_read_frame(fmt.get(), &pkt.fields());
+				if (readRes < 0) {
+					break;
+				}
+				if (pkt.fields().stream_index == vIdx) {
+					int sendRes = avcodec_send_packet(dec.get(), &pkt.fields());
+					if (sendRes == AVERROR(EAGAIN)) {
+						if (!processDecodedFrames()) {
+							av_packet_unref(&pkt.fields());
+							break;
+						}
+						sendRes = avcodec_send_packet(dec.get(), &pkt.fields());
+					}
+					if (sendRes >= 0 && !processDecodedFrames()) {
+						av_packet_unref(&pkt.fields());
+						break;
+					}
+				}
+				av_packet_unref(&pkt.fields());
+			}
+
+			if (_stopRequested.load(std::memory_order_acquire)) {
+				break;
+			}
+
+			// Flush decoder at EOF.
+			avcodec_send_packet(dec.get(), nullptr);
+			processDecodedFrames();
+
+			if (_stopRequested.load(std::memory_order_acquire)) {
+				break;
+			}
+			if (framesInLoop <= 0) {
+				break;
+			}
+			if (framesInLoop == 1) {
+				// Single-frame video: keep frame 0 displayed without busy-looping.
+				std::unique_lock lk(_wakeMutex);
+				_wakeCv.wait(lk, [&] {
+					return _stopRequested.load(std::memory_order_acquire);
+				});
+				break;
+			}
+
+			// Seamless loop back to start of video.
+			const int64_t seekTarget = (vStream->start_time != AV_NOPTS_VALUE)
+				? vStream->start_time
+				: 0;
+			if (av_seek_frame(fmt.get(), vIdx, seekTarget, AVSEEK_FLAG_BACKWARD) < 0) {
+				av_seek_frame(fmt.get(), -1, 0, AVSEEK_FLAG_BACKWARD);
+			}
+			avcodec_flush_buffers(dec.get());
+		}
+	}
+
+	QString _path;
+	uint64_t _generation = 0;
+
+	std::atomic<bool> _stopRequested{ false };
+	std::atomic<bool> _paused{ false };
+	std::atomic<bool> _valid{ false };
+	std::atomic<bool> _uiNotifyQueued{ false };
+
+	std::mutex _wakeMutex;
+	std::condition_variable _wakeCv;
+
+	std::mutex _frameMutex;
+	QImage _latestFrame;
+	uint64_t _frameSeq = 0;
+	bool _latestHasAlpha = false;
+
+	std::thread _worker;
+};
+
 #endif // SPARK_DESKTOP_BUILD
 
 struct StudioState final {
 	std::mutex mutex;
 	QSettings store;
 	bool initialized = false;
+	bool subscribed = false;
 
 	bool customColorsEnabled = false;
 	std::array<std::optional<QColor>, kRoleCount> roleColors;
@@ -367,9 +845,14 @@ struct StudioState final {
 	int wallpaperDimPercent = kDefaultDimPercent;
 	int wallpaperBlurRadius = kDefaultBlurRadius;
 	int surfaceGlassOpacityPercent = kDefaultGlassOpacityPercent;
+	int sidebarGlassOpacityPercent = kDefaultSidebarGlassOpacityPercent;
+	int headerGlassOpacityPercent = kDefaultHeaderGlassOpacityPercent;
+	int chatGlassOpacityPercent = kDefaultChatGlassOpacityPercent;
 
 	std::atomic<bool> hasActiveWallpaperFlag{ false };
 	std::atomic<bool> streamerModeFlag{ false };
+	std::atomic<bool> anyWindowActiveAndVisibleFlag{ true };
+	std::atomic<bool> shuttingDown{ false };
 
 #if defined(SPARK_DESKTOP_BUILD)
 	std::array<std::optional<QColor>, 24> baselineColors;
@@ -383,12 +866,24 @@ struct StudioState final {
 	bool gifRepaintPending = false;
 	bool isAnimated = false;
 
+	bool isVideo = false;
+	uint64_t videoGeneration = 0;
+	std::unique_ptr<VideoWallpaperPlayer> videoPlayer;
+	QPixmap videoProcessedPixmap;
+	uint64_t videoProcessedFrameSeq = 0;
+	QSize videoCacheWinSize;
+	int videoCacheDprMilli = 1000;
+	int videoCacheBlur = -1;
+	int videoCacheDim = -1;
+
 	std::deque<FrameCacheEntry> frameCache;
 	qint64 frameCacheBytes = 0;
 	QSize lastCacheWinSize;
 	int lastCacheDprMilli = 1000;
 	int lastCacheBlur = -1;
 	int lastCacheDim = -1;
+
+	QPointer<QObject> visibilityFilter;
 
 	rpl::event_stream<> studioChanges;
 	rpl::lifetime settingsLifetime;
@@ -397,6 +892,16 @@ struct StudioState final {
 	StudioState()
 	: store(SettingsFilePath(), QSettings::IniFormat) {
 		store.beginGroup(QString::fromUtf8(kSettingsGroup));
+	}
+
+	~StudioState() {
+#if defined(SPARK_DESKTOP_BUILD)
+		shuttingDown.store(true, std::memory_order_release);
+		if (videoPlayer) {
+			videoPlayer->stop();
+			videoPlayer.reset();
+		}
+#endif // SPARK_DESKTOP_BUILD
 	}
 };
 
@@ -412,8 +917,18 @@ void ClearFrameCacheLocked(StudioState &s) {
 	s.frameCacheBytes = 0;
 }
 
+void ClearVideoProcessedCacheLocked(StudioState &s) {
+	s.videoProcessedPixmap = QPixmap();
+	s.videoProcessedFrameSeq = 0;
+	s.videoCacheWinSize = QSize();
+	s.videoCacheBlur = -1;
+	s.videoCacheDim = -1;
+}
+
 void UpdateActiveFlagLocked(StudioState &s) {
-	const auto mediaReady = s.isAnimated
+	const auto mediaReady = s.isVideo
+		? (s.videoPlayer && s.videoPlayer->isValid())
+		: s.isAnimated
 		? (s.movie && s.movie->isValid())
 		: !s.staticImage.isNull();
 	s.hasActiveWallpaperFlag.store(
@@ -422,26 +937,39 @@ void UpdateActiveFlagLocked(StudioState &s) {
 }
 
 void SyncMoviePlaybackLocked(StudioState &s) {
-	if (!s.movie) {
-		return;
-	}
-	const auto shouldPlay = s.wallpaperEnabled
+	const auto canAnimate = s.wallpaperEnabled
+		&& !s.shuttingDown.load(std::memory_order_acquire)
 		&& !s.streamerModeFlag.load(std::memory_order_acquire)
-		&& (s.movie->frameCount() != 1);
-	if (shouldPlay) {
-		if (s.movie->state() == QMovie::NotRunning) {
-			s.movie->start();
-		} else if (s.movie->state() == QMovie::Paused) {
-			s.movie->setPaused(false);
+		&& s.anyWindowActiveAndVisibleFlag.load(std::memory_order_acquire);
+
+	if (s.movie) {
+		const auto shouldPlay = canAnimate && (s.movie->frameCount() != 1);
+		if (shouldPlay) {
+			if (s.movie->state() == QMovie::NotRunning) {
+				s.movie->start();
+			} else if (s.movie->state() == QMovie::Paused) {
+				s.movie->setPaused(false);
+			}
+		} else {
+			if (s.movie->state() == QMovie::Running) {
+				s.movie->setPaused(true);
+			}
+			if (s.gifThrottleTimer) {
+				s.gifThrottleTimer->stop();
+			}
+			s.gifRepaintPending = false;
 		}
-	} else {
-		if (s.movie->state() == QMovie::Running) {
-			s.movie->setPaused(true);
-		}
+	}
+
+	if (s.videoPlayer) {
+		s.videoPlayer->setPaused(!canAnimate);
 	}
 }
 
 void NotifyStudioChanged() {
+	if (State().shuttingDown.load(std::memory_order_acquire)) {
+		return;
+	}
 	if (!IsMainGuiThread()) {
 		crl::on_main([] {
 			NotifyStudioChanged();
@@ -452,7 +980,199 @@ void NotifyStudioChanged() {
 	UpdateAllWindows();
 }
 
+void OnVideoFrameReadyMain(uint64_t generation) {
+	auto &s = State();
+	if (s.shuttingDown.load(std::memory_order_acquire)) {
+		return;
+	}
+	bool shouldRepaint = false;
+	{
+		std::lock_guard lock(s.mutex);
+		if (!s.isVideo
+			|| !s.videoPlayer
+			|| s.videoGeneration != generation) {
+			return;
+		}
+		s.videoPlayer->clearUiNotifyQueued();
+		UpdateActiveFlagLocked(s);
+		shouldRepaint = s.wallpaperEnabled
+			&& !s.streamerModeFlag.load(std::memory_order_acquire)
+			&& s.anyWindowActiveAndVisibleFlag.load(std::memory_order_acquire);
+	}
+	if (shouldRepaint) {
+		State().studioChanges.fire({});
+		UpdateAllWindows();
+	}
+}
+
+[[nodiscard]] bool ComputeAnyWindowActiveAndVisible(
+		const QWidget *hidingWindow = nullptr) {
+	if (!IsMainGuiThread()) {
+		return true;
+	}
+	const auto appState = QGuiApplication::applicationState();
+	if (appState == Qt::ApplicationSuspended
+		|| appState == Qt::ApplicationHidden) {
+		return false;
+	}
+
+	const auto isWindowVisibleNow = [hidingWindow](const QWidget *w) {
+		if (!w || w == hidingWindow) {
+			return false;
+		}
+		return w->isVisible()
+			&& !w->isMinimized()
+			&& !(w->windowState() & Qt::WindowMinimized);
+	};
+
+	bool foundAppWindow = false;
+	bool anyVisible = false;
+	if (Core::IsAppLaunched()) {
+		Core::App().enumerateWindows([&](not_null<Window::Controller*> window) {
+			foundAppWindow = true;
+			if (isWindowVisibleNow(window->widget())) {
+				anyVisible = true;
+			}
+		});
+	}
+	if (foundAppWindow) {
+		return anyVisible;
+	}
+
+	for (const auto *w : QApplication::topLevelWidgets()) {
+		if (!w || !w->isWindow()) {
+			continue;
+		}
+		const auto type = w->windowType();
+		if (type == Qt::ToolTip || type == Qt::Popup) {
+			continue;
+		}
+		if (isWindowVisibleNow(w)) {
+			return true;
+		}
+	}
+	return false;
+}
+
+void RefreshWindowVisibilityState(const QWidget *hidingWindow = nullptr) {
+	auto &s = State();
+	if (s.shuttingDown.load(std::memory_order_acquire) || !IsMainGuiThread()) {
+		return;
+	}
+	const bool visible = ComputeAnyWindowActiveAndVisible(hidingWindow);
+	const bool previous = s.anyWindowActiveAndVisibleFlag.exchange(
+		visible,
+		std::memory_order_acq_rel);
+	if (visible == previous) {
+		return;
+	}
+	bool hadAnimatedOrVideo = false;
+	{
+		std::lock_guard lock(s.mutex);
+		hadAnimatedOrVideo = s.isAnimated || s.isVideo;
+		SyncMoviePlaybackLocked(s);
+	}
+	if (visible && hadAnimatedOrVideo) {
+		NotifyStudioChanged();
+	}
+}
+
+class AppVisibilityEventFilter final : public QObject {
+public:
+	explicit AppVisibilityEventFilter(QObject *parent = nullptr)
+	: QObject(parent) {
+	}
+
+protected:
+	bool eventFilter(QObject *watched, QEvent *event) override {
+		if (!event) {
+			return false;
+		}
+		switch (event->type()) {
+		case QEvent::ApplicationStateChange:
+			RefreshWindowVisibilityState();
+			break;
+		case QEvent::WindowStateChange:
+		case QEvent::Show:
+			if (const auto *w = qobject_cast<const QWidget*>(watched)) {
+				if (w->isWindow()) {
+					RefreshWindowVisibilityState();
+				}
+			}
+			break;
+		case QEvent::Hide:
+			if (const auto *w = qobject_cast<const QWidget*>(watched)) {
+				if (w->isWindow()) {
+					RefreshWindowVisibilityState(w);
+				}
+			}
+			break;
+		default:
+			break;
+		}
+		return false;
+	}
+};
+
+void ShutdownStudioMediaMain() {
+	auto &s = State();
+	s.shuttingDown.store(true, std::memory_order_release);
+	std::unique_ptr<VideoWallpaperPlayer> oldVideo;
+	{
+		std::lock_guard lock(s.mutex);
+		oldVideo = std::move(s.videoPlayer);
+		++s.videoGeneration;
+		s.isVideo = false;
+		s.isAnimated = false;
+		if (s.movie) {
+			s.movie->stop();
+			s.movie.reset();
+		}
+		if (s.gifThrottleTimer) {
+			s.gifThrottleTimer->stop();
+			s.gifThrottleTimer.reset();
+		}
+		s.gifRepaintPending = false;
+		ClearFrameCacheLocked(s);
+		ClearVideoProcessedCacheLocked(s);
+		s.hasActiveWallpaperFlag.store(false, std::memory_order_release);
+	}
+	if (oldVideo) {
+		oldVideo->stop();
+		oldVideo.reset();
+	}
+}
+
+void InstallVisibilityFilterOnceMain() {
+	if (!IsMainGuiThread()) {
+		return;
+	}
+	auto *app = QCoreApplication::instance();
+	if (!app) {
+		return;
+	}
+	auto &s = State();
+	if (!s.visibilityFilter) {
+		auto *filter = new AppVisibilityEventFilter(app);
+		app->installEventFilter(filter);
+		s.visibilityFilter = filter;
+		QObject::connect(
+			app,
+			&QCoreApplication::aboutToQuit,
+			[] {
+				ShutdownStudioMediaMain();
+			});
+	}
+	const bool visible = ComputeAnyWindowActiveAndVisible();
+	s.anyWindowActiveAndVisibleFlag.store(visible, std::memory_order_release);
+	std::lock_guard lock(s.mutex);
+	SyncMoviePlaybackLocked(s);
+}
+
 void ReloadWallpaperMediaMain() {
+	if (State().shuttingDown.load(std::memory_order_acquire)) {
+		return;
+	}
 	if (!IsMainGuiThread()) {
 		crl::on_main([] {
 			ReloadWallpaperMediaMain();
@@ -463,6 +1183,7 @@ void ReloadWallpaperMediaMain() {
 	auto &s = State();
 	QString targetPath;
 	bool enabled = false;
+	std::unique_ptr<VideoWallpaperPlayer> oldVideoToStop;
 	{
 		std::lock_guard lock(s.mutex);
 		enabled = s.wallpaperEnabled;
@@ -479,17 +1200,71 @@ void ReloadWallpaperMediaMain() {
 			}
 			s.gifRepaintPending = false;
 			s.isAnimated = false;
+			s.isVideo = false;
+			++s.videoGeneration;
+			oldVideoToStop = std::move(s.videoPlayer);
 			ClearFrameCacheLocked(s);
+			ClearVideoProcessedCacheLocked(s);
 			UpdateActiveFlagLocked(s);
-			return;
-		}
-		if (s.loadedMediaPath == targetPath
-			&& ((s.isAnimated && s.movie && s.movie->isValid())
-				|| (!s.isAnimated && !s.staticImage.isNull()))) {
+		} else if (s.loadedMediaPath == targetPath
+			&& ((s.isVideo && s.videoPlayer)
+				|| (s.isAnimated && s.movie && s.movie->isValid())
+				|| (!s.isVideo && !s.isAnimated && !s.staticImage.isNull()))) {
 			SyncMoviePlaybackLocked(s);
 			UpdateActiveFlagLocked(s);
 			return;
 		}
+	}
+
+	if (oldVideoToStop) {
+		oldVideoToStop->stop();
+		oldVideoToStop.reset();
+	}
+	if (!enabled || targetPath.isEmpty()) {
+		return;
+	}
+
+	const bool isVideoFile = IsVideoWallpaperPath(targetPath)
+		&& QFileInfo::exists(targetPath);
+
+	if (isVideoFile) {
+		std::unique_ptr<VideoWallpaperPlayer> prevVideo;
+		{
+			std::lock_guard lock(s.mutex);
+			if (s.wallpaperPath != targetPath || !s.wallpaperEnabled) {
+				return;
+			}
+			ClearFrameCacheLocked(s);
+			ClearVideoProcessedCacheLocked(s);
+			if (s.movie) {
+				s.movie->stop();
+				s.movie.reset();
+			}
+			if (s.gifThrottleTimer) {
+				s.gifThrottleTimer->stop();
+			}
+			s.gifRepaintPending = false;
+			s.staticImage = QImage();
+			s.isAnimated = false;
+			s.isVideo = true;
+			s.loadedMediaPath = targetPath;
+			prevVideo = std::move(s.videoPlayer);
+			const auto gen = ++s.videoGeneration;
+			const bool startPaused = !s.wallpaperEnabled
+				|| s.streamerModeFlag.load(std::memory_order_acquire)
+				|| !s.anyWindowActiveAndVisibleFlag.load(std::memory_order_acquire);
+			s.videoPlayer = std::make_unique<VideoWallpaperPlayer>(
+				targetPath,
+				gen,
+				startPaused);
+			s.videoPlayer->start();
+			UpdateActiveFlagLocked(s);
+		}
+		if (prevVideo) {
+			prevVideo->stop();
+			prevVideo.reset();
+		}
+		return;
 	}
 
 	QImage loadedStatic;
@@ -524,12 +1299,17 @@ void ReloadWallpaperMediaMain() {
 		}
 	}
 
+	std::unique_ptr<VideoWallpaperPlayer> prevVideo;
 	{
 		std::lock_guard lock(s.mutex);
 		if (s.wallpaperPath != targetPath || !s.wallpaperEnabled) {
 			return;
 		}
 		ClearFrameCacheLocked(s);
+		ClearVideoProcessedCacheLocked(s);
+		prevVideo = std::move(s.videoPlayer);
+		++s.videoGeneration;
+		s.isVideo = false;
 		if (s.movie) {
 			s.movie->stop();
 			s.movie.reset();
@@ -553,13 +1333,20 @@ void ReloadWallpaperMediaMain() {
 					&QTimer::timeout,
 					[] {
 						auto &st = State();
+						bool allow = false;
 						{
 							std::lock_guard lk(st.mutex);
 							st.gifRepaintPending = false;
 							st.lastGifRepaintMs = crl::now();
+							allow = st.wallpaperEnabled
+								&& !st.shuttingDown.load(std::memory_order_acquire)
+								&& !st.streamerModeFlag.load(std::memory_order_acquire)
+								&& st.anyWindowActiveAndVisibleFlag.load(std::memory_order_acquire);
 						}
-						State().studioChanges.fire({});
-						UpdateAllWindows();
+						if (allow) {
+							State().studioChanges.fire({});
+							UpdateAllWindows();
+						}
 					});
 			}
 
@@ -573,7 +1360,9 @@ void ReloadWallpaperMediaMain() {
 					{
 						std::lock_guard lk(st.mutex);
 						if (!st.wallpaperEnabled
-							|| st.streamerModeFlag.load(std::memory_order_acquire)) {
+							|| st.shuttingDown.load(std::memory_order_acquire)
+							|| st.streamerModeFlag.load(std::memory_order_acquire)
+							|| !st.anyWindowActiveAndVisibleFlag.load(std::memory_order_acquire)) {
 							return;
 						}
 						if (now - st.lastGifRepaintMs >= kGifMinFrameIntervalMs) {
@@ -613,100 +1402,696 @@ void ReloadWallpaperMediaMain() {
 
 		UpdateActiveFlagLocked(s);
 	}
+
+	if (prevVideo) {
+		prevVideo->stop();
+		prevVideo.reset();
+	}
+}
+
+[[nodiscard]] QImage AcquireCurrentWallpaperSourceImage() {
+	auto &s = State();
+	std::lock_guard lock(s.mutex);
+	if (s.isVideo && s.videoPlayer && s.videoPlayer->isValid()) {
+		return s.videoPlayer->snapshotFrame().image;
+	}
+	if (s.isAnimated && s.movie && s.movie->isValid()) {
+		return s.movie->currentImage();
+	}
+	if (!s.staticImage.isNull()) {
+		return s.staticImage;
+	}
+	return QImage();
+}
+
+[[nodiscard]] bool HasLoadedWallpaperFrame() {
+	auto &s = State();
+	std::lock_guard lock(s.mutex);
+	if (!s.wallpaperEnabled) {
+		return false;
+	}
+	if (s.isVideo) {
+		return s.videoPlayer && s.videoPlayer->isValid();
+	}
+	if (s.isAnimated) {
+		return s.movie && s.movie->isValid();
+	}
+	return !s.staticImage.isNull();
 }
 
 [[nodiscard]] QPixmap AcquireWindowWallpaperPixmap(
 		const QSize &logicalWinSize,
 		qreal dpr) {
 	auto &s = State();
-	std::lock_guard lock(s.mutex);
-
-	if (!s.wallpaperEnabled || logicalWinSize.isEmpty()) {
-		return QPixmap();
-	}
-
-	const auto blur = s.wallpaperBlurRadius;
-	const auto dim = s.wallpaperDimPercent;
 	const auto dprMilli = std::max(1000, int(std::lround(dpr * 1000.0)));
 
-	if (s.lastCacheWinSize != logicalWinSize
-		|| s.lastCacheDprMilli != dprMilli
-		|| s.lastCacheBlur != blur
-		|| s.lastCacheDim != dim) {
-		ClearFrameCacheLocked(s);
-		s.lastCacheWinSize = logicalWinSize;
-		s.lastCacheDprMilli = dprMilli;
-		s.lastCacheBlur = blur;
-		s.lastCacheDim = dim;
-	}
+	bool isVideo = false;
+	int blur = 0;
+	int dim = 0;
+	uint64_t videoGen = 0;
+	VideoWallpaperPlayer::FrameSnapshot videoSnap;
 
-	int frameIdx = 0;
-	if (s.isAnimated) {
-		if (!s.movie || !s.movie->isValid()) {
+	{
+		std::lock_guard lock(s.mutex);
+		if (!s.wallpaperEnabled || logicalWinSize.isEmpty()) {
 			return QPixmap();
 		}
-		frameIdx = std::max(0, s.movie->currentFrameNumber());
-	} else if (s.staticImage.isNull()) {
-		return QPixmap();
-	}
+		blur = s.wallpaperBlurRadius;
+		dim = s.wallpaperDimPercent;
+		isVideo = s.isVideo;
 
-	const FrameCacheKey key{
-		frameIdx,
-		logicalWinSize.width(),
-		logicalWinSize.height(),
-		dprMilli,
-		blur,
-		dim,
-	};
-
-	for (auto it = s.frameCache.begin(); it != s.frameCache.end(); ++it) {
-		if (it->key == key) {
-			if (it != s.frameCache.begin()) {
-				auto found = std::move(*it);
-				s.frameCache.erase(it);
-				s.frameCache.push_front(std::move(found));
+		if (isVideo) {
+			if (!s.videoPlayer || !s.videoPlayer->isValid()) {
+				return QPixmap();
 			}
-			return s.frameCache.front().pixmap;
+			videoGen = s.videoGeneration;
+			videoSnap = s.videoPlayer->snapshotFrame();
+			if (videoSnap.image.isNull()) {
+				return QPixmap();
+			}
+			if (!s.videoProcessedPixmap.isNull()
+				&& s.videoProcessedFrameSeq == videoSnap.seq
+				&& s.videoCacheWinSize == logicalWinSize
+				&& s.videoCacheDprMilli == dprMilli
+				&& s.videoCacheBlur == blur
+				&& s.videoCacheDim == dim) {
+				return s.videoProcessedPixmap;
+			}
+		} else {
+			if (s.lastCacheWinSize != logicalWinSize
+				|| s.lastCacheDprMilli != dprMilli
+				|| s.lastCacheBlur != blur
+				|| s.lastCacheDim != dim) {
+				ClearFrameCacheLocked(s);
+				s.lastCacheWinSize = logicalWinSize;
+				s.lastCacheDprMilli = dprMilli;
+				s.lastCacheBlur = blur;
+				s.lastCacheDim = dim;
+			}
+
+			int frameIdx = 0;
+			if (s.isAnimated) {
+				if (!s.movie || !s.movie->isValid()) {
+					return QPixmap();
+				}
+				frameIdx = std::max(0, s.movie->currentFrameNumber());
+			} else if (s.staticImage.isNull()) {
+				return QPixmap();
+			}
+
+			const FrameCacheKey key{
+				frameIdx,
+				logicalWinSize.width(),
+				logicalWinSize.height(),
+				dprMilli,
+				blur,
+				dim,
+			};
+
+			for (auto it = s.frameCache.begin(); it != s.frameCache.end(); ++it) {
+				if (it->key == key) {
+					if (it != s.frameCache.begin()) {
+						auto found = std::move(*it);
+						s.frameCache.erase(it);
+						s.frameCache.push_front(std::move(found));
+					}
+					return s.frameCache.front().pixmap;
+				}
+			}
+
+			QImage srcFrame = s.isAnimated ? s.movie->currentImage() : s.staticImage;
+			if (srcFrame.isNull()) {
+				return QPixmap();
+			}
+
+			QPixmap processed = BuildProcessedPixmap(
+				srcFrame,
+				logicalWinSize,
+				dpr,
+				blur,
+				dim);
+			if (processed.isNull()) {
+				return QPixmap();
+			}
+
+			const auto bytes = qint64(processed.width())
+				* qint64(processed.height())
+				* 4;
+			const auto maxAllowedFrames = std::clamp(
+				int(kMaxCacheBytes / std::max<qint64>(1, bytes)),
+				1,
+				kMaxCachedFrames);
+
+			while (!s.frameCache.empty()
+				&& (int(s.frameCache.size()) >= maxAllowedFrames
+					|| s.frameCacheBytes + bytes > kMaxCacheBytes)) {
+				s.frameCacheBytes -= s.frameCache.back().bytes;
+				s.frameCache.pop_back();
+			}
+
+			s.frameCache.push_front(FrameCacheEntry{
+				key,
+				processed,
+				bytes,
+			});
+			s.frameCacheBytes += bytes;
+			return processed;
 		}
 	}
 
-	QImage srcFrame = s.isAnimated ? s.movie->currentImage() : s.staticImage;
-	if (srcFrame.isNull()) {
-		return QPixmap();
-	}
-
+	// Video wallpaper path: process outside StudioState::mutex and keep only
+	// 1 current processed QPixmap in RAM for all widgets in this paint pass.
 	QPixmap processed = BuildProcessedPixmap(
-		srcFrame,
+		videoSnap.image,
 		logicalWinSize,
 		dpr,
 		blur,
-		dim);
+		dim,
+		!videoSnap.hasAlpha,
+		true);
 	if (processed.isNull()) {
 		return QPixmap();
 	}
+	{
+		std::lock_guard lock(s.mutex);
+		if (s.isVideo
+			&& s.videoGeneration == videoGen
+			&& s.wallpaperEnabled) {
+			s.videoProcessedPixmap = processed;
+			s.videoProcessedFrameSeq = videoSnap.seq;
+			s.videoCacheWinSize = logicalWinSize;
+			s.videoCacheDprMilli = dprMilli;
+			s.videoCacheBlur = blur;
+			s.videoCacheDim = dim;
+		}
+	}
+	return processed;
+}
 
-	const auto bytes = qint64(processed.width())
-		* qint64(processed.height())
-		* 4;
-	const auto maxAllowedFrames = std::clamp(
-		int(kMaxCacheBytes / std::max<qint64>(1, bytes)),
-		1,
-		kMaxCachedFrames);
+[[nodiscard]] int ResolveGlassOpacityForWidget(
+		const QWidget *widget,
+		const QWidget *topWin,
+		const QPoint &offset,
+		const QColor &baseTintColor,
+		ThemeSurfaceKind surface) {
+	switch (surface) {
+	case ThemeSurfaceKind::Sidebar:
+		return ThemeStudio::sidebarGlassOpacityPercent();
+	case ThemeSurfaceKind::Header:
+		return ThemeStudio::headerGlassOpacityPercent();
+	case ThemeSurfaceKind::Chat:
+		return ThemeStudio::chatGlassOpacityPercent();
+	case ThemeSurfaceKind::Generic:
+		break;
+	}
+	// Smart fallback for legacy 4/5-arg upstream call sites passing Generic:
+	// Header bars sit at the top edge and have compact height (<= 96px).
+	if (widget && topWin) {
+		if ((widget->height() > 0 && widget->height() <= 96 && offset.y() <= 64)
+			|| baseTintColor == st::topBarBg->c
+			|| baseTintColor == st::titleBg->c
+			|| baseTintColor == st::titleBgActive->c) {
+			return ThemeStudio::headerGlassOpacityPercent();
+		}
+		// Left sidebar / folder rail widgets sit near x == 0 and are narrower than the window.
+		if ((offset.x() <= 120 && widget->width() < (topWin->width() * 2) / 3)
+			|| baseTintColor == st::dialogsBg->c
+			|| baseTintColor == st::dialogsBgOver->c
+			|| baseTintColor == st::sideBarBg->c) {
+			return ThemeStudio::sidebarGlassOpacityPercent();
+		}
+	}
+	return ThemeStudio::surfaceGlassOpacityPercent();
+}
 
-	while (!s.frameCache.empty()
-		&& (int(s.frameCache.size()) >= maxAllowedFrames
-			|| s.frameCacheBytes + bytes > kMaxCacheBytes)) {
-		s.frameCacheBytes -= s.frameCache.back().bytes;
-		s.frameCache.pop_back();
+// In-memory live preview helper (does not touch QSettings disk store).
+void PreviewElementColorLive(
+		UiElementColorRole role,
+		std::optional<QColor> color,
+		bool customEnabled) {
+	ThemeStudio::ensureInitialized();
+	{
+		auto &s = State();
+		std::lock_guard lock(s.mutex);
+		s.roleColors[RoleIndex(role)] = color;
+		s.customColorsEnabled = customEnabled;
+	}
+	ThemeStudio::applyPaletteOverrides(true);
+	NotifyStudioChanged();
+}
+
+// Force-persists element color + customColorsEnabled even if already previewed in memory.
+void CommitElementColorState(
+		UiElementColorRole role,
+		std::optional<QColor> color,
+		bool customEnabled) {
+	ThemeStudio::ensureInitialized();
+	{
+		auto &s = State();
+		std::lock_guard lock(s.mutex);
+		s.roleColors[RoleIndex(role)] = color;
+		s.customColorsEnabled = customEnabled;
+		const auto key = QString::fromUtf8(kKeyColorPrefix)
+			+ QString::fromUtf8(RoleKeySuffix(role));
+		if (color && color->isValid()) {
+			s.store.setValue(key, EncodeColor(*color));
+		} else {
+			s.store.remove(key);
+		}
+		s.store.setValue(
+			QString::fromUtf8(kKeyCustomColorsEnabled),
+			customEnabled);
+		s.store.sync();
+	}
+	ThemeStudio::applyPaletteOverrides(true);
+	NotifyStudioChanged();
+}
+
+// Applies all 8 role colors + customColorsEnabled in a single atomic sync + single repaint.
+void ApplyPaletteBatch(
+		const std::array<std::optional<QColor>, kRoleCount> &colors,
+		bool enableCustomColors) {
+	ThemeStudio::ensureInitialized();
+	{
+		auto &s = State();
+		std::lock_guard lock(s.mutex);
+		s.customColorsEnabled = enableCustomColors;
+		s.store.setValue(
+			QString::fromUtf8(kKeyCustomColorsEnabled),
+			enableCustomColors);
+		for (auto i = 0; i < kRoleCount; ++i) {
+			s.roleColors[i] = colors[i];
+			const auto key = QString::fromUtf8(kKeyColorPrefix)
+				+ QString::fromUtf8(RoleKeySuffix(RoleFromIndex(i)));
+			if (colors[i] && colors[i]->isValid()) {
+				s.store.setValue(key, EncodeColor(*colors[i]));
+			} else {
+				s.store.remove(key);
+			}
+		}
+		s.store.sync();
+	}
+	ThemeStudio::applyPaletteOverrides(true);
+	NotifyStudioChanged();
+}
+
+// ---- Magic Palette: fast 64x64 quantized HSL bucket dominant-color extractor ----
+struct ColorBucket final {
+	double weight = 0.0;
+	double vibrantWeight = 0.0;
+	double sumR = 0.0;
+	double sumG = 0.0;
+	double sumB = 0.0;
+	int count = 0;
+};
+
+[[nodiscard]] std::optional<std::array<std::optional<QColor>, kRoleCount>> ExtractMagicPalette(
+		const QImage &src) {
+	if (src.isNull() || src.width() <= 0 || src.height() <= 0) {
+		return std::nullopt;
 	}
 
-	s.frameCache.push_front(FrameCacheEntry{
-		key,
-		processed,
-		bytes,
-	});
-	s.frameCacheBytes += bytes;
-	return processed;
+	constexpr int kSampleSize = 64;
+	constexpr int kHueBins = 24;
+	constexpr int kSatBins = 4;
+	constexpr int kLightBins = 4;
+	constexpr int kTotalBins = kHueBins * kSatBins * kLightBins;
+
+	const QImage small = src.scaled(
+		kSampleSize,
+		kSampleSize,
+		Qt::IgnoreAspectRatio,
+		Qt::SmoothTransformation
+	).convertToFormat(QImage::Format_RGB32);
+	if (small.isNull()) {
+		return std::nullopt;
+	}
+
+	std::array<ColorBucket, kTotalBins> buckets{};
+
+	for (int y = 0; y < small.height(); ++y) {
+		const auto *row = reinterpret_cast<const QRgb*>(small.constScanLine(y));
+		for (int x = 0; x < small.width(); ++x) {
+			const QRgb px = row[x];
+			const int r = qRed(px);
+			const int g = qGreen(px);
+			const int b = qBlue(px);
+			const QColor c(r, g, b);
+
+			int hue = c.hslHue();
+			int sat = c.hslSaturation();
+			const int light = c.lightness();
+			if (hue < 0) {
+				hue = 0;
+				sat = 0;
+			}
+
+			const int hBin = std::clamp(hue / 15, 0, kHueBins - 1);
+			const int sBin = std::clamp((sat * kSatBins) / 256, 0, kSatBins - 1);
+			const int lBin = std::clamp((light * kLightBins) / 256, 0, kLightBins - 1);
+			const int idx = (hBin * kSatBins + sBin) * kLightBins + lBin;
+
+			const double sNorm = sat / 255.0;
+			const double lNorm = light / 255.0;
+			const double lScore = std::max(0.0, 1.0 - std::abs(lNorm - 0.52) * 2.1);
+			const double vib = (sNorm * sNorm) * (0.25 + 0.75 * lScore);
+
+			auto &bucket = buckets[idx];
+			bucket.count += 1;
+			bucket.weight += 1.0;
+			bucket.vibrantWeight += vib;
+			bucket.sumR += r;
+			bucket.sumG += g;
+			bucket.sumB += b;
+		}
+	}
+
+	auto bucketColor = [](const ColorBucket &b) -> QColor {
+		if (b.count <= 0) {
+			return QColor(56, 189, 248);
+		}
+		return QColor(
+			std::clamp(int(std::lround(b.sumR / b.count)), 0, 255),
+			std::clamp(int(std::lround(b.sumG / b.count)), 0, 255),
+			std::clamp(int(std::lround(b.sumB / b.count)), 0, 255));
+	};
+
+	int bestAccentIdx = -1;
+	double bestAccentScore = -1.0;
+	int bestDominantIdx = -1;
+	double bestDominantWeight = -1.0;
+
+	for (int i = 0; i < kTotalBins; ++i) {
+		const auto &b = buckets[i];
+		if (b.count <= 0) {
+			continue;
+		}
+		if (b.count >= 4 && b.vibrantWeight > bestAccentScore) {
+			bestAccentScore = b.vibrantWeight;
+			bestAccentIdx = i;
+		}
+		const int sBin = (i / kLightBins) % kSatBins;
+		if (sBin >= 1 && b.count >= 12 && b.weight > bestDominantWeight) {
+			bestDominantWeight = b.weight;
+			bestDominantIdx = i;
+		}
+	}
+
+	if (bestAccentIdx < 0) {
+		for (int i = 0; i < kTotalBins; ++i) {
+			if (buckets[i].count > 0 && buckets[i].weight > bestAccentScore) {
+				bestAccentScore = buckets[i].weight;
+				bestAccentIdx = i;
+			}
+		}
+	}
+
+	QColor accentSample = (bestAccentIdx >= 0)
+		? bucketColor(buckets[bestAccentIdx])
+		: QColor(56, 189, 248);
+	int accentH = accentSample.hslHue();
+	int accentS = accentSample.hslSaturation();
+	if (accentH < 0 || accentS < 36 || bestAccentScore < 1.5) {
+		// Monochrome or very muted image fallback: crisp cool slate-blue accent.
+		accentH = 212;
+		accentS = 165;
+	} else {
+		accentH = ((accentH % 360) + 360) % 360;
+	}
+
+	int bgH = accentH;
+	int domSat = accentS;
+	if (bestDominantIdx >= 0) {
+		const QColor domSample = bucketColor(buckets[bestDominantIdx]);
+		if (domSample.hslHue() >= 0) {
+			bgH = ((domSample.hslHue() % 360) + 360) % 360;
+			domSat = domSample.hslSaturation();
+		}
+	}
+
+	const bool nightMode = Window::Theme::IsNightMode();
+	std::array<std::optional<QColor>, kRoleCount> out;
+
+	const auto makeHsl = [](int h, int s, int l) -> QColor {
+		const int normH = ((h % 360) + 360) % 360;
+		return QColor::fromHsl(
+			normH,
+			std::clamp(s, 0, 255),
+			std::clamp(l, 0, 255)).toRgb();
+	};
+
+	if (nightMode) {
+		const int bgSat = std::clamp(domSat / 4, 18, 54);
+		const int resolvedAccentS = std::clamp(accentS, 140, 245);
+		out[RoleIndex(UiElementColorRole::HeaderBg)] = makeHsl(bgH, bgSat, 22);
+		out[RoleIndex(UiElementColorRole::SidebarBg)] = makeHsl(bgH, bgSat, 30);
+		out[RoleIndex(UiElementColorRole::ComposerBg)] = makeHsl(bgH, bgSat, 28);
+		out[RoleIndex(UiElementColorRole::IncomingBubbleBg)] = makeHsl(bgH, std::clamp(bgSat + 8, 22, 66), 42);
+		out[RoleIndex(UiElementColorRole::SidebarActiveBg)] = makeHsl(accentH, std::clamp(bgSat + 26, 40, 102), 54);
+		out[RoleIndex(UiElementColorRole::OutgoingBubbleBg)] = makeHsl(accentH, std::clamp(resolvedAccentS / 2, 58, 134), 66);
+		out[RoleIndex(UiElementColorRole::AccentColor)] = makeHsl(accentH, resolvedAccentS, 168);
+		out[RoleIndex(UiElementColorRole::PrimaryTextFg)] = makeHsl(bgH, 24, 240);
+	} else {
+		const int bgSat = std::clamp(domSat / 4, 16, 48);
+		const int resolvedAccentS = std::clamp(accentS, 140, 240);
+		out[RoleIndex(UiElementColorRole::HeaderBg)] = makeHsl(bgH, bgSat, 238);
+		out[RoleIndex(UiElementColorRole::SidebarBg)] = makeHsl(bgH, bgSat, 246);
+		out[RoleIndex(UiElementColorRole::ComposerBg)] = makeHsl(bgH, bgSat, 248);
+		out[RoleIndex(UiElementColorRole::IncomingBubbleBg)] = makeHsl(bgH, bgSat, 252);
+		out[RoleIndex(UiElementColorRole::SidebarActiveBg)] = makeHsl(accentH, std::clamp(resolvedAccentS / 2, 56, 132), 220);
+		out[RoleIndex(UiElementColorRole::OutgoingBubbleBg)] = makeHsl(accentH, std::clamp(resolvedAccentS / 2, 66, 146), 226);
+		out[RoleIndex(UiElementColorRole::AccentColor)] = makeHsl(accentH, resolvedAccentS, 118);
+		out[RoleIndex(UiElementColorRole::PrimaryTextFg)] = makeHsl(bgH, 28, 28);
+	}
+
+	return out;
+}
+
+[[nodiscard]] QByteArray ExportThemeToJsonBytes() {
+	ThemeStudio::ensureInitialized();
+	QJsonObject root;
+	root.insert(QStringLiteral("format"), QStringLiteral("sparktheme"));
+	root.insert(QStringLiteral("version"), 2);
+	root.insert(
+		QStringLiteral("customColorsEnabled"),
+		ThemeStudio::customColorsEnabled());
+
+	QJsonObject colorsObj;
+	for (auto i = 0; i < kRoleCount; ++i) {
+		const auto role = RoleFromIndex(i);
+		if (const auto color = ThemeStudio::elementColor(role);
+			color && color->isValid()) {
+			colorsObj.insert(
+				QString::fromUtf8(RoleKeySuffix(role)),
+				EncodeColor(*color));
+		}
+	}
+	root.insert(QStringLiteral("elementColors"), colorsObj);
+	root.insert(
+		QStringLiteral("wallpaperEnabled"),
+		ThemeStudio::wallpaperEnabled());
+	const auto wpPath = ThemeStudio::wallpaperPath();
+	if (!wpPath.isEmpty()) {
+		root.insert(QStringLiteral("wallpaperPath"), wpPath);
+	}
+	root.insert(
+		QStringLiteral("wallpaperDimPercent"),
+		ThemeStudio::wallpaperDimPercent());
+	root.insert(
+		QStringLiteral("wallpaperBlurRadius"),
+		ThemeStudio::wallpaperBlurRadius());
+	root.insert(
+		QStringLiteral("surfaceGlassOpacityPercent"),
+		ThemeStudio::surfaceGlassOpacityPercent());
+	root.insert(
+		QStringLiteral("sidebarGlassOpacityPercent"),
+		ThemeStudio::sidebarGlassOpacityPercent());
+	root.insert(
+		QStringLiteral("headerGlassOpacityPercent"),
+		ThemeStudio::headerGlassOpacityPercent());
+	root.insert(
+		QStringLiteral("chatGlassOpacityPercent"),
+		ThemeStudio::chatGlassOpacityPercent());
+
+	return QJsonDocument(root).toJson(QJsonDocument::Indented);
+}
+
+[[nodiscard]] bool ImportThemeFromJsonBytes(
+		const QByteArray &bytes,
+		QString *outMessage) {
+	ThemeStudio::ensureInitialized();
+	QJsonParseError parseError{};
+	const auto doc = QJsonDocument::fromJson(bytes, &parseError);
+	if (parseError.error != QJsonParseError::NoError || !doc.isObject()) {
+		if (outMessage) {
+			*outMessage = Spark::Tr(
+				"Invalid JSON theme file.",
+				"Некорректный JSON-файл темы.",
+				"Ungültige JSON-Designdatei.");
+		}
+		return false;
+	}
+
+	QJsonObject obj = doc.object();
+	if (obj.contains(QStringLiteral("themeStudio"))
+		&& obj.value(QStringLiteral("themeStudio")).isObject()) {
+		obj = obj.value(QStringLiteral("themeStudio")).toObject();
+	}
+
+	const bool looksLikeTheme =
+		(obj.value(QStringLiteral("format")).toString() == QStringLiteral("sparktheme"))
+		|| obj.contains(QStringLiteral("elementColors"))
+		|| obj.contains(QStringLiteral("customColorsEnabled"))
+		|| obj.contains(QStringLiteral("wallpaperDimPercent"))
+		|| obj.contains(QStringLiteral("wallpaperBlurRadius"))
+		|| obj.contains(QStringLiteral("surfaceGlassOpacityPercent"))
+		|| obj.contains(QStringLiteral("sidebarGlassOpacityPercent"))
+		|| obj.contains(QStringLiteral("headerGlassOpacityPercent"))
+		|| obj.contains(QStringLiteral("chatGlassOpacityPercent"))
+		|| obj.contains(QStringLiteral("wallpaperPath"));
+	if (!looksLikeTheme) {
+		if (outMessage) {
+			*outMessage = Spark::Tr(
+				"File does not contain Spark theme settings.",
+				"Файл не содержит настроек темы Spark.",
+				"Datei enthält keine Spark-Designeinstellungen.");
+		}
+		return false;
+	}
+
+	bool wallpaperChanged = false;
+	bool missingWallpaperFile = false;
+	{
+		auto &s = State();
+		std::lock_guard lock(s.mutex);
+
+		if (const auto v = obj.value(QStringLiteral("customColorsEnabled")); v.isBool()) {
+			s.customColorsEnabled = v.toBool();
+			s.store.setValue(
+				QString::fromUtf8(kKeyCustomColorsEnabled),
+				s.customColorsEnabled);
+		}
+
+		if (const auto colorsVal = obj.value(QStringLiteral("elementColors")); colorsVal.isObject()) {
+			const auto co = colorsVal.toObject();
+			for (auto i = 0; i < kRoleCount; ++i) {
+				const auto role = RoleFromIndex(i);
+				const auto nameKey = QString::fromUtf8(RoleKeySuffix(role));
+				const auto numKey = QString::number(i);
+				std::optional<QColor> parsed;
+				if (const auto cv = co.value(nameKey); cv.isString()) {
+					parsed = DecodeColor(cv.toString());
+				} else if (const auto nv = co.value(numKey); nv.isString()) {
+					parsed = DecodeColor(nv.toString());
+				}
+				s.roleColors[i] = parsed;
+				const auto storeKey = QString::fromUtf8(kKeyColorPrefix) + nameKey;
+				if (parsed && parsed->isValid()) {
+					s.store.setValue(storeKey, EncodeColor(*parsed));
+				} else {
+					s.store.remove(storeKey);
+				}
+			}
+		}
+
+		if (const auto v = obj.value(QStringLiteral("wallpaperDimPercent")); v.isDouble()) {
+			s.wallpaperDimPercent = std::clamp(v.toInt(), kMinDimPercent, kMaxDimPercent);
+			s.store.setValue(QString::fromUtf8(kKeyWallpaperDim), s.wallpaperDimPercent);
+		}
+		if (const auto v = obj.value(QStringLiteral("wallpaperBlurRadius")); v.isDouble()) {
+			s.wallpaperBlurRadius = std::clamp(v.toInt(), kMinBlurRadius, kMaxBlurRadius);
+			s.store.setValue(QString::fromUtf8(kKeyWallpaperBlur), s.wallpaperBlurRadius);
+		}
+		if (const auto v = obj.value(QStringLiteral("surfaceGlassOpacityPercent")); v.isDouble()) {
+			s.surfaceGlassOpacityPercent = std::clamp(
+				v.toInt(),
+				kMinGlassOpacityPercent,
+				kMaxGlassOpacityPercent);
+			s.store.setValue(
+				QString::fromUtf8(kKeySurfaceGlassOpacity),
+				s.surfaceGlassOpacityPercent);
+		}
+		if (const auto v = obj.value(QStringLiteral("sidebarGlassOpacityPercent")); v.isDouble()) {
+			s.sidebarGlassOpacityPercent = std::clamp(
+				v.toInt(),
+				kMinGlassOpacityPercent,
+				kMaxGlassOpacityPercent);
+			s.store.setValue(
+				QString::fromUtf8(kKeySidebarGlassOpacity),
+				s.sidebarGlassOpacityPercent);
+		}
+		if (const auto v = obj.value(QStringLiteral("headerGlassOpacityPercent")); v.isDouble()) {
+			s.headerGlassOpacityPercent = std::clamp(
+				v.toInt(),
+				kMinGlassOpacityPercent,
+				kMaxGlassOpacityPercent);
+			s.store.setValue(
+				QString::fromUtf8(kKeyHeaderGlassOpacity),
+				s.headerGlassOpacityPercent);
+		}
+		if (const auto v = obj.value(QStringLiteral("chatGlassOpacityPercent")); v.isDouble()) {
+			s.chatGlassOpacityPercent = std::clamp(
+				v.toInt(),
+				kMinGlassOpacityPercent,
+				kMaxGlassOpacityPercent);
+			s.store.setValue(
+				QString::fromUtf8(kKeyChatGlassOpacity),
+				s.chatGlassOpacityPercent);
+		}
+
+		const auto wpPathVal = obj.value(QStringLiteral("wallpaperPath"));
+		const auto wpEnabledVal = obj.value(QStringLiteral("wallpaperEnabled"));
+		if (wpPathVal.isString()) {
+			const auto importedPath = wpPathVal.toString().trimmed();
+			if (!importedPath.isEmpty()) {
+				if (QFileInfo::exists(importedPath)) {
+					s.wallpaperPath = importedPath;
+					s.store.setValue(QString::fromUtf8(kKeyWallpaperPath), importedPath);
+					s.wallpaperEnabled = wpEnabledVal.isBool() ? wpEnabledVal.toBool() : true;
+					s.store.setValue(
+						QString::fromUtf8(kKeyWallpaperEnabled),
+						s.wallpaperEnabled);
+					wallpaperChanged = true;
+				} else {
+					missingWallpaperFile = true;
+				}
+			} else if (wpEnabledVal.isBool() && !wpEnabledVal.toBool()) {
+				s.wallpaperEnabled = false;
+				s.wallpaperPath.clear();
+				s.store.setValue(QString::fromUtf8(kKeyWallpaperEnabled), false);
+				s.store.remove(QString::fromUtf8(kKeyWallpaperPath));
+				wallpaperChanged = true;
+			}
+		} else if (wpEnabledVal.isBool()) {
+			const bool nextEnabled = wpEnabledVal.toBool();
+			if (s.wallpaperEnabled != nextEnabled) {
+				s.wallpaperEnabled = nextEnabled;
+				s.store.setValue(QString::fromUtf8(kKeyWallpaperEnabled), nextEnabled);
+				wallpaperChanged = true;
+			}
+		}
+
+		s.store.sync();
+	}
+
+	ThemeStudio::applyPaletteOverrides(true);
+	if (wallpaperChanged) {
+		ReloadWallpaperMediaMain();
+	}
+	NotifyStudioChanged();
+
+	if (outMessage) {
+		*outMessage = missingWallpaperFile
+			? Spark::Tr(
+				"Theme imported (wallpaper file not found on this device).",
+				"Тема импортирована (файл обоев не найден на этом устройстве).",
+				"Design importiert (Hintergrunddatei auf diesem Gerät nicht gefunden).")
+			: Spark::Tr(
+				"Theme imported successfully.",
+				"Тема успешно импортирована.",
+				"Design erfolgreich importiert.");
+	}
+	return true;
 }
 
 #endif // SPARK_DESKTOP_BUILD
@@ -757,18 +2142,40 @@ void ThemeStudio::ensureInitialized() {
 				kDefaultGlassOpacityPercent).toInt(),
 			kMinGlassOpacityPercent,
 			kMaxGlassOpacityPercent);
+		s.sidebarGlassOpacityPercent = std::clamp(
+			s.store.value(
+				QString::fromUtf8(kKeySidebarGlassOpacity),
+				kDefaultSidebarGlassOpacityPercent).toInt(),
+			kMinGlassOpacityPercent,
+			kMaxGlassOpacityPercent);
+		s.headerGlassOpacityPercent = std::clamp(
+			s.store.value(
+				QString::fromUtf8(kKeyHeaderGlassOpacity),
+				kDefaultHeaderGlassOpacityPercent).toInt(),
+			kMinGlassOpacityPercent,
+			kMaxGlassOpacityPercent);
+		s.chatGlassOpacityPercent = std::clamp(
+			s.store.value(
+				QString::fromUtf8(kKeyChatGlassOpacity),
+				kDefaultChatGlassOpacityPercent).toInt(),
+			kMinGlassOpacityPercent,
+			kMaxGlassOpacityPercent);
 
 		s.streamerModeFlag.store(
 			SparkSettings::streamerMode(),
 			std::memory_order_release);
 
-		shouldSubscribe = true;
+		if (!s.subscribed) {
+			s.subscribed = true;
+			shouldSubscribe = true;
+		}
 		shouldLoadMedia = s.wallpaperEnabled && !s.wallpaperPath.isEmpty();
 	}
 
 #if defined(SPARK_DESKTOP_BUILD)
 	if (shouldSubscribe) {
 		auto subscribe = [] {
+			InstallVisibilityFilterOnceMain();
 			auto &st = State();
 			SparkSettings::changes(
 			) | rpl::filter([](const QString &key) {
@@ -897,6 +2304,9 @@ void ThemeStudio::clearAllElementColors() {
 void ThemeStudio::applyPaletteOverrides(bool notifyNow) {
 	ensureInitialized();
 #if defined(SPARK_DESKTOP_BUILD)
+	if (State().shuttingDown.load(std::memory_order_acquire)) {
+		return;
+	}
 	if (!IsMainGuiThread()) {
 		crl::on_main([notifyNow] {
 			ThemeStudio::applyPaletteOverrides(notifyNow);
@@ -916,9 +2326,6 @@ void ThemeStudio::applyPaletteOverrides(bool notifyNow) {
 	const auto &targets = PaletteTargets();
 
 	if (!notifyNow) {
-		// Theme reload / init path: detect whether style::main_palette was
-		// replaced with a fresh theme rather than an incremental adjustable-color
-		// update where our previous overrides are still intact.
 		auto themeReloaded = false;
 		auto anyApplied = false;
 		for (size_t i = 0; i < targets.size(); ++i) {
@@ -944,7 +2351,6 @@ void ThemeStudio::applyPaletteOverrides(bool notifyNow) {
 			}
 		}
 	} else {
-		// Interactive edit / reset path: first restore clean theme baselines.
 		auto hasAllBaselines = true;
 		for (size_t i = 0; i < targets.size(); ++i) {
 			if (!s.baselineColors[i].has_value()) {
@@ -1131,6 +2537,90 @@ void ThemeStudio::setSurfaceGlassOpacityPercent(int percent) {
 #endif // SPARK_DESKTOP_BUILD
 }
 
+int ThemeStudio::sidebarGlassOpacityPercent() {
+	ensureInitialized();
+	auto &s = State();
+	std::lock_guard lock(s.mutex);
+	return s.sidebarGlassOpacityPercent;
+}
+
+void ThemeStudio::setSidebarGlassOpacityPercent(int percent) {
+	ensureInitialized();
+	const auto clamped = std::clamp(
+		percent,
+		kMinGlassOpacityPercent,
+		kMaxGlassOpacityPercent);
+	{
+		auto &s = State();
+		std::lock_guard lock(s.mutex);
+		if (s.sidebarGlassOpacityPercent == clamped) {
+			return;
+		}
+		s.sidebarGlassOpacityPercent = clamped;
+		s.store.setValue(QString::fromUtf8(kKeySidebarGlassOpacity), clamped);
+		s.store.sync();
+	}
+#if defined(SPARK_DESKTOP_BUILD)
+	NotifyStudioChanged();
+#endif // SPARK_DESKTOP_BUILD
+}
+
+int ThemeStudio::headerGlassOpacityPercent() {
+	ensureInitialized();
+	auto &s = State();
+	std::lock_guard lock(s.mutex);
+	return s.headerGlassOpacityPercent;
+}
+
+void ThemeStudio::setHeaderGlassOpacityPercent(int percent) {
+	ensureInitialized();
+	const auto clamped = std::clamp(
+		percent,
+		kMinGlassOpacityPercent,
+		kMaxGlassOpacityPercent);
+	{
+		auto &s = State();
+		std::lock_guard lock(s.mutex);
+		if (s.headerGlassOpacityPercent == clamped) {
+			return;
+		}
+		s.headerGlassOpacityPercent = clamped;
+		s.store.setValue(QString::fromUtf8(kKeyHeaderGlassOpacity), clamped);
+		s.store.sync();
+	}
+#if defined(SPARK_DESKTOP_BUILD)
+	NotifyStudioChanged();
+#endif // SPARK_DESKTOP_BUILD
+}
+
+int ThemeStudio::chatGlassOpacityPercent() {
+	ensureInitialized();
+	auto &s = State();
+	std::lock_guard lock(s.mutex);
+	return s.chatGlassOpacityPercent;
+}
+
+void ThemeStudio::setChatGlassOpacityPercent(int percent) {
+	ensureInitialized();
+	const auto clamped = std::clamp(
+		percent,
+		kMinGlassOpacityPercent,
+		kMaxGlassOpacityPercent);
+	{
+		auto &s = State();
+		std::lock_guard lock(s.mutex);
+		if (s.chatGlassOpacityPercent == clamped) {
+			return;
+		}
+		s.chatGlassOpacityPercent = clamped;
+		s.store.setValue(QString::fromUtf8(kKeyChatGlassOpacity), clamped);
+		s.store.sync();
+	}
+#if defined(SPARK_DESKTOP_BUILD)
+	NotifyStudioChanged();
+#endif // SPARK_DESKTOP_BUILD
+}
+
 bool ThemeStudio::hasActiveWallpaper() noexcept {
 	const auto &s = State();
 	return s.hasActiveWallpaperFlag.load(std::memory_order_acquire)
@@ -1144,7 +2634,8 @@ bool ThemeStudio::paintBehindWidget(
 		const QWidget *widget,
 		const QRect &clip,
 		const QColor &baseTintColor,
-		bool applySurfaceGlassTint) {
+		bool applySurfaceGlassTint,
+		ThemeSurfaceKind surface) {
 	if (!hasActiveWallpaper()
 		|| SparkSettings::streamerMode()
 		|| !widget
@@ -1173,10 +2664,13 @@ bool ThemeStudio::paintBehindWidget(
 	p.drawPixmap(QRectF(clip), pixmap, srcRect);
 
 	if (applySurfaceGlassTint) {
-		const auto alpha = std::clamp(
-			surfaceGlassOpacityPercent() * 255 / 100,
-			0,
-			255);
+		const auto opacityPercent = ResolveGlassOpacityForWidget(
+			widget,
+			topWin,
+			offset,
+			baseTintColor,
+			surface);
+		const auto alpha = std::clamp(opacityPercent * 255 / 100, 0, 255);
 		if (alpha > 0) {
 			p.fillRect(
 				clip,
@@ -1256,6 +2750,133 @@ constexpr std::array<RoleDescriptor, kRoleCount> kRoleDescriptors = { {
 	},
 } };
 
+struct ThemePreset final {
+	const char *en;
+	const char *ru;
+	const char *de;
+	// Order matches UiElementColorRole 0..7:
+	// SidebarBg, SidebarActiveBg, HeaderBg, ComposerBg,
+	// IncomingBubbleBg, OutgoingBubbleBg, AccentColor, PrimaryTextFg
+	std::array<uint32_t, kRoleCount> rgb;
+};
+
+constexpr std::array<ThemePreset, 6> kCuratedPresets = { {
+	{
+		"OLED Midnight",
+		"OLED Полночь",
+		"OLED Mitternacht",
+		{
+			0x000000u, // SidebarBg
+			0x0E2433u, // SidebarActiveBg
+			0x0A0B0Eu, // HeaderBg
+			0x0A0B0Eu, // ComposerBg
+			0x111318u, // IncomingBubbleBg
+			0x0C334Au, // OutgoingBubbleBg
+			0x38BDF8u, // AccentColor
+			0xF1F5F9u, // PrimaryTextFg
+		},
+	},
+	{
+		"Discord Frost",
+		"Discord Мороз",
+		"Discord Frost",
+		{
+			0x2B2D31u, // SidebarBg
+			0x404249u, // SidebarActiveBg
+			0x1E1F22u, // HeaderBg
+			0x383A40u, // ComposerBg
+			0x313338u, // IncomingBubbleBg
+			0x3B428Au, // OutgoingBubbleBg
+			0x5865F2u, // AccentColor
+			0xF2F3F5u, // PrimaryTextFg
+		},
+	},
+	{
+		"Catppuccin Mocha",
+		"Catppuccin Мокко",
+		"Catppuccin Mocha",
+		{
+			0x1E1E2Eu, // SidebarBg
+			0x313244u, // SidebarActiveBg
+			0x181825u, // HeaderBg
+			0x181825u, // ComposerBg
+			0x313244u, // IncomingBubbleBg
+			0x453759u, // OutgoingBubbleBg
+			0xCBA6F7u, // AccentColor
+			0xCDD6F4u, // PrimaryTextFg
+		},
+	},
+	{
+		"Cyber Neon",
+		"Кибер Неон",
+		"Cyber Neon",
+		{
+			0x17112Eu, // SidebarBg
+			0x2D1B54u, // SidebarActiveBg
+			0x0D0A1Au, // HeaderBg
+			0x17112Eu, // ComposerBg
+			0x241747u, // IncomingBubbleBg
+			0x4A154Bu, // OutgoingBubbleBg
+			0xFF2E97u, // AccentColor
+			0xF5F3FFu, // PrimaryTextFg
+		},
+	},
+	{
+		"Nord Glass",
+		"Nord Стекло",
+		"Nord Glas",
+		{
+			0x2E3440u, // SidebarBg
+			0x434C5Eu, // SidebarActiveBg
+			0x242933u, // HeaderBg
+			0x2E3440u, // ComposerBg
+			0x3B4252u, // IncomingBubbleBg
+			0x354F61u, // OutgoingBubbleBg
+			0x88C0D0u, // AccentColor
+			0xECEFF4u, // PrimaryTextFg
+		},
+	},
+	{
+		"Rose Pine",
+		"Rose Pine",
+		"Rose Pine",
+		{
+			0x1F1D2Eu, // SidebarBg
+			0x26233Au, // SidebarActiveBg
+			0x191724u, // HeaderBg
+			0x1F1D2Eu, // ComposerBg
+			0x26233Au, // IncomingBubbleBg
+			0x463345u, // OutgoingBubbleBg
+			0xEBBCBAu, // AccentColor
+			0xE0DEF4u, // PrimaryTextFg
+		},
+	},
+} };
+
+[[nodiscard]] QColor RgbHexColor(uint32_t rgb) {
+	return QColor(
+		int((rgb >> 16) & 0xFFu),
+		int((rgb >> 8) & 0xFFu),
+		int(rgb & 0xFFu));
+}
+
+[[nodiscard]] bool IsPresetActive(const ThemePreset &preset) {
+	if (!ThemeStudio::customColorsEnabled()) {
+		return false;
+	}
+	for (auto i = 0; i < kRoleCount; ++i) {
+		const auto current = ThemeStudio::elementColor(RoleFromIndex(i));
+		if (!current || !current->isValid()) {
+			return false;
+		}
+		const auto expected = RgbHexColor(preset.rgb[i]);
+		if (current->rgb() != expected.rgb()) {
+			return false;
+		}
+	}
+	return true;
+}
+
 [[nodiscard]] rpl::producer<QString> RoleTitleValue(const RoleDescriptor &d) {
 	return Spark::TrValue(d.en, d.ru, d.de);
 }
@@ -1307,9 +2928,10 @@ void OpenRoleColorEditorBox(
 		QWidget *contextWidget,
 		const RoleDescriptor &desc) {
 	const auto role = desc.role;
-	const auto currentCustom = ThemeStudio::elementColor(role);
-	const auto initialColor = (currentCustom && currentCustom->isValid())
-		? *currentCustom
+	const auto originalCustom = ThemeStudio::elementColor(role);
+	const auto originalCustomEnabled = ThemeStudio::customColorsEnabled();
+	const auto initialColor = (originalCustom && originalCustom->isValid())
+		? *originalCustom
 		: CurrentRoleThemeColor(role);
 	const auto title = RoleTitleNow(desc);
 
@@ -1322,11 +2944,64 @@ void OpenRoleColorEditorBox(
 				ColorEditor::Mode::RGBA,
 				initialColor));
 
-			const auto apply = [=] {
-				ThemeStudio::setElementColor(role, editor->color());
-				if (!ThemeStudio::customColorsEnabled()) {
-					ThemeStudio::setCustomColorsEnabled(true);
+			const auto settled = std::make_shared<bool>(false);
+			const auto pendingPreview = std::make_shared<QColor>();
+			const auto lastPreviewMs = std::make_shared<crl::time>(0);
+			const auto previewTimer = ::Ui::CreateChild<QTimer>(editor);
+			previewTimer->setSingleShot(true);
+
+			const auto applyPreviewNow = [=](const QColor &c) {
+				if (*settled || !c.isValid()) {
+					return;
 				}
+				*lastPreviewMs = crl::now();
+				PreviewElementColorLive(role, c, true);
+			};
+
+			QObject::connect(previewTimer, &QTimer::timeout, [=] {
+				if (!*settled && pendingPreview->isValid()) {
+					applyPreviewNow(*pendingPreview);
+				}
+			});
+
+			// Live preview behind the modal while dragging / editing color.
+			editor->colorValue(
+			) | rpl::skip(1) | rpl::on_next([=](const QColor &liveColor) {
+				if (*settled || !liveColor.isValid()) {
+					return;
+				}
+				*pendingPreview = liveColor;
+				const auto now = crl::now();
+				if (now - *lastPreviewMs >= kLiveColorPreviewIntervalMs) {
+					previewTimer->stop();
+					applyPreviewNow(liveColor);
+				} else if (!previewTimer->isActive()) {
+					previewTimer->start(int(kLiveColorPreviewIntervalMs));
+				}
+			}, editor->lifetime());
+
+			const auto revertIfUnsettled = [=] {
+				if (*settled) {
+					return;
+				}
+				*settled = true;
+				PreviewElementColorLive(role, originalCustom, originalCustomEnabled);
+			};
+
+			colorBox->boxClosing(
+			) | rpl::on_next([=] {
+				previewTimer->stop();
+				revertIfUnsettled();
+			}, colorBox->lifetime());
+
+			colorBox->lifetime().add([=] {
+				revertIfUnsettled();
+			});
+
+			const auto apply = [=] {
+				*settled = true;
+				previewTimer->stop();
+				CommitElementColorState(role, editor->color(), true);
 				colorBox->closeBox();
 			};
 
@@ -1346,6 +3021,8 @@ void OpenRoleColorEditorBox(
 					"Farbe anwenden"),
 				apply);
 			colorBox->addButton(tr::lng_cancel(), [=] {
+				previewTimer->stop();
+				revertIfUnsettled();
 				colorBox->closeBox();
 			});
 			colorBox->addLeftButton(
@@ -1354,7 +3031,12 @@ void OpenRoleColorEditorBox(
 					"Сбросить элемент",
 					"Element zurücksetzen"),
 				[=] {
-					ThemeStudio::setElementColor(role, std::nullopt);
+					*settled = true;
+					previewTimer->stop();
+					CommitElementColorState(
+						role,
+						std::nullopt,
+						originalCustomEnabled);
 					colorBox->closeBox();
 				});
 		}));
@@ -1400,13 +3082,218 @@ void ShowThemeStudioBox(
 
 			const auto container = box->verticalLayout();
 
-			// ---- Section 1: Whole-App Wallpaper (Image / Animated GIF) ----
+			// ---- Section 1: Quick Theme Presets & Magic Palette ----
 			::Ui::AddSubsectionTitle(
 				container,
 				Spark::TrValue(
-					"Whole-App Wallpaper (Image / GIF)",
-					"Общие обои приложения (Фото / GIF)",
-					"App-weiter Hintergrund (Bild / GIF)"));
+					"Quick Theme Presets",
+					"Быстрые пресеты тем",
+					"Schnelle Design-Vorlagen"));
+
+			{
+				constexpr int kCardHeight = 52;
+				constexpr int kGapX = 8;
+				constexpr int kGapY = 8;
+				constexpr int kRows = 3;
+				constexpr int kGridHeight = kRows * kCardHeight + (kRows - 1) * kGapY;
+
+				const auto grid = container->add(
+					object_ptr<::Ui::RpWidget>(container),
+					st::boxRowPadding + QMargins(0, 4, 0, 6));
+				grid->setMinimumHeight(kGridHeight);
+				grid->resize(st::boxWideWidth, kGridHeight);
+
+				auto cards = std::make_shared<std::array<::Ui::AbstractButton*, 6>>();
+				for (int i = 0; i < 6; ++i) {
+					const auto &preset = kCuratedPresets[i];
+					const auto card = ::Ui::CreateChild<::Ui::AbstractButton>(grid);
+					card->setPointerCursor(true);
+					(*cards)[i] = card;
+
+					card->setClickedCallback([=, preset = preset] {
+						std::array<std::optional<QColor>, kRoleCount> batch;
+						for (auto r = 0; r < kRoleCount; ++r) {
+							batch[r] = RgbHexColor(preset.rgb[r]);
+						}
+						ApplyPaletteBatch(batch, true);
+						ShowStudioToast(
+							controller,
+							container.get(),
+							Spark::Tr(
+								"Applied preset: %1",
+								"Применён пресет: %1",
+								"Vorlage angewendet: %1").arg(
+									Spark::Tr(preset.en, preset.ru, preset.de)));
+					});
+
+					ThemeStudio::studioChanged(
+					) | rpl::on_next([=] {
+						card->update();
+					}, card->lifetime());
+
+					card->paintRequest(
+					) | rpl::on_next([=, preset = preset](QRect) {
+						Painter p(card);
+						auto hq = PainterHighQualityEnabler(p);
+						const auto bounds = card->rect();
+						const auto active = IsPresetActive(preset);
+						const auto over = card->isOver() || card->isDown();
+
+						const auto accent = RgbHexColor(
+							preset.rgb[RoleIndex(UiElementColorRole::AccentColor)]);
+						QColor bg = st::windowBgOver->c;
+						if (over) {
+							bg = DeriveHoverColor(bg);
+						}
+
+						p.setPen(Qt::NoPen);
+						p.setBrush(bg);
+						p.drawRoundedRect(bounds, st::roundRadiusLarge, st::roundRadiusLarge);
+
+						const auto borderColor = active
+							? accent
+							: (over ? st::windowActiveTextFg->c : st::windowShadowFg->c);
+						p.setPen(QPen(borderColor, active ? 1.75 : 1.0));
+						p.setBrush(Qt::NoBrush);
+						p.drawRoundedRect(
+							QRectF(bounds).adjusted(0.75, 0.75, -0.75, -0.75),
+							st::roundRadiusLarge,
+							st::roundRadiusLarge);
+
+						// Title row
+						const auto titleText = Spark::Tr(preset.en, preset.ru, preset.de);
+						p.setFont(active ? st::normalFont->bold() : st::normalFont);
+						p.setPen(active ? st::windowActiveTextFg : st::windowFg);
+						p.drawText(
+							QRect(10, 6, bounds.width() - 20, 20),
+							Qt::AlignLeft | Qt::AlignVCenter,
+							st::normalFont->elided(titleText, bounds.width() - 20));
+
+						// 4 harmonious preview dots: Header, Sidebar, Outgoing, Accent
+						const std::array<uint32_t, 4> dots = {
+							preset.rgb[RoleIndex(UiElementColorRole::HeaderBg)],
+							preset.rgb[RoleIndex(UiElementColorRole::SidebarBg)],
+							preset.rgb[RoleIndex(UiElementColorRole::OutgoingBubbleBg)],
+							preset.rgb[RoleIndex(UiElementColorRole::AccentColor)],
+						};
+						constexpr int kDotSize = 13;
+						constexpr int kDotGap = 5;
+						int dx = 10;
+						const int dy = bounds.height() - kDotSize - 8;
+						for (const auto rgb : dots) {
+							const QRect dotRect(dx, dy, kDotSize, kDotSize);
+							p.setPen(QPen(st::windowShadowFg->c, 0.8));
+							p.setBrush(RgbHexColor(rgb));
+							p.drawEllipse(dotRect);
+							dx += kDotSize + kDotGap;
+						}
+					}, card->lifetime());
+				}
+
+				grid->widthValue(
+				) | rpl::on_next([=](int w) {
+					const auto colW = std::max(80, (w - kGapX) / 2);
+					for (int i = 0; i < 6; ++i) {
+						const int col = i % 2;
+						const int row = i / 2;
+						(*cards)[i]->setGeometry(
+							col * (colW + kGapX),
+							row * (kCardHeight + kGapY),
+							colW,
+							kCardHeight);
+					}
+				}, grid->lifetime());
+			}
+
+			// Magic Palette button (Auto-extract harmonious palette from wallpaper)
+			{
+				const auto magicBtn = ::Settings::AddButtonWithIcon(
+					container,
+					Spark::TrValue(
+						"✨ Auto-Palette from Wallpaper",
+						"✨ Авто-палитра из обоев",
+						"✨ Auto-Palette aus Hintergrund"),
+					st::settingsButtonLight,
+					{ &st::menuIconPalette });
+
+				const auto syncMagicBtn = [=] {
+					const auto ready = HasLoadedWallpaperFrame();
+					magicBtn->setDisabled(!ready);
+					magicBtn->setPointerCursor(ready);
+					magicBtn->setColorOverride(ready
+						? std::optional<QColor>()
+						: std::optional<QColor>(st::windowSubTextFg->c));
+				};
+				syncMagicBtn();
+				ThemeStudio::studioChanged(
+				) | rpl::on_next(syncMagicBtn, magicBtn->lifetime());
+
+				magicBtn->setClickedCallback([=] {
+					const QImage frame = AcquireCurrentWallpaperSourceImage();
+					if (frame.isNull()) {
+						ShowStudioToast(
+							controller,
+							container.get(),
+							Spark::Tr(
+								"Load a wallpaper image, GIF, or video first.",
+								"Сначала выберите обои (фото, GIF или видео).",
+								"Laden Sie zuerst ein Bild-, GIF- oder Video-Hintergrundbild."));
+						return;
+					}
+					const auto extracted = ExtractMagicPalette(frame);
+					if (!extracted) {
+						ShowStudioToast(
+							controller,
+							container.get(),
+							Spark::Tr(
+								"Could not extract palette from wallpaper.",
+								"Не удалось извлечь палитру из обоев.",
+								"Palette konnte nicht aus dem Hintergrund extrahiert werden."));
+						return;
+					}
+					ApplyPaletteBatch(*extracted, true);
+					ShowStudioToast(
+						controller,
+						container.get(),
+						Spark::Tr(
+							"Magic palette applied from current wallpaper!",
+							"Палитра автоматически подобрана под текущие обои!",
+							"Magische Palette aus aktuellem Hintergrund angewendet!"));
+				});
+			}
+
+			// Reset Palette to Default button
+			::Settings::AddButtonWithIcon(
+				container,
+				Spark::TrValue(
+					"Reset Palette to Default",
+					"Сбросить палитру по умолчанию",
+					"Palette auf Standard zurücksetzen"),
+				st::settingsButton,
+				{ &st::menuIconRestore }
+			)->setClickedCallback([=] {
+				std::array<std::optional<QColor>, kRoleCount> empty{};
+				ApplyPaletteBatch(empty, false);
+				ShowStudioToast(
+					controller,
+					container.get(),
+					Spark::Tr(
+						"Palette reset to theme default.",
+						"Палитра сброшена к стандартной.",
+						"Palette auf Standard zurückgesetzt."));
+			});
+
+			// ---- Section 2: Whole-App Wallpaper (Image / GIF / Video) ----
+			::Ui::AddSkip(container);
+			::Ui::AddDivider(container);
+			::Ui::AddSkip(container);
+
+			::Ui::AddSubsectionTitle(
+				container,
+				Spark::TrValue(
+					"Whole-App Wallpaper (Image / GIF / Video)",
+					"Общие обои приложения (Фото / GIF / Видео)",
+					"App-weiter Hintergrund (Bild / GIF / Video)"));
 
 			{
 				const auto wallpaperToggle = ::Settings::AddButtonWithIcon(
@@ -1434,15 +3321,15 @@ void ShowThemeStudioBox(
 							controller,
 							container.get(),
 							Spark::Tr(
-								"Choose an image or animated GIF first.",
-								"Сначала выберите изображение или GIF.",
-								"Wählen Sie zuerst ein Bild oder ein animiertes GIF."));
+								"Choose an image, animated GIF, or video first.",
+								"Сначала выберите изображение, GIF или видео.",
+								"Wählen Sie zuerst ein Bild, GIF oder Video."));
 					}
 					ThemeStudio::setWallpaperEnabled(v);
 				}, wallpaperToggle->lifetime());
 			}
 
-			// Live miniature preview widget
+			// Live miniature preview widget reflecting per-surface glass opacities
 			{
 				const auto previewWrap = container->add(
 					object_ptr<::Ui::RpWidget>(container),
@@ -1481,27 +3368,41 @@ void ShowThemeStudioBox(
 						p.fillRect(bounds, st::windowBgOver);
 					}
 
-					// Miniature Discord-style UI glass overlay mockup
-					const auto glassAlpha = std::clamp(
-						ThemeStudio::surfaceGlassOpacityPercent() * 255 / 100,
+					// Miniature Discord-style UI glass overlay mockup using independent surface opacities
+					const auto sidebarAlpha = std::clamp(
+						ThemeStudio::sidebarGlassOpacityPercent() * 255 / 100,
 						0,
 						255);
+					const auto headerAlpha = std::clamp(
+						ThemeStudio::headerGlassOpacityPercent() * 255 / 100,
+						0,
+						255);
+					const auto chatAlpha = std::clamp(
+						ThemeStudio::chatGlassOpacityPercent() * 255 / 100,
+						0,
+						255);
+
 					const auto railRect = QRect(0, 0, 28, bounds.height());
 					const auto sidebarRect = QRect(28, 0, 108, bounds.height());
 					const auto headerRect = QRect(136, 0, bounds.width() - 136, 26);
+					const auto chatRect = QRect(136, 26, bounds.width() - 136, bounds.height() - 52);
 
 					const auto railCol = st::sideBarBg->c;
 					p.fillRect(
 						railRect,
-						QColor(railCol.red(), railCol.green(), railCol.blue(), glassAlpha));
+						QColor(railCol.red(), railCol.green(), railCol.blue(), sidebarAlpha));
 					const auto sideCol = st::dialogsBg->c;
 					p.fillRect(
 						sidebarRect,
-						QColor(sideCol.red(), sideCol.green(), sideCol.blue(), glassAlpha));
+						QColor(sideCol.red(), sideCol.green(), sideCol.blue(), sidebarAlpha));
 					const auto hdrCol = st::topBarBg->c;
 					p.fillRect(
 						headerRect,
-						QColor(hdrCol.red(), hdrCol.green(), hdrCol.blue(), glassAlpha));
+						QColor(hdrCol.red(), hdrCol.green(), hdrCol.blue(), headerAlpha));
+					const auto chatCol = st::windowBg->c;
+					p.fillRect(
+						chatRect,
+						QColor(chatCol.red(), chatCol.green(), chatCol.blue(), chatAlpha));
 
 					// Mini active chat row + bubbles
 					p.setPen(Qt::NoPen);
@@ -1518,22 +3419,41 @@ void ShowThemeStudioBox(
 					const auto compCol = st::historyComposeAreaBg->c;
 					p.fillRect(
 						QRect(136, bounds.height() - 26, bounds.width() - 136, 26),
-						QColor(compCol.red(), compCol.green(), compCol.blue(), glassAlpha));
+						QColor(compCol.red(), compCol.green(), compCol.blue(), headerAlpha));
 
-					if (!ThemeStudio::hasActiveWallpaper()) {
+					// Subtle media type badge when live video/GIF is active
+					if (ThemeStudio::hasActiveWallpaper()) {
+						const auto currentPath = ThemeStudio::wallpaperPath();
+						QString badge;
+						if (IsVideoWallpaperPath(currentPath)) {
+							badge = Spark::Tr("LIVE VIDEO", "ВИДЕО", "LIVE-VIDEO");
+						} else if (currentPath.endsWith(QStringLiteral(".gif"), Qt::CaseInsensitive)) {
+							badge = QStringLiteral("GIF");
+						}
+						if (!badge.isEmpty()) {
+							p.setFont(st::normalFont);
+							const auto textW = st::normalFont->width(badge) + 14;
+							const QRect badgeRect(bounds.width() - textW - 8, 4, textW, 18);
+							p.setPen(Qt::NoPen);
+							p.setBrush(QColor(0, 0, 0, 150));
+							p.drawRoundedRect(badgeRect, 5, 5);
+							p.setPen(Qt::white);
+							p.drawText(badgeRect, Qt::AlignCenter, badge);
+						}
+					} else {
 						p.setPen(st::windowSubTextFg);
 						p.setFont(st::normalFont);
 						const auto msg = ThemeStudio::wallpaperPath().isEmpty()
 							? Spark::Tr(
-								"No image or GIF selected",
-								"Изображение или GIF не выбраны",
-								"Kein Bild oder GIF ausgewählt")
+								"No image, GIF, or video selected",
+								"Изображение, GIF или видео не выбраны",
+								"Kein Bild, GIF oder Video ausgewählt")
 							: Spark::Tr(
 								"Wallpaper disabled (toggle above to preview)",
 								"Обои отключены (включите выше)",
 								"Hintergrund deaktiviert (oben aktivieren)");
 						p.drawText(
-							QRect(136, 26, bounds.width() - 136, bounds.height() - 52),
+							chatRect,
 							Qt::AlignCenter | Qt::TextWordWrap,
 							msg);
 					}
@@ -1548,14 +3468,14 @@ void ShowThemeStudioBox(
 				}, previewWrap->lifetime());
 			}
 
-			// File path status + choose / clear buttons
+			// File path status + choose / clear buttons (Image, GIF, MP4, WebM, MKV)
 			{
 				const auto pathLabel = ::Settings::AddButtonWithLabel(
 					container,
 					Spark::TrValue(
-						"Choose Image or Animated GIF...",
-						"Выбрать изображение или GIF...",
-						"Bild oder animiertes GIF wählen..."),
+						"Choose Image, GIF or Video...",
+						"Выбрать фото, GIF или видео...",
+						"Bild, GIF oder Video wählen..."),
 					rpl::single(ThemeStudio::wallpaperPath())
 					| rpl::then(
 						ThemeStudio::studioChanged(
@@ -1574,13 +3494,13 @@ void ShowThemeStudioBox(
 					::FileDialog::GetOpenPath(
 						QPointer<QWidget>(container.get()),
 						Spark::Tr(
-							"Choose Whole-App Wallpaper (Image or GIF)",
-							"Выберите обои приложения (Изображение или GIF)",
-							"App-Hintergrund wählen (Bild oder GIF)"),
+							"Choose Whole-App Wallpaper (Image, GIF or Video)",
+							"Выберите обои приложения (Фото, GIF или Видео)",
+							"App-Hintergrund wählen (Bild, GIF oder Video)"),
 						Spark::Tr(
-							"Images & Animated GIFs (*.png *.jpg *.jpeg *.webp *.bmp *.gif);;All Files (*.*)",
-							"Изображения и GIF (*.png *.jpg *.jpeg *.webp *.bmp *.gif);;Все файлы (*.*)",
-							"Bilder & animierte GIFs (*.png *.jpg *.jpeg *.webp *.bmp *.gif);;Alle Dateien (*.*)"),
+							"Images, GIFs & Videos (*.png *.jpg *.jpeg *.webp *.bmp *.gif *.mp4 *.webm *.mkv);;All Files (*.*)",
+							"Фото, GIF и видео (*.png *.jpg *.jpeg *.webp *.bmp *.gif *.mp4 *.webm *.mkv);;Все файлы (*.*)",
+							"Bilder, GIFs & Videos (*.png *.jpg *.jpeg *.webp *.bmp *.gif *.mp4 *.webm *.mkv);;Alle Dateien (*.*)"),
 						crl::guard(container.get(), [=](::FileDialog::OpenResult &&result) {
 							if (result.paths.isEmpty() || result.paths.front().isEmpty()) {
 								return;
@@ -1605,7 +3525,7 @@ void ShowThemeStudioBox(
 				});
 			}
 
-			// Wallpaper sliders: Dimming, Blur, Surface Glass Opacity
+			// Wallpaper sliders: Dimming, Blur, and 3 Independent Surface Glass Opacities
 			const auto addPercentSlider = [&](
 					rpl::producer<QString> titleProducer,
 					int minVal,
@@ -1684,16 +3604,38 @@ void ShowThemeStudioBox(
 
 			addPercentSlider(
 				Spark::TrValue(
-					"UI Surface Glass Opacity",
-					"Плотность стекла панелей",
-					"Glas-Deckkraft der UI-Flächen"),
+					"Sidebar Glass Opacity",
+					"Плотность стекла списка чатов",
+					"Seitenleisten-Glas-Deckkraft"),
 				kMinGlassOpacityPercent,
 				kMaxGlassOpacityPercent,
 				QStringLiteral("%"),
-				[] { return ThemeStudio::surfaceGlassOpacityPercent(); },
-				[](int v) { ThemeStudio::setSurfaceGlassOpacityPercent(v); });
+				[] { return ThemeStudio::sidebarGlassOpacityPercent(); },
+				[](int v) { ThemeStudio::setSidebarGlassOpacityPercent(v); });
 
-			// ---- Section 2: Per-Element UI Colors ----
+			addPercentSlider(
+				Spark::TrValue(
+					"Header Glass Opacity",
+					"Плотность стекла верхней панели",
+					"Kopfzeilen-Glas-Deckkraft"),
+				kMinGlassOpacityPercent,
+				kMaxGlassOpacityPercent,
+				QStringLiteral("%"),
+				[] { return ThemeStudio::headerGlassOpacityPercent(); },
+				[](int v) { ThemeStudio::setHeaderGlassOpacityPercent(v); });
+
+			addPercentSlider(
+				Spark::TrValue(
+					"Chat Area Glass Opacity",
+					"Плотность стекла области чата",
+					"Chatbereich-Glas-Deckkraft"),
+				kMinGlassOpacityPercent,
+				kMaxGlassOpacityPercent,
+				QStringLiteral("%"),
+				[] { return ThemeStudio::chatGlassOpacityPercent(); },
+				[](int v) { ThemeStudio::setChatGlassOpacityPercent(v); });
+
+			// ---- Section 3: Per-Element UI Colors ----
 			::Ui::AddSkip(container);
 			::Ui::AddDivider(container);
 			::Ui::AddSkip(container);
@@ -1804,18 +3746,116 @@ void ShowThemeStudioBox(
 				});
 			}
 
+			// ---- Section 4: Export & Import Theme (.sparktheme.json) ----
 			::Ui::AddSkip(container);
+			::Ui::AddDivider(container);
+			::Ui::AddSkip(container);
+
+			::Ui::AddSubsectionTitle(
+				container,
+				Spark::TrValue(
+					"Export & Import Theme",
+					"Экспорт и импорт темы",
+					"Design exportieren & importieren"));
+
 			::Settings::AddButtonWithIcon(
 				container,
 				Spark::TrValue(
-					"Reset All Custom Colors",
-					"Сбросить все цвета",
-					"Alle benutzerdefinierten Farben zurücksetzen"),
+					"Export Theme (.sparktheme.json)",
+					"Экспорт темы (.sparktheme.json)",
+					"Design exportieren (.sparktheme.json)"),
 				st::settingsButtonLight,
-				{ &st::menuIconRestore }
-			)->setClickedCallback([] {
-				ThemeStudio::clearAllElementColors();
-				ThemeStudio::setCustomColorsEnabled(false);
+				{ &st::menuIconExportTheme }
+			)->setClickedCallback([=] {
+				::FileDialog::GetWritePath(
+					QPointer<QWidget>(box.get()),
+					Spark::Tr(
+						"Export Spark Theme",
+						"Экспорт темы Spark",
+						"Spark-Design exportieren"),
+					Spark::Tr(
+						"Spark Theme (*.sparktheme.json);;JSON (*.json);;",
+						"Тема Spark (*.sparktheme.json);;JSON (*.json);;",
+						"Spark-Design (*.sparktheme.json);;JSON (*.json);;")
+						+ ::FileDialog::AllFilesFilter(),
+					filedialogDefaultName(
+						u"spark_theme"_q,
+						u".sparktheme.json"_q),
+					crl::guard(box, [=](QString &&path) {
+						if (path.isEmpty()) {
+							return;
+						}
+						const auto jsonBytes = ExportThemeToJsonBytes();
+						QSaveFile outFile(path);
+						if (!outFile.open(QIODevice::WriteOnly | QIODevice::Truncate)
+							|| outFile.write(jsonBytes) != jsonBytes.size()
+							|| !outFile.commit()) {
+							ShowStudioToast(
+								controller,
+								container.get(),
+								Spark::Tr(
+									"Failed to export theme file.",
+									"Не удалось сохранить файл темы.",
+									"Designdatei konnte nicht exportiert werden."));
+							return;
+						}
+						ShowStudioToast(
+							controller,
+							container.get(),
+							Spark::Tr(
+								"Theme exported to %1.",
+								"Тема экспортирована в %1.",
+								"Design exportiert nach %1.").arg(
+									QFileInfo(path).fileName()));
+					}));
+			});
+
+			::Settings::AddButtonWithIcon(
+				container,
+				Spark::TrValue(
+					"Import Theme (.sparktheme.json)",
+					"Импорт темы (.sparktheme.json)",
+					"Design importieren (.sparktheme.json)"),
+				st::settingsButton,
+				{ &st::menuIconImportTheme }
+			)->setClickedCallback([=] {
+				::FileDialog::GetOpenPath(
+					QPointer<QWidget>(box.get()),
+					Spark::Tr(
+						"Import Spark Theme",
+						"Импорт темы Spark",
+						"Spark-Design importieren"),
+					Spark::Tr(
+						"Spark Theme (*.sparktheme.json);;JSON (*.json);;",
+						"Тема Spark (*.sparktheme.json);;JSON (*.json);;",
+						"Spark-Design (*.sparktheme.json);;JSON (*.json);;")
+						+ ::FileDialog::AllFilesFilter(),
+					crl::guard(box, [=](::FileDialog::OpenResult &&result) {
+						QByteArray bytes = result.remoteContent;
+						if (bytes.isEmpty()
+							&& !result.paths.isEmpty()
+							&& !result.paths.front().isEmpty()) {
+							QFile inFile(result.paths.front());
+							if (inFile.open(QIODevice::ReadOnly)) {
+								bytes = inFile.readAll();
+							}
+						}
+						if (bytes.isEmpty()) {
+							ShowStudioToast(
+								controller,
+								container.get(),
+								Spark::Tr(
+									"Could not read selected theme file.",
+									"Не удалось прочитать выбранный файл темы.",
+									"Ausgewählte Designdatei konnte nicht gelesen werden."));
+							return;
+						}
+						QString note;
+						ImportThemeFromJsonBytes(bytes, &note);
+						if (!note.isEmpty()) {
+							ShowStudioToast(controller, container.get(), note);
+						}
+					}));
 			});
 		}));
 }

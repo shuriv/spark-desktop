@@ -13,7 +13,14 @@
 #include "platform/platform_text_recognition.h"
 #include "base/platform/win/base_windows_winrt.h"
 
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
 #include <windows.h>
+#include <dxgi.h>
 
 #pragma warning(push)
 #pragma warning(disable:4265)
@@ -91,7 +98,9 @@
 #include "history/history_item_text.h"
 #include "history/view/history_view_element.h"
 #include "main/main_session.h"
+#include "menu/menu_mark_as_read.h"
 #include "settings/settings_common.h"
+#include "spark/storage/spark_database.h"
 #include "ui/layers/generic_box.h"
 #include "ui/toast/toast.h"
 #include "ui/vertical_list.h"
@@ -436,6 +445,9 @@ struct SystemRamInfo {
 	bool valid = false;
 	double totalGb = 0.0;
 	double availGb = 0.0;
+	bool hasGpu = false;
+	QString gpuName;
+	double gpuVramGb = 0.0;
 };
 
 [[nodiscard]] SystemRamInfo QuerySystemRam() {
@@ -448,6 +460,40 @@ struct SystemRamInfo {
 		info.valid = true;
 		info.totalGb = static_cast<double>(mem.ullTotalPhys) / kGiB;
 		info.availGb = static_cast<double>(mem.ullAvailPhys) / kGiB;
+	}
+	if (HMODULE dxgiMod = LoadLibraryW(L"dxgi.dll")) {
+		using CreateFactory1Fn = HRESULT(WINAPI *)(REFIID, void **);
+		if (const auto createFn = reinterpret_cast<CreateFactory1Fn>(
+				GetProcAddress(dxgiMod, "CreateDXGIFactory1"))) {
+			IDXGIFactory1 *factory = nullptr;
+			if (SUCCEEDED(createFn(__uuidof(IDXGIFactory1), reinterpret_cast<void **>(&factory))) && factory) {
+				SIZE_T bestVram = 0;
+				QString bestName;
+				for (UINT i = 0; i < 8; ++i) {
+					IDXGIAdapter1 *adapter = nullptr;
+					if (factory->EnumAdapters1(i, &adapter) == DXGI_ERROR_NOT_FOUND || !adapter) {
+						break;
+					}
+					DXGI_ADAPTER_DESC1 desc{};
+					if (SUCCEEDED(adapter->GetDesc1(&desc))) {
+						const bool isSoftware = (desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE) != 0;
+						if (!isSoftware && (desc.DedicatedVideoMemory > bestVram || bestName.isEmpty())) {
+							bestVram = desc.DedicatedVideoMemory;
+							bestName = QString::fromWCharArray(desc.Description).trimmed();
+						}
+					}
+					adapter->Release();
+				}
+				factory->Release();
+				if (!bestName.isEmpty()) {
+					constexpr double kGiB = 1024.0 * 1024.0 * 1024.0;
+					info.hasGpu = true;
+					info.gpuName = bestName;
+					info.gpuVramGb = static_cast<double>(bestVram) / kGiB;
+				}
+			}
+		}
+		FreeLibrary(dxgiMod);
 	}
 #endif // Q_OS_WIN
 	return info;
@@ -482,11 +528,31 @@ struct HubModelProfile {
 			HubModelKind::Llm,
 		},
 		{
+			QStringLiteral("gemma3-1b"),
+			QStringLiteral("Gemma-3-1B-IT (Q4_K_M)"),
+			QStringLiteral("google_gemma-3-1b-it-Q4_K_M.gguf"),
+			QStringLiteral("https://huggingface.co/bartowski/google_gemma-3-1b-it-GGUF/resolve/main/google_gemma-3-1b-it-Q4_K_M.gguf"),
+			QStringLiteral("~806 MB"),
+			4.0,
+			false,
+			HubModelKind::Llm,
+		},
+		{
 			QStringLiteral("qwen25-1.5b"),
 			QStringLiteral("Qwen2.5-1.5B-Instruct (Q4_K_M)"),
 			QStringLiteral("qwen2.5-1.5b-instruct-q4_k_m.gguf"),
 			QStringLiteral("https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF/resolve/main/qwen2.5-1.5b-instruct-q4_k_m.gguf"),
 			QStringLiteral("~1.12 GB"),
+			6.0,
+			false,
+			HubModelKind::Llm,
+		},
+		{
+			QStringLiteral("qwen3-1.7b"),
+			QStringLiteral("Qwen3-1.7B (Q4_K_M)"),
+			QStringLiteral("Qwen3-1.7B-Q4_K_M.gguf"),
+			QStringLiteral("https://huggingface.co/Qwen/Qwen3-1.7B-GGUF/resolve/main/Qwen3-1.7B-Q4_K_M.gguf"),
+			QStringLiteral("~1.28 GB"),
 			6.0,
 			false,
 			HubModelKind::Llm,
@@ -508,6 +574,16 @@ struct HubModelProfile {
 			QStringLiteral("https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small.bin"),
 			QStringLiteral("~488 MB"),
 			0.0,
+			false,
+			HubModelKind::Whisper,
+		},
+		{
+			QStringLiteral("whisper-large-v3-turbo"),
+			QStringLiteral("Whisper Large-v3-Turbo Q5_0 (ggml-large-v3-turbo-q5_0.bin)"),
+			QStringLiteral("ggml-large-v3-turbo-q5_0.bin"),
+			QStringLiteral("https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo-q5_0.bin"),
+			QStringLiteral("~574 MB"),
+			4.0,
 			false,
 			HubModelKind::Whisper,
 		},
@@ -942,18 +1018,28 @@ struct UnreadCollectionResult {
 void ShowImageOcrResultBox(
 		Window::SessionController *controller,
 		const QImage &image,
-		QWidget *fallbackParent) {
+		QWidget *fallbackParent,
+		PeerId sourcePeerId,
+		MsgId sourceMsgId,
+		TopicRootId sourceTopicRootId) {
 	if (SparkSettings::streamerMode()) {
 		return;
 	}
 
+	const auto accountId = controller
+		? static_cast<AccountId>(controller->session().userId().bare)
+		: AccountId(0);
+
 	auto box = Box([=](not_null<::Ui::GenericBox*> box) {
 		struct OcrState {
 			QString extractedText;
+			QString translatedText;
 			bool finished = false;
-			bool cancelled = false;
+			bool translating = false;
+			std::shared_ptr<std::atomic<bool>> cancelled =
+				std::make_shared<std::atomic<bool>>(false);
 			~OcrState() {
-				cancelled = true;
+				cancelled->store(true, std::memory_order_release);
 			}
 		};
 		const auto state = box->lifetime().make_state<OcrState>();
@@ -986,8 +1072,132 @@ void ShowImageOcrResultBox(
 				QString()),
 			st::boxRowPadding);
 		textField->rawTextEdit()->setReadOnly(true);
-		textField->setMinHeight(180);
-		textField->setMaxHeight(360);
+		textField->setMinHeight(160);
+		textField->setMaxHeight(280);
+
+		const auto translateWrap = box->addRow(
+			object_ptr<::Ui::SlideWrap<::Ui::VerticalLayout>>(
+				box,
+				object_ptr<::Ui::VerticalLayout>(box)),
+			style::margins());
+		const auto translateLayout = translateWrap->entity();
+		const auto translateStatus = translateLayout->add(
+			object_ptr<::Ui::FlatLabel>(
+				translateLayout,
+				Spark::TrValue(
+					"Spark AI Translation",
+					"Перевод Spark AI",
+					"Spark AI-Übersetzung"),
+				st::boxDividerLabel),
+			st::boxRowPadding);
+		const auto translatedField = translateLayout->add(
+			object_ptr<::Ui::InputField>(
+				translateLayout,
+				st::defaultInputField,
+				::Ui::InputField::Mode::MultiLine,
+				Spark::TrValue(
+					"Local AI translation…",
+					"Локальный ИИ-перевод…",
+					"Lokale KI-Übersetzung…"),
+				QString()),
+			st::boxRowPadding);
+		translatedField->rawTextEdit()->setReadOnly(true);
+		translatedField->setMinHeight(100);
+		translatedField->setMaxHeight(200);
+		translateWrap->toggle(false, anim::type::instant);
+
+		const auto translateBtn = ::Settings::AddButtonWithIcon(
+			box->verticalLayout(),
+			Spark::TrValue(
+				"Translate Text (Spark AI)",
+				"Перевести текст (Spark AI)",
+				"Text übersetzen (Spark AI)"),
+			st::settingsButton,
+			{ &st::menuIconTranslate });
+		translateBtn->setClickedCallback([boxWeak = base::make_weak(box.get()), state, translateWrap, translateStatus, translatedField] {
+			const auto strongBox = boxWeak.get();
+			if (!strongBox || state->translating) {
+				return;
+			}
+			const auto srcText = state->extractedText.trimmed();
+			if (srcText.isEmpty()) {
+				strongBox->showToast(Spark::Tr(
+					"Wait for OCR text extraction first.",
+					"Сначала дождитесь завершения OCR.",
+					"Bitte zuerst auf den OCR-Text warten."));
+				return;
+			}
+			const auto modelPath = SparkSettings::llmModelPath();
+			if (modelPath.isEmpty() || !QFileInfo::exists(modelPath)) {
+				strongBox->showToast(Spark::Tr(
+					"Local AI model is not configured on disk.",
+					"Локальная ИИ-модель не найдена на диске.",
+					"Lokales KI-Modell wurde nicht gefunden."));
+				return;
+			}
+			state->translating = true;
+			translateWrap->toggle(true, anim::type::normal);
+			const auto targetLang = SparkSettings::aiTargetLanguage();
+			translateStatus->setText(Spark::Tr(
+				"Translating locally to %1…",
+				"Локальный перевод на %1…",
+				"Lokale Übersetzung nach %1…").arg(targetLang));
+			translatedField->clear();
+
+			const auto cancelled = state->cancelled;
+			crl::async([boxWeak, state, cancelled, translateStatus, translatedField, modelPath, srcText, targetLang] {
+				if (cancelled->load(std::memory_order_acquire)) {
+					return;
+				}
+				if (!LlamaEngine::instance().loadModel(modelPath)) {
+					crl::on_main(boxWeak, [boxWeak, state, cancelled, translateStatus] {
+						if (!boxWeak.get() || cancelled->load(std::memory_order_acquire)) {
+							return;
+						}
+						state->translating = false;
+						translateStatus->setText(Spark::Tr(
+							"Failed to load local AI model.",
+							"Не удалось загрузить локальную ИИ-модель.",
+							"Lokales KI-Modell konnte nicht geladen werden."));
+					});
+					return;
+				}
+				const auto prompt = LlamaEngine::buildChatPrompt(
+					QStringLiteral("Translate the following OCR text accurately into %1. Output ONLY the translation.").arg(targetLang),
+					srcText.left(2400));
+				auto acc = std::make_shared<QString>();
+				const auto out = LlamaEngine::instance().generate(
+					prompt,
+					[boxWeak, cancelled, translatedField, acc](QString piece) -> bool {
+						if (cancelled->load(std::memory_order_acquire)) {
+							return false;
+						}
+						if (!piece.isEmpty()) {
+							acc->append(piece);
+							const auto snap = acc->trimmed();
+							crl::on_main(boxWeak, [boxWeak, cancelled, translatedField, snap] {
+								if (boxWeak.get() && !cancelled->load(std::memory_order_acquire)) {
+									translatedField->setText(snap);
+								}
+							});
+						}
+						return !cancelled->load(std::memory_order_acquire);
+					},
+					384).trimmed();
+				crl::on_main(boxWeak, [boxWeak, state, cancelled, translateStatus, translatedField, targetLang, out] {
+					if (!boxWeak.get() || cancelled->load(std::memory_order_acquire)) {
+						return;
+					}
+					state->translating = false;
+					state->translatedText = out;
+					translatedField->setText(out);
+					translateStatus->setText(Spark::Tr(
+						"Spark AI Translation (%1)",
+						"Перевод Spark AI (%1)",
+						"Spark AI-Übersetzung (%1)").arg(targetLang));
+				});
+			});
+		});
 
 		box->addLeftButton(
 			Spark::TrValue(
@@ -995,7 +1205,11 @@ void ShowImageOcrResultBox(
 				"Копировать весь текст",
 				"Gesamten Text kopieren"),
 			[=] {
-				const auto toCopy = state->extractedText.trimmed();
+				const auto toCopy = !state->translatedText.trimmed().isEmpty()
+					? (state->extractedText.trimmed()
+						+ QStringLiteral("\n\n---\n")
+						+ state->translatedText.trimmed())
+					: state->extractedText.trimmed();
 				if (toCopy.isEmpty()) {
 					box->showToast(Spark::Tr(
 						"No recognized text to copy.",
@@ -1043,7 +1257,8 @@ void ShowImageOcrResultBox(
 
 		box->showLoading(true);
 		const QImage imageCopy = image;
-		crl::async([boxWeak = base::make_weak(box.get()), state, statusLabel, textField, imageCopy] {
+		const auto cancelled = state->cancelled;
+		crl::async([boxWeak = base::make_weak(box.get()), state, cancelled, statusLabel, textField, imageCopy, accountId, sourcePeerId, sourceMsgId, sourceTopicRootId] {
 			const auto ocr = Platform::TextRecognition::RecognizeText(imageCopy);
 			QStringList lines;
 			lines.reserve(static_cast<int>(ocr.items.size()));
@@ -1054,17 +1269,35 @@ void ShowImageOcrResultBox(
 				}
 			}
 			const QString combined = lines.join(QLatin1Char('\n'));
+			bool indexedInFts = false;
+			if (ocr.success
+				&& !combined.isEmpty()
+				&& accountId != 0
+				&& sourcePeerId != 0
+				&& sourceMsgId != 0
+				&& StorageQueue::instance().isMounted()) {
+				FtsRecord rec;
+				rec.accountId = accountId;
+				rec.peerId = sourcePeerId;
+				rec.msgId = sourceMsgId;
+				rec.topicRootId = sourceTopicRootId;
+				rec.textPlain = QStringLiteral("[OCR] ") + combined.left(4000);
+				StorageQueue::instance().upsertMessageIndex(std::move(rec), sourceTopicRootId);
+				indexedInFts = true;
+			}
 
 			crl::on_main(boxWeak, [
 					boxWeak,
 					state,
+					cancelled,
 					statusLabel,
 					textField,
 					ocrSuccess = ocr.success,
 					lineCount = lines.size(),
+					indexedInFts,
 					combined] {
 				const auto strongBox = boxWeak.get();
-				if (!strongBox || state->cancelled) {
+				if (!strongBox || cancelled->load(std::memory_order_acquire)) {
 					return;
 				}
 				state->finished = true;
@@ -1078,12 +1311,19 @@ void ShowImageOcrResultBox(
 					return;
 				}
 				state->extractedText = combined;
-				statusLabel->setText(Spark::Tr(
+				auto msg = Spark::Tr(
 					"Extracted %1 lines (%2 characters) offline via Windows OCR.",
 					"Извлечено строк: %1 (символов: %2) офлайн через Windows OCR.",
 					"%1 Zeilen (%2 Zeichen) offline über Windows OCR erkannt.")
 					.arg(lineCount)
-					.arg(combined.size()));
+					.arg(combined.size());
+				if (indexedInFts) {
+					msg += Spark::Tr(
+						" · Indexed for Ctrl+K search",
+						" · Проиндексировано для поиска Ctrl+K",
+						" · Für Ctrl+K-Suche indexiert");
+				}
+				statusLabel->setText(msg);
 				textField->setText(combined);
 			});
 		});
@@ -1104,6 +1344,7 @@ void ShowAiModelHubBox(
 			::Ui::SlideWrap<::Ui::VerticalLayout> *downloadWrap = nullptr;
 			::Ui::SlideWrap<::Ui::VerticalLayout> *cancelWrap = nullptr;
 			::Ui::SlideWrap<::Ui::VerticalLayout> *activateWrap = nullptr;
+			::Ui::SlideWrap<::Ui::VerticalLayout> *deleteWrap = nullptr;
 			QPointer<QNetworkReply> activeReply;
 			std::shared_ptr<QFile> partFile;
 			QString partPath;
@@ -1182,6 +1423,22 @@ void ShowAiModelHubBox(
 			object_ptr<::Ui::FlatLabel>(box, rpl::single(ramText), st::boxLabel),
 			st::boxRowPadding);
 		ramLabel->setSelectable(true);
+
+		const auto gpuText = state->ram.hasGpu
+			? Spark::Tr(
+				"GPU: %1 · %2 GB VRAM",
+				"Видеокарта: %1 · %2 ГБ VRAM",
+				"GPU: %1 · %2 GB VRAM")
+				.arg(state->ram.gpuName)
+				.arg(QString::number(state->ram.gpuVramGb, 'f', 1))
+			: Spark::Tr(
+				"GPU: CPU / Integrated fallback",
+				"Видеокарта: CPU / встроенная графика",
+				"GPU: CPU / Integrierte Grafik");
+		const auto gpuLabel = box->addRow(
+			object_ptr<::Ui::FlatLabel>(box, rpl::single(gpuText), st::boxDividerLabel),
+			st::boxRowPadding);
+		gpuLabel->setSelectable(true);
 
 		const auto dirLabel = box->addRow(
 			object_ptr<::Ui::FlatLabel>(
@@ -1302,6 +1559,13 @@ void ShowAiModelHubBox(
 					if (r.activateWrap) {
 						r.activateWrap->toggle(
 							!r.downloading && onDisk && !isActive,
+							anim::type::instant);
+					}
+					if (r.deleteWrap) {
+						const auto packagedPath = PackagedModelsDir() + QLatin1Char('/') + r.profile.fileName;
+						const bool isPackaged = PathsReferToSameFile(existingPath, packagedPath);
+						r.deleteWrap->toggle(
+							!r.downloading && onDisk && !isPackaged,
 							anim::type::instant);
 					}
 				}
@@ -1531,6 +1795,56 @@ void ShowAiModelHubBox(
 						layout,
 						std::move(actInner)));
 
+				// Delete button wrap
+				auto delInner = object_ptr<::Ui::VerticalLayout>(layout);
+				auto delBtn = ::Settings::AddButtonWithIcon(
+					delInner.data(),
+					Spark::TrValue(
+						"Delete Downloaded Model",
+						"Удалить скачанную модель",
+						"Heruntergeladenes Modell löschen"),
+					st::settingsButtonLight,
+					{ &st::menuIconDelete });
+				row->deleteWrap = layout->add(
+					object_ptr<::Ui::SlideWrap<::Ui::VerticalLayout>>(
+						layout,
+						std::move(delInner)));
+				delBtn->setClickedCallback([boxWeak = base::make_weak(box.get()), row, refreshRows] {
+					const auto path = ResolveExistingProfilePath(row->profile.fileName);
+					const auto packagedPath = PackagedModelsDir() + QLatin1Char('/') + row->profile.fileName;
+					if (path.isEmpty() || PathsReferToSameFile(path, packagedPath)) {
+						return;
+					}
+					const qint64 bytes = QFileInfo(path).size();
+					if (row->profile.kind == HubModelKind::Llm
+						&& PathsReferToSameFile(path, SparkSettings::llmModelPath())) {
+						LlamaEngine::instance().unload();
+						SparkSettings::setLlmModelPath(SparkSettings::defaultLlmModelPath());
+					} else if (row->profile.kind == HubModelKind::Whisper
+						&& PathsReferToSameFile(path, SparkSettings::whisperModelPath())) {
+						WhisperEngine::instance().unload();
+						SparkSettings::setWhisperModelPath(SparkSettings::defaultWhisperModelPath());
+					}
+					const bool removed = QFile::remove(path);
+					refreshRows();
+					if (const auto b = boxWeak.get()) {
+						if (removed) {
+							const double mb = static_cast<double>(bytes) / (1024.0 * 1024.0);
+							b->showToast(Spark::Tr(
+								"Deleted %1 (%2 MB freed).",
+								"Удалена модель %1 (освобождено %2 МБ).",
+								"%1 gelöscht (%2 MB freigegeben).")
+								.arg(row->profile.displayName)
+								.arg(QString::number(mb, 'f', 1)));
+						} else {
+							b->showToast(Spark::Tr(
+								"Could not delete model file (still in use).",
+								"Не удалось удалить файл модели (занят).",
+								"Modelldatei konnte nicht gelöscht werden."));
+						}
+					}
+				});
+
 				dlBtn->setClickedCallback([box, boxWeak = base::make_weak(box.get()), state, row, refreshRows] {
 					if (row->downloading || state->destroyed->load(std::memory_order_acquire)) {
 						return;
@@ -1713,10 +2027,16 @@ void ShowMorningBriefingBox(Window::SessionController *controller) {
 
 	const auto weakController = base::make_weak(controller);
 	auto box = Box([=](not_null<::Ui::GenericBox*> box) {
+		struct BriefingChatRef {
+			PeerId peerId = 0;
+			QString chatTitle;
+			int unreadMessages = 0;
+		};
 		struct BriefingState {
 			bool skipMuted = true;
 			bool includeArchived = false;
 			QString currentText;
+			std::vector<BriefingChatRef> chats;
 			std::shared_ptr<std::atomic<bool>> cancelToken;
 			~BriefingState() {
 				if (cancelToken) {
@@ -1776,11 +2096,92 @@ void ShowMorningBriefingBox(Window::SessionController *controller) {
 				QString()),
 			st::boxRowPadding);
 		outputField->rawTextEdit()->setReadOnly(true);
-		outputField->setMinHeight(220);
-		outputField->setMaxHeight(400);
+		outputField->setMinHeight(200);
+		outputField->setMaxHeight(340);
+
+		::Ui::AddSkip(layout);
+		const auto jumpWrap = layout->add(
+			object_ptr<::Ui::SlideWrap<::Ui::VerticalLayout>>(
+				layout,
+				object_ptr<::Ui::VerticalLayout>(layout)));
+		jumpWrap->toggle(false, anim::type::instant);
+
+		const auto rebuildJumpList = [boxWeak = base::make_weak(box.get()), weakController, state, jumpWrap] {
+			const auto inner = jumpWrap->entity();
+			while (inner->count() > 0) {
+				delete inner->widgetAt(0);
+			}
+			if (state->chats.empty()) {
+				jumpWrap->toggle(false, anim::type::instant);
+				return;
+			}
+			::Ui::AddSubsectionTitle(
+				inner,
+				Spark::TrValue(
+					"Jump to Unread Chats",
+					"Перейти к непрочитанным чатам",
+					"Zu ungelesenen Chats springen"));
+			const int maxButtons = (std::min)(int(state->chats.size()), 10);
+			for (int i = 0; i < maxButtons; ++i) {
+				const auto ref = state->chats[static_cast<std::size_t>(i)];
+				const auto label = QStringLiteral("%1 (%2)")
+					.arg(ref.chatTitle)
+					.arg(ref.unreadMessages);
+				const auto btn = ::Settings::AddButtonWithIcon(
+					inner,
+					rpl::single(label),
+					st::settingsButton,
+					{ &st::menuIconChats });
+				btn->setClickedCallback([boxWeak, weakController, pid = ref.peerId] {
+					if (const auto ctrl = weakController.get()) {
+						if (const auto peer = ctrl->session().data().peerLoaded(::PeerId(uint64(pid)))) {
+							ctrl->showPeerHistory(peer);
+							if (const auto b = boxWeak.get()) {
+								b->closeBox();
+							}
+						}
+					}
+				});
+			}
+			const auto markReadBtn = ::Settings::AddButtonWithIcon(
+				inner,
+				Spark::TrValue(
+					"Mark Briefing Chats as Read",
+					"Отметить чаты дайджеста прочитанными",
+					"Briefing-Chats als gelesen markieren"),
+				st::settingsButton,
+				{ &st::menuIconMarkRead });
+			markReadBtn->setClickedCallback([boxWeak, weakController, state] {
+				const auto ctrl = weakController.get();
+				if (!ctrl) {
+					return;
+				}
+				int marked = 0;
+				for (const auto &ref : state->chats) {
+					if (const auto peer = ctrl->session().data().peerLoaded(::PeerId(uint64(ref.peerId)))) {
+						if (const auto history = ctrl->session().data().historyLoaded(peer)) {
+							MarkAsReadMenu::MarkAsReadThread(history);
+							++marked;
+						}
+					}
+				}
+				if (const auto b = boxWeak.get()) {
+					b->showToast(Spark::Tr(
+						"Marked %1 chats as read.",
+						"Отмечено прочитанными чатов: %1.",
+						"%1 Chats als gelesen markiert.").arg(marked));
+				}
+			});
+			jumpWrap->toggle(true, anim::type::instant);
+			if (const auto b = boxWeak.get()) {
+				if (b->width() > 0) {
+					inner->resizeToWidth(b->width());
+				}
+			}
+		};
 
 		const auto runDigest = std::make_shared<Fn<void()>>();
-		*runDigest = [boxWeak = base::make_weak(box.get()), weakController, state, statsLabel, outputField] {
+		*runDigest = [boxWeak = base::make_weak(box.get()), weakController, state, statsLabel, outputField, rebuildJumpList] {
 			const auto strongBox = boxWeak.get();
 			const auto ctrl = weakController.get();
 			if (!strongBox || !ctrl || SparkSettings::streamerMode()) {
@@ -1796,6 +2197,23 @@ void ShowMorningBriefingBox(Window::SessionController *controller) {
 				&ctrl->session(),
 				state->skipMuted,
 				state->includeArchived);
+
+			state->chats.clear();
+			std::map<PeerId, std::size_t> chatMap;
+			for (const auto &it : collected.items) {
+				const auto f = chatMap.find(it.peerId);
+				if (f == chatMap.end()) {
+					chatMap.emplace(it.peerId, state->chats.size());
+					state->chats.push_back(BriefingChatRef{
+						.peerId = it.peerId,
+						.chatTitle = it.chatTitle,
+						.unreadMessages = 1,
+					});
+				} else {
+					state->chats[f->second].unreadMessages++;
+				}
+			}
+			rebuildJumpList();
 
 			if (collected.items.isEmpty()) {
 				strongBox->showLoading(false);

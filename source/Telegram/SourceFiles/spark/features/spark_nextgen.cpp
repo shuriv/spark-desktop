@@ -16,6 +16,7 @@
 #include <QtCore/QJsonArray>
 #include <QtCore/QJsonDocument>
 #include <QtCore/QJsonObject>
+#include <QtCore/QMap>
 #include <QtCore/QRandomGenerator>
 #include <QtCore/QRegularExpression>
 #include <QtCore/QSettings>
@@ -54,6 +55,15 @@
 #endif
 #include <windows.h>
 #include <tlhelp32.h>
+#ifdef small
+#undef small
+#endif
+#ifdef min
+#undef min
+#endif
+#ifdef max
+#undef max
+#endif
 #endif // Q_OS_WIN
 
 #include <algorithm>
@@ -64,6 +74,7 @@
 #include <string_view>
 #include <thread>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 
 namespace Spark::NextGen {
@@ -74,10 +85,35 @@ constexpr auto kEventChanged = "NextGen.Changed";
 constexpr auto kEventStickyBarChanged = "NextGen.StickyBarChanged";
 constexpr auto kEventIpcChanged = "NextGen.IpcChanged";
 
+constexpr auto kEventAutoTrimVoice = "NextGen.AutoTrimVoice";
+constexpr auto kEventVoicePitch = "NextGen.VoicePitch";
+constexpr auto kEventPunto = "NextGen.Punto";
+constexpr auto kEventSnippets = "NextGen.Snippets";
+constexpr auto kEventSelectiveBlur = "NextGen.SelectiveBlur";
+constexpr auto kEventAutoDetectStream = "NextGen.AutoDetectStream";
+constexpr auto kEventLinkXray = "NextGen.LinkXray";
+constexpr auto kEventStripMetadata = "NextGen.StripMetadata";
+constexpr auto kEventPeerIdentityLog = "NextGen.PeerIdentityLog";
+constexpr auto kEventStickyBar = "NextGen.StickyBar";
+constexpr auto kEventPersonaShield = "NextGen.PersonaShield";
+constexpr auto kEventConfirmPublicGroup = "NextGen.ConfirmPublicGroup";
+constexpr auto kEventLocalIpc = "NextGen.LocalIpc";
+constexpr auto kEventQuickHud = "NextGen.QuickHud";
+constexpr auto kEventDrawerQuickToggles = "NextGen.DrawerQuickToggles";
+constexpr auto kEventPeerMenuPins = "NextGen.PeerMenuPins";
+constexpr auto kEventStreamerWhitelist = "NextGen.StreamerWhitelist";
+constexpr auto kEventStreamerBlurChatMedia = "NextGen.StreamerBlurChatMedia";
+constexpr auto kEventSnoozeHideInList = "NextGen.SnoozeHideInList";
+constexpr auto kEventCustomHotkeys = "NextGen.CustomHotkeys";
+
 constexpr auto kKeySnoozesJson = "NextGen.SnoozesJson";
 constexpr auto kKeySnippetsJson = "NextGen.SnippetsJson";
 constexpr auto kKeySnippetsSeeded = "NextGen.SnippetsSeeded";
 constexpr auto kKeyCrmTagsJson = "NextGen.CrmTagsJson";
+constexpr auto kKeyStreamerWhitelistJson = "NextGen.StreamerWhitelistJson";
+constexpr auto kKeyPeerMenuPins = "NextGen.PeerMenuPins";
+constexpr auto kKeyPeerMenuPinsConfigured = "NextGen.PeerMenuPinsConfigured";
+constexpr auto kKeyCustomHotkeysJson = "NextGen.CustomHotkeysJson";
 
 constexpr auto kKeyPuntoShortcut = "NextGen.PuntoShortcutEnabled";
 constexpr auto kKeyTextSnippets = "NextGen.TextSnippetsEnabled";
@@ -92,6 +128,10 @@ constexpr auto kKeyStickyBarInChat = "NextGen.ShowStickyNoteBarInChat";
 constexpr auto kKeyPersonaShield = "NextGen.PersonaShieldEnabled";
 constexpr auto kKeyConfirmPublicGroup = "NextGen.ConfirmPublicGroupSend";
 constexpr auto kKeyLocalIpcEnabled = "NextGen.LocalIpcEnabled";
+constexpr auto kKeyQuickHud = "NextGen.ShowQuickHudStrip";
+constexpr auto kKeyDrawerQuickToggles = "NextGen.ShowDrawerQuickToggles";
+constexpr auto kKeySnoozeHideInList = "NextGen.HideSnoozedInChatList";
+constexpr auto kKeyStreamerBlurChatMedia = "NextGen.StreamerBlurChatMedia";
 
 constexpr qint64 kProcessPollThrottleMs = 3000;
 constexpr int kMaxIdentityRows = 5000;
@@ -99,6 +139,7 @@ constexpr qsizetype kMaxIpcLineBytes = 64 * 1024;
 
 std::atomic<bool> gInitialized{ false };
 std::atomic<bool> gHasAnySnoozes{ false };
+std::atomic<bool> gHasAnyStreamerWhitelist{ false };
 std::atomic<bool> gPuntoShortcutEnabled{ true };
 std::atomic<bool> gTextSnippetsEnabled{ true };
 std::atomic<bool> gAutoTrimVoiceSilence{ false };
@@ -106,6 +147,7 @@ std::atomic<int> gVoicePitchSemitones{ 0 };
 std::atomic<bool> gSelectiveStreamerBlur{ false };
 std::atomic<bool> gAutoDetectStreamingApps{ false };
 std::atomic<bool> gStreamingDetected{ false };
+std::atomic<bool> gStreamerBlurChatMedia{ false };
 std::atomic<bool> gLinkXrayEnabled{ true };
 std::atomic<bool> gStripOutgoingMetadata{ true };
 std::atomic<bool> gPeerIdentityLogEnabled{ true };
@@ -113,6 +155,9 @@ std::atomic<bool> gShowStickyNoteBarInChat{ true };
 std::atomic<bool> gPersonaShieldEnabled{ false };
 std::atomic<bool> gConfirmPublicGroupSend{ false };
 std::atomic<bool> gLocalIpcEnabled{ false };
+std::atomic<bool> gShowQuickHudStrip{ true };
+std::atomic<bool> gShowDrawerQuickToggles{ true };
+std::atomic<bool> gHideSnoozedInChatList{ true };
 
 std::atomic<qint64> gLastProcessPollMs{ 0 };
 std::atomic<bool> gProcessPollInFlight{ false };
@@ -165,6 +210,9 @@ struct NextGenState final {
 	QVector<SnoozedChatEntry> snoozes;
 	QVector<TextSnippet> snippets;
 	std::unordered_map<PeerKey, PeerCrmTagInfo> crmTags;
+	std::unordered_set<PeerKey> streamerWhitelist;
+	QStringList pinnedPeerMenuActions;
+	QMap<QString, QString> customHotkeys;
 	QString diffCodeSnippet;
 	QString diffCodeLabel;
 
@@ -356,18 +404,163 @@ void saveCrmTagsLocked(NextGenState &s) {
 	s.store.sync();
 }
 
+void loadStreamerWhitelistLocked(NextGenState &s) {
+	s.streamerWhitelist.clear();
+	const auto raw = s.store.value(
+		QString::fromUtf8(kKeyStreamerWhitelistJson)).toString();
+	if (!raw.trimmed().isEmpty()) {
+		const auto doc = QJsonDocument::fromJson(raw.toUtf8());
+		if (doc.isArray()) {
+			for (const auto &val : doc.array()) {
+				if (!val.isObject()) {
+					continue;
+				}
+				const auto obj = val.toObject();
+				const auto accountId = static_cast<AccountId>(
+					obj.value(QStringLiteral("accountId")).toInteger(0));
+				const auto peerId = static_cast<PeerId>(
+					obj.value(QStringLiteral("peerId")).toInteger(0));
+				if (accountId != 0 && peerId != 0) {
+					s.streamerWhitelist.insert(PeerKey{ accountId, peerId });
+				}
+			}
+		}
+	}
+	gHasAnyStreamerWhitelist.store(
+		!s.streamerWhitelist.empty(),
+		std::memory_order_release);
+}
+
+void saveStreamerWhitelistLocked(NextGenState &s) {
+	QVector<PeerKey> sorted;
+	sorted.reserve(static_cast<qsizetype>(s.streamerWhitelist.size()));
+	for (const auto &key : s.streamerWhitelist) {
+		sorted.push_back(key);
+	}
+	std::sort(
+		sorted.begin(),
+		sorted.end(),
+		[](const PeerKey &a, const PeerKey &b) {
+			return (a.accountId != b.accountId)
+				? (a.accountId < b.accountId)
+				: (a.peerId < b.peerId);
+		});
+	QJsonArray arr;
+	for (const auto &key : sorted) {
+		QJsonObject obj;
+		obj.insert(
+			QStringLiteral("accountId"),
+			static_cast<qint64>(key.accountId));
+		obj.insert(
+			QStringLiteral("peerId"),
+			static_cast<qint64>(key.peerId));
+		arr.append(obj);
+	}
+	s.store.setValue(
+		QString::fromUtf8(kKeyStreamerWhitelistJson),
+		QString::fromUtf8(QJsonDocument(arr).toJson(QJsonDocument::Compact)));
+	s.store.sync();
+	gHasAnyStreamerWhitelist.store(
+		!s.streamerWhitelist.empty(),
+		std::memory_order_release);
+}
+
+[[nodiscard]] QStringList defaultPinnedPeerMenuActions() {
+	return QStringList{
+		QStringLiteral("split"),
+		QStringLiteral("snooze"),
+		QStringLiteral("ghost"),
+	};
+}
+
+[[nodiscard]] QStringList normalizePeerMenuActions(const QStringList &actionIds) {
+	QStringList out;
+	out.reserve(actionIds.size());
+	for (const auto &raw : actionIds) {
+		const auto id = raw.trimmed().toLower();
+		if (!id.isEmpty() && !out.contains(id)) {
+			out.push_back(id);
+		}
+	}
+	return out;
+}
+
+void loadPinnedPeerMenuActionsLocked(NextGenState &s) {
+	const auto key = QString::fromUtf8(kKeyPeerMenuPins);
+	const auto configured = s.store.value(
+		QString::fromUtf8(kKeyPeerMenuPinsConfigured),
+		false).toBool();
+	if (!configured && !s.store.contains(key)) {
+		s.pinnedPeerMenuActions = defaultPinnedPeerMenuActions();
+		return;
+	}
+	s.pinnedPeerMenuActions = normalizePeerMenuActions(
+		s.store.value(key).toStringList());
+}
+
+void savePinnedPeerMenuActionsLocked(NextGenState &s) {
+	s.store.setValue(
+		QString::fromUtf8(kKeyPeerMenuPins),
+		s.pinnedPeerMenuActions);
+	s.store.setValue(
+		QString::fromUtf8(kKeyPeerMenuPinsConfigured),
+		true);
+	s.store.sync();
+}
+
+void loadCustomHotkeysLocked(NextGenState &s) {
+	s.customHotkeys.clear();
+	const auto raw = s.store.value(
+		QString::fromUtf8(kKeyCustomHotkeysJson)).toString();
+	if (raw.trimmed().isEmpty()) {
+		return;
+	}
+	const auto doc = QJsonDocument::fromJson(raw.toUtf8());
+	if (!doc.isObject()) {
+		return;
+	}
+	const auto obj = doc.object();
+	for (auto it = obj.constBegin(); it != obj.constEnd(); ++it) {
+		const auto id = it.key().trimmed();
+		const auto seq = it.value().toString().trimmed();
+		if (!id.isEmpty() && !seq.isEmpty()) {
+			s.customHotkeys.insert(id, seq);
+		}
+	}
+}
+
+void saveCustomHotkeysLocked(NextGenState &s) {
+	QJsonObject obj;
+	for (auto it = s.customHotkeys.cbegin(); it != s.customHotkeys.cend(); ++it) {
+		obj.insert(it.key(), it.value());
+	}
+	s.store.setValue(
+		QString::fromUtf8(kKeyCustomHotkeysJson),
+		QString::fromUtf8(QJsonDocument(obj).toJson(QJsonDocument::Compact)));
+	s.store.sync();
+}
+
 template <typename T>
-void writeSettingValue(const char *key, const T &value, const char *eventKey = kEventChanged) {
+void writeSettingValue(
+		const char *key,
+		const T &value,
+		const char *eventKey = kEventChanged,
+		const char *extraEventKey = nullptr) {
 	{
 		auto &s = state();
 		const std::lock_guard lock(s.mutex);
 		s.store.setValue(QString::fromUtf8(key), QVariant::fromValue(value));
 		s.store.sync();
 	}
-	publishEvent(eventKey);
-	if (std::string_view(eventKey) != std::string_view(kEventChanged)) {
-		publishEvent(kEventChanged);
+	if (eventKey && std::string_view(eventKey) != std::string_view(kEventChanged)) {
+		publishEvent(eventKey);
 	}
+	if (extraEventKey
+		&& std::string_view(extraEventKey) != std::string_view(kEventChanged)
+		&& (!eventKey || std::string_view(extraEventKey) != std::string_view(eventKey))) {
+		publishEvent(extraEventKey);
+	}
+	publishEvent(kEventChanged);
 }
 
 // ---- #5 Keyboard Layout Maps (QWERTY <-> ЙЦУКЕН) --------------------------
@@ -1039,6 +1232,9 @@ void ensureInitialized() {
 		gAutoDetectStreamingApps.store(
 			s.store.value(QString::fromUtf8(kKeyAutoDetectStream), false).toBool(),
 			std::memory_order_release);
+		gStreamerBlurChatMedia.store(
+			s.store.value(QString::fromUtf8(kKeyStreamerBlurChatMedia), false).toBool(),
+			std::memory_order_release);
 		gLinkXrayEnabled.store(
 			s.store.value(QString::fromUtf8(kKeyLinkXray), true).toBool(),
 			std::memory_order_release);
@@ -1060,10 +1256,22 @@ void ensureInitialized() {
 		gLocalIpcEnabled.store(
 			s.store.value(QString::fromUtf8(kKeyLocalIpcEnabled), false).toBool(),
 			std::memory_order_release);
+		gShowQuickHudStrip.store(
+			s.store.value(QString::fromUtf8(kKeyQuickHud), true).toBool(),
+			std::memory_order_release);
+		gShowDrawerQuickToggles.store(
+			s.store.value(QString::fromUtf8(kKeyDrawerQuickToggles), true).toBool(),
+			std::memory_order_release);
+		gHideSnoozedInChatList.store(
+			s.store.value(QString::fromUtf8(kKeySnoozeHideInList), true).toBool(),
+			std::memory_order_release);
 
 		loadSnoozesLocked(s);
 		loadSnippetsLocked(s);
 		loadCrmTagsLocked(s);
+		loadStreamerWhitelistLocked(s);
+		loadPinnedPeerMenuActionsLocked(s);
+		loadCustomHotkeysLocked(s);
 		gInitialized.store(true, std::memory_order_release);
 	}
 #if defined(SPARK_DESKTOP_BUILD)
@@ -1230,6 +1438,20 @@ QVector<SnoozedChatEntry> popDueSnoozedChats(qint64 nowUnixMs) {
 	return due;
 }
 
+bool hideSnoozedInChatList() {
+	ensureInitialized();
+	return gHideSnoozedInChatList.load(std::memory_order_acquire);
+}
+
+void setHideSnoozedInChatList(bool enabled) {
+	ensureInitialized();
+	gHideSnoozedInChatList.store(enabled, std::memory_order_release);
+	writeSettingValue(kKeySnoozeHideInList, enabled, kEventSnoozeHideInList);
+#if defined(SPARK_DESKTOP_BUILD)
+	updateAllWindowsOnMain();
+#endif // SPARK_DESKTOP_BUILD
+}
+
 // ---- #5 Punto RU<->EN & Smart Snippets ------------------------------------
 
 bool puntoShortcutEnabled() {
@@ -1240,7 +1462,7 @@ bool puntoShortcutEnabled() {
 void setPuntoShortcutEnabled(bool enabled) {
 	ensureInitialized();
 	gPuntoShortcutEnabled.store(enabled, std::memory_order_release);
-	writeSettingValue(kKeyPuntoShortcut, enabled);
+	writeSettingValue(kKeyPuntoShortcut, enabled, kEventPunto);
 }
 
 QString flipRuEnKeyboardLayout(const QString &text) {
@@ -1297,7 +1519,7 @@ bool textSnippetsEnabled() {
 void setTextSnippetsEnabled(bool enabled) {
 	ensureInitialized();
 	gTextSnippetsEnabled.store(enabled, std::memory_order_release);
-	writeSettingValue(kKeyTextSnippets, enabled);
+	writeSettingValue(kKeyTextSnippets, enabled, kEventSnippets);
 }
 
 QVector<TextSnippet> listTextSnippets() {
@@ -1330,6 +1552,7 @@ void upsertTextSnippet(const QString &trigger, const QString &body) {
 		}
 		saveSnippetsLocked(s);
 	}
+	publishEvent(kEventSnippets);
 	publishEvent(kEventChanged);
 }
 
@@ -1358,6 +1581,7 @@ void removeTextSnippet(const QString &trigger) {
 		}
 	}
 	if (changed) {
+		publishEvent(kEventSnippets);
 		publishEvent(kEventChanged);
 	}
 }
@@ -1441,7 +1665,7 @@ bool autoTrimVoiceSilence() {
 void setAutoTrimVoiceSilence(bool enabled) {
 	ensureInitialized();
 	gAutoTrimVoiceSilence.store(enabled, std::memory_order_release);
-	writeSettingValue(kKeyAutoTrimVoice, enabled);
+	writeSettingValue(kKeyAutoTrimVoice, enabled, kEventAutoTrimVoice);
 }
 
 int voicePitchSemitones() {
@@ -1453,7 +1677,7 @@ void setVoicePitchSemitones(int semitones) {
 	ensureInitialized();
 	const auto clamped = std::clamp(semitones, -6, 6);
 	gVoicePitchSemitones.store(clamped, std::memory_order_release);
-	writeSettingValue(kKeyVoicePitch, clamped);
+	writeSettingValue(kKeyVoicePitch, clamped, kEventVoicePitch);
 }
 
 // ---- #17 Selective Smart Streamer Blur & Auto-OBS -------------------------
@@ -1466,7 +1690,7 @@ bool selectiveStreamerBlur() {
 void setSelectiveStreamerBlur(bool enabled) {
 	ensureInitialized();
 	gSelectiveStreamerBlur.store(enabled, std::memory_order_release);
-	writeSettingValue(kKeySelectiveBlur, enabled);
+	writeSettingValue(kKeySelectiveBlur, enabled, kEventSelectiveBlur);
 #if defined(SPARK_DESKTOP_BUILD)
 	updateAllWindowsOnMain();
 #endif // SPARK_DESKTOP_BUILD
@@ -1480,7 +1704,7 @@ bool autoDetectStreamingApps() {
 void setAutoDetectStreamingApps(bool enabled) {
 	ensureInitialized();
 	gAutoDetectStreamingApps.store(enabled, std::memory_order_release);
-	writeSettingValue(kKeyAutoDetectStream, enabled);
+	writeSettingValue(kKeyAutoDetectStream, enabled, kEventAutoDetectStream);
 	if (enabled) {
 		gLastProcessPollMs.store(0, std::memory_order_release);
 		pollStreamingProcessesAsync();
@@ -1560,6 +1784,87 @@ void pollStreamingProcessesAsync() {
 #endif // Q_OS_WIN
 }
 
+bool streamerBlurChatMedia() {
+	ensureInitialized();
+	return gStreamerBlurChatMedia.load(std::memory_order_acquire);
+}
+
+void setStreamerBlurChatMedia(bool enabled) {
+	ensureInitialized();
+	gStreamerBlurChatMedia.store(enabled, std::memory_order_release);
+	writeSettingValue(
+		kKeyStreamerBlurChatMedia,
+		enabled,
+		kEventStreamerBlurChatMedia);
+#if defined(SPARK_DESKTOP_BUILD)
+	updateAllWindowsOnMain();
+#endif // SPARK_DESKTOP_BUILD
+}
+
+bool isStreamerWhitelisted(AccountId accountId, PeerId peerId) {
+	ensureInitialized();
+	if (!gHasAnyStreamerWhitelist.load(std::memory_order_acquire)
+		|| accountId == 0
+		|| peerId == 0) {
+		return false;
+	}
+	auto &s = state();
+	const std::lock_guard lock(s.mutex);
+	return s.streamerWhitelist.find(PeerKey{ accountId, peerId })
+		!= s.streamerWhitelist.end();
+}
+
+void setStreamerWhitelisted(
+		AccountId accountId,
+		PeerId peerId,
+		bool whitelisted) {
+	ensureInitialized();
+	if (accountId == 0 || peerId == 0) {
+		return;
+	}
+	bool changed = false;
+	{
+		auto &s = state();
+		const std::lock_guard lock(s.mutex);
+		const PeerKey key{ accountId, peerId };
+		if (whitelisted) {
+			changed = s.streamerWhitelist.insert(key).second;
+		} else {
+			changed = (s.streamerWhitelist.erase(key) > 0);
+		}
+		if (changed) {
+			saveStreamerWhitelistLocked(s);
+		}
+	}
+	if (changed) {
+		publishEvent(kEventStreamerWhitelist);
+		publishEvent(kEventChanged);
+#if defined(SPARK_DESKTOP_BUILD)
+		updateAllWindowsOnMain();
+#endif // SPARK_DESKTOP_BUILD
+	}
+}
+
+QVector<PeerId> streamerWhitelistedPeers(AccountId accountId) {
+	ensureInitialized();
+	QVector<PeerId> result;
+	if (accountId == 0
+		|| !gHasAnyStreamerWhitelist.load(std::memory_order_acquire)) {
+		return result;
+	}
+	{
+		auto &s = state();
+		const std::lock_guard lock(s.mutex);
+		for (const auto &key : s.streamerWhitelist) {
+			if (key.accountId == accountId) {
+				result.push_back(key.peerId);
+			}
+		}
+	}
+	std::sort(result.begin(), result.end());
+	return result;
+}
+
 // ---- #19 Link X-Ray -------------------------------------------------------
 
 bool linkXrayEnabled() {
@@ -1570,7 +1875,7 @@ bool linkXrayEnabled() {
 void setLinkXrayEnabled(bool enabled) {
 	ensureInitialized();
 	gLinkXrayEnabled.store(enabled, std::memory_order_release);
-	writeSettingValue(kKeyLinkXray, enabled);
+	writeSettingValue(kKeyLinkXray, enabled, kEventLinkXray);
 }
 
 UrlSafetyReport inspectUrlSafety(
@@ -1688,7 +1993,7 @@ bool stripOutgoingMetadata() {
 void setStripOutgoingMetadata(bool enabled) {
 	ensureInitialized();
 	gStripOutgoingMetadata.store(enabled, std::memory_order_release);
-	writeSettingValue(kKeyStripMetadata, enabled);
+	writeSettingValue(kKeyStripMetadata, enabled, kEventStripMetadata);
 }
 
 // ---- #21 Peer Identity Log ------------------------------------------------
@@ -1701,7 +2006,7 @@ bool peerIdentityLogEnabled() {
 void setPeerIdentityLogEnabled(bool enabled) {
 	ensureInitialized();
 	gPeerIdentityLogEnabled.store(enabled, std::memory_order_release);
-	writeSettingValue(kKeyPeerIdentityLog, enabled);
+	writeSettingValue(kKeyPeerIdentityLog, enabled, kEventPeerIdentityLog);
 }
 
 void recordPeerIdentityChange(
@@ -1802,7 +2107,11 @@ bool showStickyNoteBarInChat() {
 void setShowStickyNoteBarInChat(bool enabled) {
 	ensureInitialized();
 	gShowStickyNoteBarInChat.store(enabled, std::memory_order_release);
-	writeSettingValue(kKeyStickyBarInChat, enabled, kEventStickyBarChanged);
+	writeSettingValue(
+		kKeyStickyBarInChat,
+		enabled,
+		kEventStickyBar,
+		kEventStickyBarChanged);
 }
 
 PeerCrmTagInfo peerCrmTag(AccountId accountId, PeerId peerId) {
@@ -1868,6 +2177,35 @@ void clearPeerCrmTag(AccountId accountId, PeerId peerId) {
 	}
 }
 
+QVector<PeerCrmTagRecord> listAllCrmTags(AccountId accountId) {
+	ensureInitialized();
+	QVector<PeerCrmTagRecord> result;
+	{
+		auto &s = state();
+		const std::lock_guard lock(s.mutex);
+		result.reserve(static_cast<qsizetype>(s.crmTags.size()));
+		for (const auto &[key, info] : s.crmTags) {
+			if (accountId == 0 || key.accountId == accountId) {
+				result.push_back(PeerCrmTagRecord{
+					key.accountId,
+					key.peerId,
+					info.label,
+					info.color,
+				});
+			}
+		}
+	}
+	std::sort(
+		result.begin(),
+		result.end(),
+		[](const PeerCrmTagRecord &a, const PeerCrmTagRecord &b) {
+			return (a.accountId != b.accountId)
+				? (a.accountId < b.accountId)
+				: (a.peerId < b.peerId);
+		});
+	return result;
+}
+
 // ---- #30 Account Persona Shield -------------------------------------------
 
 bool personaShieldEnabled() {
@@ -1878,7 +2216,7 @@ bool personaShieldEnabled() {
 void setPersonaShieldEnabled(bool enabled) {
 	ensureInitialized();
 	gPersonaShieldEnabled.store(enabled, std::memory_order_release);
-	writeSettingValue(kKeyPersonaShield, enabled);
+	writeSettingValue(kKeyPersonaShield, enabled, kEventPersonaShield);
 }
 
 bool confirmPublicGroupSend() {
@@ -1889,7 +2227,7 @@ bool confirmPublicGroupSend() {
 void setConfirmPublicGroupSend(bool enabled) {
 	ensureInitialized();
 	gConfirmPublicGroupSend.store(enabled, std::memory_order_release);
-	writeSettingValue(kKeyConfirmPublicGroup, enabled);
+	writeSettingValue(kKeyConfirmPublicGroup, enabled, kEventConfirmPublicGroup);
 }
 
 // ---- #32 Code Block Diff Clipboard Slot -----------------------------------
@@ -1929,7 +2267,11 @@ bool localIpcEnabled() {
 void setLocalIpcEnabled(bool enabled) {
 	ensureInitialized();
 	gLocalIpcEnabled.store(enabled, std::memory_order_release);
-	writeSettingValue(kKeyLocalIpcEnabled, enabled, kEventIpcChanged);
+	writeSettingValue(
+		kKeyLocalIpcEnabled,
+		enabled,
+		kEventLocalIpc,
+		kEventIpcChanged);
 	syncLocalIpcServer();
 }
 
@@ -1955,6 +2297,661 @@ void syncLocalIpcServer() {
 		});
 	}
 #endif // SPARK_DESKTOP_BUILD
+}
+
+// ---- Quick HUD Strip, Drawer Quick Toggles & Peer Context Menu Pins -------
+
+bool showQuickHudStrip() {
+	ensureInitialized();
+	return gShowQuickHudStrip.load(std::memory_order_acquire);
+}
+
+void setShowQuickHudStrip(bool enabled) {
+	ensureInitialized();
+	gShowQuickHudStrip.store(enabled, std::memory_order_release);
+	writeSettingValue(kKeyQuickHud, enabled, kEventQuickHud);
+}
+
+bool showDrawerQuickToggles() {
+	ensureInitialized();
+	return gShowDrawerQuickToggles.load(std::memory_order_acquire);
+}
+
+void setShowDrawerQuickToggles(bool enabled) {
+	ensureInitialized();
+	gShowDrawerQuickToggles.store(enabled, std::memory_order_release);
+	writeSettingValue(
+		kKeyDrawerQuickToggles,
+		enabled,
+		kEventDrawerQuickToggles);
+}
+
+QStringList pinnedPeerMenuActions() {
+	ensureInitialized();
+	auto &s = state();
+	const std::lock_guard lock(s.mutex);
+	return s.pinnedPeerMenuActions;
+}
+
+void setPinnedPeerMenuActions(const QStringList &actionIds) {
+	ensureInitialized();
+	const auto normalized = normalizePeerMenuActions(actionIds);
+	{
+		auto &s = state();
+		const std::lock_guard lock(s.mutex);
+		s.pinnedPeerMenuActions = normalized;
+		savePinnedPeerMenuActionsLocked(s);
+	}
+	publishEvent(kEventPeerMenuPins);
+	publishEvent(kEventChanged);
+}
+
+bool isPeerMenuActionPinned(const QString &actionId) {
+	ensureInitialized();
+	const auto id = actionId.trimmed().toLower();
+	if (id.isEmpty()) {
+		return false;
+	}
+	auto &s = state();
+	const std::lock_guard lock(s.mutex);
+	return s.pinnedPeerMenuActions.contains(id);
+}
+
+// ---- Custom Hotkey Storage Foundation -------------------------------------
+
+QString customHotkey(const QString &actionId, const QString &defaultSeq) {
+	ensureInitialized();
+	const auto key = actionId.trimmed();
+	if (key.isEmpty()) {
+		return defaultSeq;
+	}
+	auto &s = state();
+	const std::lock_guard lock(s.mutex);
+	const auto it = s.customHotkeys.constFind(key);
+	return (it != s.customHotkeys.cend()) ? it.value() : defaultSeq;
+}
+
+void setCustomHotkey(const QString &actionId, const QString &seq) {
+	ensureInitialized();
+	const auto key = actionId.trimmed();
+	if (key.isEmpty()) {
+		return;
+	}
+	const auto trimmedSeq = seq.trimmed();
+	{
+		auto &s = state();
+		const std::lock_guard lock(s.mutex);
+		if (trimmedSeq.isEmpty()) {
+			s.customHotkeys.remove(key);
+		} else {
+			s.customHotkeys.insert(key, trimmedSeq);
+		}
+		saveCustomHotkeysLocked(s);
+	}
+	publishEvent(kEventCustomHotkeys);
+	publishEvent(kEventChanged);
+}
+
+void resetAllCustomHotkeys() {
+	ensureInitialized();
+	{
+		auto &s = state();
+		const std::lock_guard lock(s.mutex);
+		s.customHotkeys.clear();
+		saveCustomHotkeysLocked(s);
+	}
+	publishEvent(kEventCustomHotkeys);
+	publishEvent(kEventChanged);
+}
+
+QVector<std::pair<QString, QString>> listCustomHotkeys() {
+	ensureInitialized();
+	QVector<std::pair<QString, QString>> result;
+	auto &s = state();
+	const std::lock_guard lock(s.mutex);
+	result.reserve(s.customHotkeys.size());
+	for (auto it = s.customHotkeys.cbegin(); it != s.customHotkeys.cend(); ++it) {
+		result.push_back({ it.key(), it.value() });
+	}
+	return result;
+}
+
+// ---- Backup Serialization Helpers -----------------------------------------
+
+QJsonObject exportBackupState(AccountId accountId) {
+	ensureInitialized();
+	QJsonObject out;
+	out.insert(
+		QStringLiteral("puntoShortcutEnabled"),
+		gPuntoShortcutEnabled.load(std::memory_order_acquire));
+	out.insert(
+		QStringLiteral("textSnippetsEnabled"),
+		gTextSnippetsEnabled.load(std::memory_order_acquire));
+	out.insert(
+		QStringLiteral("autoTrimVoiceSilence"),
+		gAutoTrimVoiceSilence.load(std::memory_order_acquire));
+	out.insert(
+		QStringLiteral("voicePitchSemitones"),
+		gVoicePitchSemitones.load(std::memory_order_acquire));
+	out.insert(
+		QStringLiteral("selectiveStreamerBlur"),
+		gSelectiveStreamerBlur.load(std::memory_order_acquire));
+	out.insert(
+		QStringLiteral("autoDetectStreamingApps"),
+		gAutoDetectStreamingApps.load(std::memory_order_acquire));
+	out.insert(
+		QStringLiteral("streamerBlurChatMedia"),
+		gStreamerBlurChatMedia.load(std::memory_order_acquire));
+	out.insert(
+		QStringLiteral("linkXrayEnabled"),
+		gLinkXrayEnabled.load(std::memory_order_acquire));
+	out.insert(
+		QStringLiteral("stripOutgoingMetadata"),
+		gStripOutgoingMetadata.load(std::memory_order_acquire));
+	out.insert(
+		QStringLiteral("peerIdentityLogEnabled"),
+		gPeerIdentityLogEnabled.load(std::memory_order_acquire));
+	out.insert(
+		QStringLiteral("showStickyNoteBarInChat"),
+		gShowStickyNoteBarInChat.load(std::memory_order_acquire));
+	out.insert(
+		QStringLiteral("personaShieldEnabled"),
+		gPersonaShieldEnabled.load(std::memory_order_acquire));
+	out.insert(
+		QStringLiteral("confirmPublicGroupSend"),
+		gConfirmPublicGroupSend.load(std::memory_order_acquire));
+	out.insert(
+		QStringLiteral("localIpcEnabled"),
+		gLocalIpcEnabled.load(std::memory_order_acquire));
+	out.insert(
+		QStringLiteral("showQuickHudStrip"),
+		gShowQuickHudStrip.load(std::memory_order_acquire));
+	out.insert(
+		QStringLiteral("showDrawerQuickToggles"),
+		gShowDrawerQuickToggles.load(std::memory_order_acquire));
+	out.insert(
+		QStringLiteral("hideSnoozedInChatList"),
+		gHideSnoozedInChatList.load(std::memory_order_acquire));
+
+	QJsonArray pinsArr;
+	QJsonArray snippetsArr;
+	QJsonArray crmTagsArr;
+	QJsonArray snoozesArr;
+	QJsonArray whitelistArr;
+	QJsonObject hotkeysObj;
+
+	{
+		auto &s = state();
+		const std::lock_guard lock(s.mutex);
+
+		for (const auto &actionId : s.pinnedPeerMenuActions) {
+			pinsArr.append(actionId);
+		}
+
+		for (const auto &sn : s.snippets) {
+			QJsonObject item;
+			item.insert(QStringLiteral("trigger"), sn.trigger);
+			item.insert(QStringLiteral("body"), sn.body);
+			snippetsArr.append(item);
+		}
+
+		QVector<PeerCrmTagRecord> tags;
+		tags.reserve(static_cast<qsizetype>(s.crmTags.size()));
+		for (const auto &[key, info] : s.crmTags) {
+			if (accountId == 0 || key.accountId == accountId) {
+				tags.push_back(PeerCrmTagRecord{
+					key.accountId,
+					key.peerId,
+					info.label,
+					info.color,
+				});
+			}
+		}
+		std::sort(
+			tags.begin(),
+			tags.end(),
+			[](const PeerCrmTagRecord &a, const PeerCrmTagRecord &b) {
+				return (a.accountId != b.accountId)
+					? (a.accountId < b.accountId)
+					: (a.peerId < b.peerId);
+			});
+		for (const auto &rec : tags) {
+			QJsonObject item;
+			item.insert(
+				QStringLiteral("accountId"),
+				static_cast<qint64>(rec.accountId));
+			item.insert(
+				QStringLiteral("peerId"),
+				static_cast<qint64>(rec.peerId));
+			item.insert(QStringLiteral("label"), rec.label);
+			item.insert(
+				QStringLiteral("color"),
+				rec.color.isValid()
+					? rec.color.name(QColor::HexArgb)
+					: QStringLiteral("#ff3390ec"));
+			crmTagsArr.append(item);
+		}
+
+		for (const auto &entry : s.snoozes) {
+			if (accountId != 0 && entry.accountId != accountId) {
+				continue;
+			}
+			QJsonObject item;
+			item.insert(
+				QStringLiteral("accountId"),
+				static_cast<qint64>(entry.accountId));
+			item.insert(
+				QStringLiteral("peerId"),
+				static_cast<qint64>(entry.peerId));
+			item.insert(QStringLiteral("wakeAtUnixMs"), entry.wakeAtUnixMs);
+			item.insert(QStringLiteral("peerTitle"), entry.peerTitle);
+			snoozesArr.append(item);
+		}
+
+		QVector<PeerKey> wlSorted;
+		wlSorted.reserve(static_cast<qsizetype>(s.streamerWhitelist.size()));
+		for (const auto &key : s.streamerWhitelist) {
+			if (accountId == 0 || key.accountId == accountId) {
+				wlSorted.push_back(key);
+			}
+		}
+		std::sort(
+			wlSorted.begin(),
+			wlSorted.end(),
+			[](const PeerKey &a, const PeerKey &b) {
+				return (a.accountId != b.accountId)
+					? (a.accountId < b.accountId)
+					: (a.peerId < b.peerId);
+			});
+		for (const auto &key : wlSorted) {
+			QJsonObject item;
+			item.insert(
+				QStringLiteral("accountId"),
+				static_cast<qint64>(key.accountId));
+			item.insert(
+				QStringLiteral("peerId"),
+				static_cast<qint64>(key.peerId));
+			whitelistArr.append(item);
+		}
+
+		for (auto it = s.customHotkeys.cbegin();
+				it != s.customHotkeys.cend();
+				++it) {
+			hotkeysObj.insert(it.key(), it.value());
+		}
+	}
+
+	out.insert(QStringLiteral("pinnedPeerMenuActions"), pinsArr);
+	out.insert(QStringLiteral("snippets"), snippetsArr);
+	out.insert(QStringLiteral("crmTags"), crmTagsArr);
+	out.insert(QStringLiteral("snoozedChats"), snoozesArr);
+	out.insert(QStringLiteral("streamerWhitelist"), whitelistArr);
+	out.insert(QStringLiteral("customHotkeys"), hotkeysObj);
+	return out;
+}
+
+int importBackupState(const QJsonObject &obj, AccountId accountId) {
+	ensureInitialized();
+	int imported = 0;
+	QVector<const char *> eventsToPublish;
+	const auto queueEvent = [&](const char *ev) {
+		if (!ev || std::string_view(ev) == std::string_view(kEventChanged)) {
+			return;
+		}
+		for (const auto *existing : eventsToPublish) {
+			if (std::string_view(existing) == std::string_view(ev)) {
+				return;
+			}
+		}
+		eventsToPublish.push_back(ev);
+	};
+
+	const auto resolveAccount = [accountId](const QJsonObject &item) -> AccountId {
+		if (accountId != 0) {
+			return accountId;
+		}
+		return static_cast<AccountId>(
+			item.value(QStringLiteral("accountId")).toInteger(0));
+	};
+
+	bool ipcChanged = false;
+	bool autoDetectTurnedOn = false;
+	bool visualChanged = false;
+
+	{
+		auto &s = state();
+		const std::lock_guard lock(s.mutex);
+
+		const auto importBool = [&](
+				const QString &jsonKey,
+				std::atomic<bool> &atom,
+				const char *storeKey,
+				const char *eventKey,
+				const char *extraEventKey = nullptr) -> bool {
+			if (const auto val = obj.value(jsonKey); val.isBool()) {
+				const bool b = val.toBool();
+				atom.store(b, std::memory_order_release);
+				s.store.setValue(QString::fromUtf8(storeKey), b);
+				queueEvent(eventKey);
+				queueEvent(extraEventKey);
+				++imported;
+				return true;
+			}
+			return false;
+		};
+
+		importBool(
+			QStringLiteral("puntoShortcutEnabled"),
+			gPuntoShortcutEnabled,
+			kKeyPuntoShortcut,
+			kEventPunto);
+		importBool(
+			QStringLiteral("textSnippetsEnabled"),
+			gTextSnippetsEnabled,
+			kKeyTextSnippets,
+			kEventSnippets);
+		importBool(
+			QStringLiteral("autoTrimVoiceSilence"),
+			gAutoTrimVoiceSilence,
+			kKeyAutoTrimVoice,
+			kEventAutoTrimVoice);
+		if (const auto val = obj.value(QStringLiteral("voicePitchSemitones"));
+				val.isDouble()) {
+			const int clamped = std::clamp(val.toInt(), -6, 6);
+			gVoicePitchSemitones.store(clamped, std::memory_order_release);
+			s.store.setValue(QString::fromUtf8(kKeyVoicePitch), clamped);
+			queueEvent(kEventVoicePitch);
+			++imported;
+		}
+		if (importBool(
+				QStringLiteral("selectiveStreamerBlur"),
+				gSelectiveStreamerBlur,
+				kKeySelectiveBlur,
+				kEventSelectiveBlur)) {
+			visualChanged = true;
+		}
+		if (importBool(
+				QStringLiteral("autoDetectStreamingApps"),
+				gAutoDetectStreamingApps,
+				kKeyAutoDetectStream,
+				kEventAutoDetectStream)) {
+			visualChanged = true;
+			if (gAutoDetectStreamingApps.load(std::memory_order_acquire)) {
+				autoDetectTurnedOn = true;
+			}
+		}
+		if (importBool(
+				QStringLiteral("streamerBlurChatMedia"),
+				gStreamerBlurChatMedia,
+				kKeyStreamerBlurChatMedia,
+				kEventStreamerBlurChatMedia)) {
+			visualChanged = true;
+		}
+		importBool(
+			QStringLiteral("linkXrayEnabled"),
+			gLinkXrayEnabled,
+			kKeyLinkXray,
+			kEventLinkXray);
+		importBool(
+			QStringLiteral("stripOutgoingMetadata"),
+			gStripOutgoingMetadata,
+			kKeyStripMetadata,
+			kEventStripMetadata);
+		importBool(
+			QStringLiteral("peerIdentityLogEnabled"),
+			gPeerIdentityLogEnabled,
+			kKeyPeerIdentityLog,
+			kEventPeerIdentityLog);
+		importBool(
+			QStringLiteral("showStickyNoteBarInChat"),
+			gShowStickyNoteBarInChat,
+			kKeyStickyBarInChat,
+			kEventStickyBar,
+			kEventStickyBarChanged);
+		importBool(
+			QStringLiteral("personaShieldEnabled"),
+			gPersonaShieldEnabled,
+			kKeyPersonaShield,
+			kEventPersonaShield);
+		importBool(
+			QStringLiteral("confirmPublicGroupSend"),
+			gConfirmPublicGroupSend,
+			kKeyConfirmPublicGroup,
+			kEventConfirmPublicGroup);
+		if (importBool(
+				QStringLiteral("localIpcEnabled"),
+				gLocalIpcEnabled,
+				kKeyLocalIpcEnabled,
+				kEventLocalIpc,
+				kEventIpcChanged)) {
+			ipcChanged = true;
+		}
+		importBool(
+			QStringLiteral("showQuickHudStrip"),
+			gShowQuickHudStrip,
+			kKeyQuickHud,
+			kEventQuickHud);
+		importBool(
+			QStringLiteral("showDrawerQuickToggles"),
+			gShowDrawerQuickToggles,
+			kKeyDrawerQuickToggles,
+			kEventDrawerQuickToggles);
+		if (importBool(
+				QStringLiteral("hideSnoozedInChatList"),
+				gHideSnoozedInChatList,
+				kKeySnoozeHideInList,
+				kEventSnoozeHideInList)) {
+			visualChanged = true;
+		}
+
+		if (const auto val = obj.value(QStringLiteral("pinnedPeerMenuActions"));
+				val.isArray()) {
+			QStringList rawPins;
+			for (const auto &entry : val.toArray()) {
+				if (entry.isString()) {
+					rawPins.push_back(entry.toString());
+				}
+			}
+			s.pinnedPeerMenuActions = normalizePeerMenuActions(rawPins);
+			savePinnedPeerMenuActionsLocked(s);
+			queueEvent(kEventPeerMenuPins);
+			++imported;
+		}
+
+		if (const auto val = obj.value(QStringLiteral("snippets"));
+				val.isArray()) {
+			bool anySnippets = false;
+			for (const auto &entry : val.toArray()) {
+				if (!entry.isObject()) {
+					continue;
+				}
+				const auto item = entry.toObject();
+				const auto trig = normalizeTrigger(
+					item.value(QStringLiteral("trigger")).toString());
+				if (trig.isEmpty()) {
+					continue;
+				}
+				const auto body = item.value(QStringLiteral("body")).toString();
+				bool found = false;
+				for (auto &sn : s.snippets) {
+					if (sn.trigger.compare(trig, Qt::CaseInsensitive) == 0) {
+						sn.trigger = trig;
+						sn.body = body;
+						found = true;
+						break;
+					}
+				}
+				if (!found) {
+					s.snippets.push_back(TextSnippet{ trig, body });
+				}
+				anySnippets = true;
+				++imported;
+			}
+			if (anySnippets) {
+				saveSnippetsLocked(s);
+				queueEvent(kEventSnippets);
+			}
+		}
+
+		if (const auto val = obj.value(QStringLiteral("crmTags"));
+				val.isArray()) {
+			bool anyTags = false;
+			for (const auto &entry : val.toArray()) {
+				if (!entry.isObject()) {
+					continue;
+				}
+				const auto item = entry.toObject();
+				const auto acct = resolveAccount(item);
+				const auto peerId = static_cast<PeerId>(
+					item.value(QStringLiteral("peerId")).toInteger(0));
+				const auto label = item.value(QStringLiteral("label"))
+					.toString()
+					.trimmed();
+				const auto color = QColor(
+					item.value(QStringLiteral("color")).toString());
+				if (acct != 0 && peerId != 0 && !label.isEmpty()) {
+					s.crmTags.insert_or_assign(
+						PeerKey{ acct, peerId },
+						PeerCrmTagInfo{
+							label,
+							color.isValid() ? color : QColor(0x33, 0x90, 0xEC),
+						});
+					anyTags = true;
+					++imported;
+				}
+			}
+			if (anyTags) {
+				saveCrmTagsLocked(s);
+				queueEvent(kEventStickyBarChanged);
+			}
+		}
+
+		if (const auto val = obj.value(QStringLiteral("snoozedChats"));
+				val.isArray()) {
+			bool anySnoozes = false;
+			for (const auto &entry : val.toArray()) {
+				if (!entry.isObject()) {
+					continue;
+				}
+				const auto item = entry.toObject();
+				const auto acct = resolveAccount(item);
+				const auto peerId = static_cast<PeerId>(
+					item.value(QStringLiteral("peerId")).toInteger(0));
+				const auto wakeAt = static_cast<qint64>(
+					item.value(QStringLiteral("wakeAtUnixMs")).toInteger(0));
+				const auto title = item.value(QStringLiteral("peerTitle")).toString();
+				if (acct == 0 || peerId == 0 || wakeAt <= 0) {
+					continue;
+				}
+				bool updated = false;
+				for (auto &existing : s.snoozes) {
+					if (existing.accountId == acct && existing.peerId == peerId) {
+						existing.wakeAtUnixMs = wakeAt;
+						if (!title.isEmpty()) {
+							existing.peerTitle = title;
+						}
+						updated = true;
+						break;
+					}
+				}
+				if (!updated) {
+					s.snoozes.push_back(SnoozedChatEntry{
+						acct,
+						peerId,
+						wakeAt,
+						title,
+					});
+				}
+				anySnoozes = true;
+				++imported;
+			}
+			if (anySnoozes) {
+				std::sort(
+					s.snoozes.begin(),
+					s.snoozes.end(),
+					[](const SnoozedChatEntry &a, const SnoozedChatEntry &b) {
+						return a.wakeAtUnixMs < b.wakeAtUnixMs;
+					});
+				saveSnoozesLocked(s);
+			}
+		}
+
+		if (const auto val = obj.value(QStringLiteral("streamerWhitelist"));
+				val.isArray()) {
+			bool anyWl = false;
+			for (const auto &entry : val.toArray()) {
+				AccountId acct = 0;
+				PeerId peerId = 0;
+				if (entry.isObject()) {
+					const auto item = entry.toObject();
+					acct = resolveAccount(item);
+					peerId = static_cast<PeerId>(
+						item.value(QStringLiteral("peerId")).toInteger(0));
+				} else if (entry.isDouble() && accountId != 0) {
+					acct = accountId;
+					peerId = static_cast<PeerId>(entry.toInteger(0));
+				}
+				if (acct != 0 && peerId != 0) {
+					s.streamerWhitelist.insert(PeerKey{ acct, peerId });
+					anyWl = true;
+					++imported;
+				}
+			}
+			if (anyWl) {
+				saveStreamerWhitelistLocked(s);
+				queueEvent(kEventStreamerWhitelist);
+				visualChanged = true;
+			}
+		}
+
+		if (const auto val = obj.value(QStringLiteral("customHotkeys"));
+				val.isObject()) {
+			bool anyHk = false;
+			const auto hkObj = val.toObject();
+			for (auto it = hkObj.constBegin(); it != hkObj.constEnd(); ++it) {
+				const auto id = it.key().trimmed();
+				if (id.isEmpty() || !it.value().isString()) {
+					continue;
+				}
+				const auto seq = it.value().toString().trimmed();
+				if (seq.isEmpty()) {
+					continue;
+				}
+				s.customHotkeys.insert(id, seq);
+				anyHk = true;
+				++imported;
+			}
+			if (anyHk) {
+				saveCustomHotkeysLocked(s);
+				queueEvent(kEventCustomHotkeys);
+			}
+		}
+
+		if (imported > 0) {
+			s.store.sync();
+		}
+	}
+
+	for (const auto *ev : eventsToPublish) {
+		publishEvent(ev);
+	}
+	if (imported > 0) {
+		publishEvent(kEventChanged);
+	}
+	if (ipcChanged) {
+		syncLocalIpcServer();
+	}
+	if (autoDetectTurnedOn) {
+		gLastProcessPollMs.store(0, std::memory_order_release);
+		pollStreamingProcessesAsync();
+	}
+#if defined(SPARK_DESKTOP_BUILD)
+	if (visualChanged) {
+		updateAllWindowsOnMain();
+	}
+#endif // SPARK_DESKTOP_BUILD
+
+	return imported;
 }
 
 } // namespace Spark::NextGen

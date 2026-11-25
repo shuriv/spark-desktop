@@ -1,6 +1,9 @@
 #include "spark/features/spark_power_tools.h"
 
+#include "spark/features/spark_local_premium.h"
 #include "spark/features/spark_media_radar.h"
+#include "spark/features/spark_nextgen.h"
+#include "spark/spark_i18n.h"
 #include "spark/spark_settings.h"
 #include "spark/storage/spark_database.h"
 #include "spark/ui/spark_theme_studio.h"
@@ -25,6 +28,7 @@
 #include <cstdint>
 #include <limits>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -131,7 +135,10 @@ template <typename T>
 }
 
 template <typename T>
-void writeSetting(const QString &key, const T &value) {
+void writeSetting(
+		const QString &key,
+		const T &value,
+		const QString &aliasPublishKey = QString()) {
 	{
 		auto &s = settingsStore();
 		const std::lock_guard lock(s.mutex);
@@ -139,6 +146,9 @@ void writeSetting(const QString &key, const T &value) {
 		s.store.sync();
 	}
 	SparkSettings::publish(key);
+	if (!aliasPublishKey.isEmpty() && aliasPublishKey != key) {
+		SparkSettings::publish(aliasPublishKey);
+	}
 }
 
 class Statement final {
@@ -1000,7 +1010,10 @@ bool PowerTools::hideDrawerMyProfile() {
 }
 
 void PowerTools::setHideDrawerMyProfile(bool value) {
-	writeSetting<bool>(QStringLiteral("Power.HideDrawer.MyProfile"), value);
+	writeSetting<bool>(
+		QStringLiteral("Power.HideDrawer.MyProfile"),
+		value,
+		QStringLiteral("Power.HideDrawerMyProfile"));
 }
 
 bool PowerTools::hideDrawerNewGroup() {
@@ -1008,7 +1021,10 @@ bool PowerTools::hideDrawerNewGroup() {
 }
 
 void PowerTools::setHideDrawerNewGroup(bool value) {
-	writeSetting<bool>(QStringLiteral("Power.HideDrawer.NewGroup"), value);
+	writeSetting<bool>(
+		QStringLiteral("Power.HideDrawer.NewGroup"),
+		value,
+		QStringLiteral("Power.HideDrawerNewGroup"));
 }
 
 bool PowerTools::hideDrawerNewChannel() {
@@ -1016,7 +1032,10 @@ bool PowerTools::hideDrawerNewChannel() {
 }
 
 void PowerTools::setHideDrawerNewChannel(bool value) {
-	writeSetting<bool>(QStringLiteral("Power.HideDrawer.NewChannel"), value);
+	writeSetting<bool>(
+		QStringLiteral("Power.HideDrawer.NewChannel"),
+		value,
+		QStringLiteral("Power.HideDrawerNewChannel"));
 }
 
 bool PowerTools::hideDrawerContacts() {
@@ -1024,7 +1043,10 @@ bool PowerTools::hideDrawerContacts() {
 }
 
 void PowerTools::setHideDrawerContacts(bool value) {
-	writeSetting<bool>(QStringLiteral("Power.HideDrawer.Contacts"), value);
+	writeSetting<bool>(
+		QStringLiteral("Power.HideDrawer.Contacts"),
+		value,
+		QStringLiteral("Power.HideDrawerContacts"));
 }
 
 bool PowerTools::hideDrawerCalls() {
@@ -1032,7 +1054,10 @@ bool PowerTools::hideDrawerCalls() {
 }
 
 void PowerTools::setHideDrawerCalls(bool value) {
-	writeSetting<bool>(QStringLiteral("Power.HideDrawer.Calls"), value);
+	writeSetting<bool>(
+		QStringLiteral("Power.HideDrawer.Calls"),
+		value,
+		QStringLiteral("Power.HideDrawerCalls"));
 }
 
 bool PowerTools::hideDrawerSavedMessages() {
@@ -1040,7 +1065,10 @@ bool PowerTools::hideDrawerSavedMessages() {
 }
 
 void PowerTools::setHideDrawerSavedMessages(bool value) {
-	writeSetting<bool>(QStringLiteral("Power.HideDrawer.SavedMessages"), value);
+	writeSetting<bool>(
+		QStringLiteral("Power.HideDrawer.SavedMessages"),
+		value,
+		QStringLiteral("Power.HideDrawerSavedMessages"));
 }
 
 bool PowerTools::hideDrawerNightMode() {
@@ -1048,7 +1076,10 @@ bool PowerTools::hideDrawerNightMode() {
 }
 
 void PowerTools::setHideDrawerNightMode(bool value) {
-	writeSetting<bool>(QStringLiteral("Power.HideDrawer.NightMode"), value);
+	writeSetting<bool>(
+		QStringLiteral("Power.HideDrawer.NightMode"),
+		value,
+		QStringLiteral("Power.HideDrawerNightMode"));
 }
 
 bool PowerTools::allowLocalCopyInProtectedChats() {
@@ -1056,7 +1087,10 @@ bool PowerTools::allowLocalCopyInProtectedChats() {
 }
 
 void PowerTools::setAllowLocalCopyInProtectedChats(bool value) {
-	writeSetting<bool>(QStringLiteral("Power.AllowLocalCopyProtected"), value);
+	writeSetting<bool>(
+		QStringLiteral("Power.AllowLocalCopyProtected"),
+		value,
+		QStringLiteral("Power.AllowLocalCopyInProtectedChats"));
 }
 
 bool PowerTools::expandedAccountLimit() {
@@ -2048,6 +2082,15 @@ QByteArray PowerTools::exportBackupJson(AccountId accountId) {
 		themeObj.insert(
 			QStringLiteral("surfaceGlassOpacityPercent"),
 			ThemeStudio::surfaceGlassOpacityPercent());
+		themeObj.insert(
+			QStringLiteral("sidebarGlassOpacityPercent"),
+			ThemeStudio::sidebarGlassOpacityPercent());
+		themeObj.insert(
+			QStringLiteral("headerGlassOpacityPercent"),
+			ThemeStudio::headerGlassOpacityPercent());
+		themeObj.insert(
+			QStringLiteral("chatGlassOpacityPercent"),
+			ThemeStudio::chatGlassOpacityPercent());
 		QJsonObject colorsObj;
 		constexpr UiElementColorRole kRoles[] = {
 			UiElementColorRole::SidebarBg,
@@ -2071,6 +2114,33 @@ QByteArray PowerTools::exportBackupJson(AccountId accountId) {
 		root.insert(QStringLiteral("themeStudio"), themeObj);
 	}
 
+	root.insert(
+		QStringLiteral("nextGen"),
+		NextGen::exportBackupState(accountId));
+
+	if (accountId != 0) {
+		const auto lp = LocalPremium::profile(accountId);
+		QJsonObject lpObj;
+		lpObj.insert(
+			QStringLiteral("emojiStatusDocId"),
+			static_cast<qint64>(lp.emojiStatusDocId));
+		lpObj.insert(QStringLiteral("hasNameColor"), lp.hasNameColor);
+		lpObj.insert(
+			QStringLiteral("nameColorIndex"),
+			static_cast<int>(lp.nameColorIndex));
+		lpObj.insert(
+			QStringLiteral("nameBgEmojiId"),
+			static_cast<qint64>(lp.nameBgEmojiId));
+		lpObj.insert(QStringLiteral("hasProfileColor"), lp.hasProfileColor);
+		lpObj.insert(
+			QStringLiteral("profileColorIndex"),
+			static_cast<int>(lp.profileColorIndex));
+		lpObj.insert(
+			QStringLiteral("profileBgEmojiId"),
+			static_cast<qint64>(lp.profileBgEmojiId));
+		root.insert(QStringLiteral("localPremium"), lpObj);
+	}
+
 	return QJsonDocument(root).toJson(QJsonDocument::Indented);
 }
 
@@ -2082,7 +2152,10 @@ bool PowerTools::importBackupJson(
 	const auto doc = QJsonDocument::fromJson(jsonBytes, &parseError);
 	if (parseError.error != QJsonParseError::NoError || !doc.isObject()) {
 		if (summaryOrError) {
-			*summaryOrError = QStringLiteral("Invalid JSON backup: %1.")
+			*summaryOrError = Spark::Tr(
+				"Invalid JSON backup: %1.",
+				"Некорректный JSON резервной копии: %1.",
+				"Ungültige JSON-Sicherung: %1.")
 				.arg(parseError.errorString());
 		}
 		return false;
@@ -2093,7 +2166,10 @@ bool PowerTools::importBackupJson(
 		&& root.value(QStringLiteral("format")).toString()
 			!= QStringLiteral("spark-desktop-backup")) {
 		if (summaryOrError) {
-			*summaryOrError = QStringLiteral("Unsupported backup format.");
+			*summaryOrError = Spark::Tr(
+				"Unsupported backup format.",
+				"Неподдерживаемый формат резервной копии.",
+				"Nicht unterstütztes Sicherungsformat.");
 		}
 		return false;
 	}
@@ -2109,6 +2185,8 @@ bool PowerTools::importBackupJson(
 	int radarSettingCount = 0;
 	int radarRuleCount = 0;
 	int themeCount = 0;
+	int nextGenCount = 0;
+	int localPremiumCount = 0;
 
 	if (const auto v = root.value(QStringLiteral("sparkSettings")); v.isObject()) {
 		const auto o = v.toObject();
@@ -2641,6 +2719,18 @@ bool PowerTools::importBackupJson(
 			ThemeStudio::setSurfaceGlassOpacityPercent(val.toInt());
 			++themeCount;
 		}
+		if (const auto val = o.value(QStringLiteral("sidebarGlassOpacityPercent")); val.isDouble()) {
+			ThemeStudio::setSidebarGlassOpacityPercent(val.toInt());
+			++themeCount;
+		}
+		if (const auto val = o.value(QStringLiteral("headerGlassOpacityPercent")); val.isDouble()) {
+			ThemeStudio::setHeaderGlassOpacityPercent(val.toInt());
+			++themeCount;
+		}
+		if (const auto val = o.value(QStringLiteral("chatGlassOpacityPercent")); val.isDouble()) {
+			ThemeStudio::setChatGlassOpacityPercent(val.toInt());
+			++themeCount;
+		}
 		if (const auto colorsVal = o.value(QStringLiteral("elementColors")); colorsVal.isObject()) {
 			ThemeStudio::clearAllElementColors();
 			const auto co = colorsVal.toObject();
@@ -2668,16 +2758,96 @@ bool PowerTools::importBackupJson(
 		ThemeStudio::applyPaletteOverrides(true);
 	}
 
+	if (const auto v = root.value(QStringLiteral("nextGen")); v.isObject()) {
+		nextGenCount = NextGen::importBackupState(v.toObject(), accountId);
+	}
+
+	if (accountId != 0) {
+		if (const auto v = root.value(QStringLiteral("localPremium")); v.isObject()) {
+			const auto o = v.toObject();
+			const auto readU64 = [&o](const QString &key, bool *presentOut = nullptr) -> std::uint64_t {
+				const auto val = o.value(key);
+				if (val.isDouble()) {
+					if (presentOut) {
+						*presentOut = true;
+					}
+					return static_cast<std::uint64_t>(val.toInteger(0));
+				}
+				if (val.isString()) {
+					bool ok = false;
+					const auto parsed = val.toString().toULongLong(&ok);
+					if (ok) {
+						if (presentOut) {
+							*presentOut = true;
+						}
+						return static_cast<std::uint64_t>(parsed);
+					}
+				}
+				if (presentOut) {
+					*presentOut = false;
+				}
+				return 0;
+			};
+
+			bool hasEmojiStatus = false;
+			const auto emojiDocId = readU64(
+				QStringLiteral("emojiStatusDocId"),
+				&hasEmojiStatus);
+			if (hasEmojiStatus) {
+				LocalPremium::setEmojiStatus(accountId, emojiDocId);
+				++localPremiumCount;
+			}
+
+			const bool hasNameFields = o.contains(QStringLiteral("hasNameColor"))
+				|| o.contains(QStringLiteral("nameColorIndex"))
+				|| o.contains(QStringLiteral("nameBgEmojiId"));
+			if (hasNameFields) {
+				const auto hasColor = o.value(QStringLiteral("hasNameColor")).toBool(false);
+				const auto colorIdx = static_cast<std::uint8_t>(
+					std::clamp(o.value(QStringLiteral("nameColorIndex")).toInt(0), 0, 255));
+				const auto bgEmojiId = readU64(QStringLiteral("nameBgEmojiId"));
+				LocalPremium::setNameAppearance(
+					accountId,
+					hasColor ? std::optional<std::uint8_t>(colorIdx) : std::nullopt,
+					bgEmojiId);
+				++localPremiumCount;
+			}
+
+			const bool hasProfileFields = o.contains(QStringLiteral("hasProfileColor"))
+				|| o.contains(QStringLiteral("profileColorIndex"))
+				|| o.contains(QStringLiteral("profileBgEmojiId"));
+			if (hasProfileFields) {
+				const auto hasColor = o.value(QStringLiteral("hasProfileColor")).toBool(false);
+				const auto colorIdx = static_cast<std::uint8_t>(
+					std::clamp(o.value(QStringLiteral("profileColorIndex")).toInt(0), 0, 255));
+				const auto bgEmojiId = readU64(QStringLiteral("profileBgEmojiId"));
+				LocalPremium::setProfileAppearance(
+					accountId,
+					hasColor ? std::optional<std::uint8_t>(colorIdx) : std::nullopt,
+					bgEmojiId);
+				++localPremiumCount;
+			}
+		}
+	}
+
 	SparkSettings::publish(QStringLiteral("Power.BackupImported"));
 	notifyFilterRulesChanged();
 	s.bookmarksChangedStream.fire({});
 
 	if (summaryOrError) {
-		*summaryOrError = QStringLiteral(
+		*summaryOrError = Spark::Tr(
 			"Imported %1 Spark setting(s), %2 ghost override(s), %3 power setting(s), "
 			"%4 shadowban(s), %5 spam filter(s), %6 bookmark(s), %7 peer note(s), "
 			"%8 reminder(s), %9 radar/media setting(s), %10 radar rule(s), "
-			"%11 theme studio setting(s).")
+			"%11 theme studio setting(s), %12 NextGen item(s), %13 local Premium item(s).",
+			"Импортировано: %1 настроек Spark, %2 исключений призрака, %3 power-настроек, "
+			"%4 теневых банов, %5 спам-фильтров, %6 закладок, %7 заметок, "
+			"%8 напоминаний, %9 настроек радара/медиа, %10 правил радара, "
+			"%11 настроек темы, %12 элементов NextGen, %13 элементов локального Premium.",
+			"Importiert: %1 Spark-Einstellung(en), %2 Geist-Ausnahme(n), %3 Power-Einstellung(en), "
+			"%4 Shadowban(s), %5 Spam-Filter, %6 Lesezeichen, %7 Notiz(en), "
+			"%8 Erinnerung(en), %9 Radar/Medien-Einstellung(en), %10 Radar-Regel(n), "
+			"%11 Theme-Studio-Einstellung(en), %12 NextGen-Element(e), %13 lokales Premium-Element(e).")
 			.arg(sparkCount)
 			.arg(overrideCount)
 			.arg(powerCount)
@@ -2688,7 +2858,9 @@ bool PowerTools::importBackupJson(
 			.arg(reminderCount)
 			.arg(radarSettingCount)
 			.arg(radarRuleCount)
-			.arg(themeCount);
+			.arg(themeCount)
+			.arg(nextGenCount)
+			.arg(localPremiumCount);
 	}
 	return true;
 }

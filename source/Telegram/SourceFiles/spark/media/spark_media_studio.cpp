@@ -14,20 +14,27 @@
 #include <QtCore/QPointer>
 #include <QtCore/QString>
 #include <QtCore/QVector>
+#include <QtGui/QCursor>
 #include <QtGui/QImage>
+#include <QtGui/QMouseEvent>
 #include <QtGui/QPainter>
 #include <QtGui/QPainterPath>
 #include <QtGui/QTransform>
+#include <QtGui/QWheelEvent>
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <deque>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <numeric>
+#include <set>
 #include <thread>
 #include <utility>
 #include <vector>
@@ -37,13 +44,19 @@
 #include "apiwrap.h"
 #include "base/timer.h"
 #include "base/weak_ptr.h"
+#include "chat_helpers/compose/compose_show.h"
 #include "core/application.h"
+#include "spark/features/spark_nextgen.h"
 #include "core/file_utilities.h"
 #include "data/data_chat_participant_status.h"
+#include "data/data_forum_topic.h"
 #include "data/data_peer.h"
 #include "data/data_session.h"
 #include "data/data_types.h"
 #include "data/data_user.h"
+#include "dialogs/dialogs_indexed_list.h"
+#include "dialogs/dialogs_main_list.h"
+#include "dialogs/dialogs_row.h"
 #include "history/history.h"
 #include "main/main_session.h"
 #include "settings/settings_common.h"
@@ -56,6 +69,7 @@
 #include "ui/widgets/continuous_sliders.h"
 #include "ui/widgets/discrete_sliders.h"
 #include "ui/widgets/labels.h"
+#include "ui/widgets/popup_menu.h"
 #include "ui/wrap/slide_wrap.h"
 #include "ui/wrap/vertical_layout.h"
 #include "window/window_session_controller.h"
@@ -78,11 +92,28 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
+#include <mmsystem.h>
 #include <audioclient.h>
 #include <ksmedia.h>
 #include <mmdeviceapi.h>
 #include <objbase.h>
 #include <wrl/client.h>
+#pragma comment(lib, "winmm.lib")
+#ifdef small
+#undef small
+#endif
+#ifdef min
+#undef min
+#endif
+#ifdef max
+#undef max
+#endif
+#ifdef hyper
+#undef hyper
+#endif
+#ifdef interface
+#undef interface
+#endif
 #endif // Q_OS_WIN
 
 namespace Spark::MediaStudio {
@@ -795,10 +826,74 @@ constexpr auto kMaxLoopbackSeconds = 600; // 10 min safety cap
 	return res;
 }
 
-[[nodiscard]] QImage FrameToCenteredSquareBgra(
+[[nodiscard]] bool DecodeAudioBytesTo48kMonoFloat(
+		const QByteArray &bytes,
+		std::vector<float> &outPcm,
+		QString *errorOut) {
+	outPcm.clear();
+	if (bytes.isEmpty()) {
+		if (errorOut) {
+			*errorOut = Spark::Tr(
+				"Input audio bytes are empty.",
+				"Входные аудиоданные пусты.",
+				"Eingabe-Audiodaten sind leer.");
+		}
+		return false;
+	}
+	FFmpeg::ReadBytesWrap wrap{
+		.size = bytes.size(),
+		.data = reinterpret_cast<const uchar*>(bytes.constData()),
+	};
+	auto fmt = FFmpeg::MakeFormatPointer(
+		&wrap,
+		&FFmpeg::ReadBytesWrap::Read,
+		nullptr,
+		&FFmpeg::ReadBytesWrap::Seek);
+	if (!fmt) {
+		if (errorOut) {
+			*errorOut = Spark::Tr(
+				"Failed to demux voice audio bytes.",
+				"Не удалось разобрать байты голосового сообщения.",
+				"Sprachnachricht-Bytes konnten nicht demultiplext werden.");
+		}
+		return false;
+	}
+	return DecodeAudioStreamTo48kMonoFloat(fmt.get(), outPcm, errorOut);
+}
+
+[[nodiscard]] QRect ComputeSquareCropRect(
+		int w,
+		int h,
+		double cropZoom,
+		double cropOffsetX,
+		double cropOffsetY) {
+	if (w <= 0 || h <= 0) {
+		return {};
+	}
+	const int baseSide = std::min(w, h);
+	const double zoom = std::clamp(cropZoom, 1.0, 3.0);
+	const int cropSide = std::clamp(
+		int(std::llround(double(baseSide) / zoom)),
+		1,
+		baseSide);
+	const int maxX = std::max(0, w - cropSide);
+	const int maxY = std::max(0, h - cropSide);
+	const double ox = std::clamp(cropOffsetX, -1.0, 1.0);
+	const double oy = std::clamp(cropOffsetY, -1.0, 1.0);
+	const int fx = std::clamp(
+		int(std::llround(((ox + 1.0) * 0.5) * double(maxX))),
+		0,
+		maxX);
+	const int fy = std::clamp(
+		int(std::llround(((oy + 1.0) * 0.5) * double(maxY))),
+		0,
+		maxY);
+	return QRect(fx, fy, cropSide, cropSide);
+}
+
+[[nodiscard]] QImage FrameToOrientedBgra(
 		not_null<AVFrame*> srcFrame,
 		int rotation,
-		int targetSize,
 		FFmpeg::SwscalePointer &toBgraSws,
 		QImage &bgraStorage) {
 	if (srcFrame->width <= 0 || srcFrame->height <= 0) {
@@ -840,18 +935,150 @@ constexpr auto kMaxLoopbackSeconds = 600; // 10 min safety cap
 			oriented = oriented.convertToFormat(QImage::Format_ARGB32_Premultiplied);
 		}
 	}
+	return oriented;
+}
 
-	const int w = oriented.width();
-	const int h = oriented.height();
-	const int side = std::min(w, h);
-	if (side <= 0) {
+[[nodiscard]] QImage FrameToCenteredSquareBgra(
+		not_null<AVFrame*> srcFrame,
+		int rotation,
+		int targetSize,
+		FFmpeg::SwscalePointer &toBgraSws,
+		QImage &bgraStorage,
+		double cropZoom = 1.0,
+		double cropOffsetX = 0.0,
+		double cropOffsetY = 0.0) {
+	QImage oriented = FrameToOrientedBgra(srcFrame, rotation, toBgraSws, bgraStorage);
+	if (oriented.isNull()) {
 		return {};
 	}
-	const int fx = (w - side) / 2;
-	const int fy = (h - side) / 2;
-	return oriented.copy(fx, fy, side, side)
+	const QRect cropRect = ComputeSquareCropRect(
+		oriented.width(),
+		oriented.height(),
+		cropZoom,
+		cropOffsetX,
+		cropOffsetY);
+	if (!cropRect.isValid() || cropRect.isEmpty()) {
+		return {};
+	}
+	return oriented.copy(cropRect)
 		.scaled(targetSize, targetSize, Qt::IgnoreAspectRatio, Qt::SmoothTransformation)
 		.convertToFormat(QImage::Format_ARGB32_Premultiplied);
+}
+
+[[nodiscard]] QImage ExtractOrientedVideoFrame(
+		const QString &filePath,
+		double atSeconds = 0.0,
+		int maxPreviewDim = 960) {
+	if (filePath.trimmed().isEmpty()) {
+		return {};
+	}
+	FFmpeg::ReadFileWrap wrap;
+	wrap.file.setFileName(filePath);
+	if (!wrap.file.open(QIODevice::ReadOnly)) {
+		return {};
+	}
+	auto fmt = FFmpeg::MakeFormatPointer(
+		&wrap,
+		&FFmpeg::ReadFileWrap::Read,
+		nullptr,
+		&FFmpeg::ReadFileWrap::Seek);
+	if (!fmt || avformat_find_stream_info(fmt.get(), nullptr) < 0) {
+		return {};
+	}
+
+	const int vIdx = av_find_best_stream(
+		fmt.get(),
+		AVMEDIA_TYPE_VIDEO,
+		-1,
+		-1,
+		nullptr,
+		0);
+	if (vIdx < 0) {
+		return {};
+	}
+	AVStream *vStream = fmt->streams[vIdx];
+	auto dec = FFmpeg::MakeCodecPointer({ .stream = vStream });
+	if (!dec) {
+		return {};
+	}
+	const int rotation = FFmpeg::ReadRotationFromMetadata(vStream);
+	const int64_t baseUsec = (fmt->start_time != AV_NOPTS_VALUE)
+		? fmt->start_time
+		: 0;
+	const int64_t targetUsec = baseUsec
+		+ std::llround(std::max(0.0, atSeconds) * 1'000'000.0);
+
+	if (atSeconds > 0.0) {
+		av_seek_frame(fmt.get(), -1, targetUsec, AVSEEK_FLAG_BACKWARD);
+		avcodec_flush_buffers(dec.get());
+	}
+
+	auto frame = FFmpeg::MakeFramePointer();
+	if (!frame) {
+		return {};
+	}
+	FFmpeg::Packet pkt;
+	FFmpeg::SwscalePointer toBgraSws;
+	QImage bgraStorage;
+	QImage fallbackImage;
+
+	const auto finalizeOriented = [&](QImage img) -> QImage {
+		if (img.isNull()) {
+			return {};
+		}
+		if (maxPreviewDim > 0
+			&& (img.width() > maxPreviewDim || img.height() > maxPreviewDim)) {
+			img = img.scaled(
+				maxPreviewDim,
+				maxPreviewDim,
+				Qt::KeepAspectRatio,
+				Qt::SmoothTransformation);
+		} else {
+			img = img.copy();
+		}
+		return img.convertToFormat(QImage::Format_ARGB32_Premultiplied);
+	};
+
+	const auto inspectDecoded = [&]() -> QImage {
+		while (avcodec_receive_frame(dec.get(), frame.get()) == 0) {
+			const int64_t ts = (frame->best_effort_timestamp != AV_NOPTS_VALUE)
+				? frame->best_effort_timestamp
+				: frame->pts;
+			const int64_t ptsUsec = (ts != AV_NOPTS_VALUE)
+				? av_rescale_q(ts, vStream->time_base, AVRational{ 1, 1'000'000 })
+				: targetUsec;
+			QImage oriented = FrameToOrientedBgra(
+				frame.get(),
+				rotation,
+				toBgraSws,
+				bgraStorage);
+			av_frame_unref(frame.get());
+			if (!oriented.isNull()) {
+				fallbackImage = finalizeOriented(oriented);
+				if (atSeconds <= 0.0 || ptsUsec >= targetUsec) {
+					return fallbackImage;
+				}
+			}
+		}
+		return {};
+	};
+
+	while (av_read_frame(fmt.get(), &pkt.fields()) >= 0) {
+		if (pkt.fields().stream_index == vIdx) {
+			if (avcodec_send_packet(dec.get(), &pkt.fields()) >= 0) {
+				if (QImage img = inspectDecoded(); !img.isNull()) {
+					av_packet_unref(&pkt.fields());
+					return img;
+				}
+			}
+		}
+		av_packet_unref(&pkt.fields());
+	}
+	avcodec_send_packet(dec.get(), nullptr);
+	if (QImage img = inspectDecoded(); !img.isNull()) {
+		return img;
+	}
+	return fallbackImage;
 }
 
 [[nodiscard]] double ProbeMediaDurationSec(const QString &filePath) {
@@ -913,6 +1140,165 @@ constexpr auto kMaxLoopbackSeconds = 600; // 10 min safety cap
 	return session->user();
 }
 
+[[nodiscard]] PeerData *ResolveInitialTargetPeer(
+		not_null<Window::SessionController*> controller,
+		PeerData *explicitPeer,
+		qint64 &topicRootMsgId) {
+	if (explicitPeer) {
+		return explicitPeer;
+	}
+	const auto activeKey = controller->activeChatCurrent();
+	if (PeerData *activePeer = activeKey.peer();
+			activePeer && ::Data::CanSendAnything(activePeer)) {
+		if (topicRootMsgId == 0) {
+			if (const auto topic = activeKey.topic()) {
+				topicRootMsgId = qint64(topic->rootId().bare);
+			}
+		}
+		return activePeer;
+	}
+	return controller->session().user();
+}
+
+[[nodiscard]] QString FormatTargetPeerLabel(
+		not_null<Main::Session*> session,
+		::PeerId peerId) {
+	PeerData *peer = ResolveTargetPeer(session, peerId);
+	if (!peer || peer->isSelf()) {
+		return Spark::Tr("Saved Messages", "Избранное", "Gespeichertes");
+	}
+	return peer->name();
+}
+
+struct TargetChatSelection {
+	::PeerId peerId;
+	qint64 topicRootMsgId = 0;
+	rpl::variable<QString> label;
+};
+
+::Settings::Button *AddTargetChatPickerRow(
+		not_null<::Ui::VerticalLayout*> container,
+		base::weak_ptr<Window::SessionController> weakCtrl,
+		base::weak_ptr<Main::Session> weakSession,
+		std::shared_ptr<TargetChatSelection> targetSel) {
+	const auto button = ::Settings::AddButtonWithLabel(
+		container,
+		Spark::TrValue("Target Chat", "Целевой чат", "Zielchat"),
+		targetSel->label.value(),
+		st::settingsButton,
+		{ &st::menuIconChats });
+
+	Spark::UiLangChanged() | rpl::on_next([weakSession, targetSel] {
+		if (const auto session = weakSession.get()) {
+			targetSel->label = FormatTargetPeerLabel(session, targetSel->peerId);
+		}
+	}, button->lifetime());
+
+	const auto menuHolder = button->lifetime().make_state<
+		base::unique_qptr<::Ui::PopupMenu>
+	>();
+
+	button->setClickedCallback([=] {
+		const auto ctrl = weakCtrl.get();
+		const auto session = weakSession.get();
+		if (!ctrl || !session) {
+			return;
+		}
+		*menuHolder = base::make_unique_q<::Ui::PopupMenu>(
+			button,
+			st::popupMenuWithIcons);
+		const auto menu = menuHolder->get();
+
+		const auto selectPeer = [weakSession, targetSel](::PeerId newPeerId) {
+			const auto strongSession = weakSession.get();
+			if (!strongSession) {
+				return;
+			}
+			if (newPeerId != targetSel->peerId) {
+				targetSel->peerId = newPeerId;
+				targetSel->topicRootMsgId = 0;
+			}
+			targetSel->label = FormatTargetPeerLabel(strongSession, newPeerId);
+		};
+
+		std::set<uint64> seenPeers;
+		if (PeerData *activePeer = ctrl->activeChatCurrent().peer();
+				activePeer && ::Data::CanSendAnything(activePeer)) {
+			const ::PeerId activeId = activePeer->id;
+			seenPeers.insert(activeId.value);
+			const QString activeLabel = activePeer->isSelf()
+				? Spark::Tr(
+					"Saved Messages (Active)",
+					"Избранное (текущий)",
+					"Gespeichertes (Aktiv)")
+				: Spark::Tr(
+					"%1 (Active)",
+					"%1 (текущий)",
+					"%1 (Aktiv)").arg(activePeer->name());
+			menu->addAction(
+				activeLabel,
+				[=] { selectPeer(activeId); },
+				(activeId == targetSel->peerId)
+					? &st::menuIconMarkRead
+					: (activePeer->isSelf()
+						? &st::menuIconSavedMessages
+						: &st::menuIconShowInChat));
+		}
+
+		if (PeerData *selfPeer = session->user();
+				selfPeer && seenPeers.insert(selfPeer->id.value).second) {
+			const ::PeerId selfId = selfPeer->id;
+			menu->addAction(
+				Spark::Tr("Saved Messages", "Избранное", "Gespeichertes"),
+				[=] { selectPeer(selfId); },
+				(selfId == targetSel->peerId)
+					? &st::menuIconMarkRead
+					: &st::menuIconSavedMessages);
+		}
+
+		constexpr int kMaxRecentChats = 10;
+		std::vector<PeerData*> recentPeers;
+		recentPeers.reserve(kMaxRecentChats);
+		for (const auto &row : session->data().chatsList(nullptr)->indexed()->all()) {
+			if (int(recentPeers.size()) >= kMaxRecentChats) {
+				break;
+			}
+			const auto history = row->history();
+			if (!history || !history->peer) {
+				continue;
+			}
+			PeerData *peer = history->peer;
+			if (!::Data::CanSendAnything(peer)) {
+				continue;
+			}
+			if (!seenPeers.insert(peer->id.value).second) {
+				continue;
+			}
+			recentPeers.push_back(peer);
+		}
+
+		if (!recentPeers.empty()) {
+			menu->addSeparator();
+			for (PeerData *peer : recentPeers) {
+				const ::PeerId pid = peer->id;
+				const QString name = peer->isSelf()
+					? Spark::Tr("Saved Messages", "Избранное", "Gespeichertes")
+					: peer->name();
+				menu->addAction(
+					name,
+					[=] { selectPeer(pid); },
+					(pid == targetSel->peerId)
+						? &st::menuIconMarkRead
+						: &st::menuIconChats);
+			}
+		}
+
+		menu->popup(::Ui::PopupMenu::ConstrainToParentScreen(menu, QCursor::pos()));
+	});
+
+	return button;
+}
+
 void SendVoiceOrCircleMessage(
 		not_null<Window::SessionController*> controller,
 		::PeerId targetPeerId,
@@ -956,12 +1342,33 @@ void SendVoiceOrCircleMessage(
 class CirclePreviewWidget final : public ::Ui::RpWidget {
 public:
 	explicit CirclePreviewWidget(QWidget *parent) : ::Ui::RpWidget(parent) {
-		setMinimumHeight(180);
+		setMinimumHeight(196);
+		setMouseTracking(true);
+		setToolTip(Spark::Tr(
+			"Drag inside the circle to pan, scroll wheel to zoom.",
+			"Перетаскивайте внутри кружка для смещения, колёсико — для масштаба.",
+			"Im Kreis ziehen zum Verschieben, Mausrad zum Zoomen."));
+	}
+
+	void setFullImage(QImage image) {
+		_fullImage = std::move(image);
+		updateHoverCursor(mapFromGlobal(QCursor::pos()));
+		update();
 	}
 
 	void setImage(QImage image) {
-		_image = std::move(image);
+		setFullImage(std::move(image));
+	}
+
+	void setFraming(double zoom, double offsetX, double offsetY) {
+		_cropZoom = std::clamp(zoom, 1.0, 3.0);
+		_cropOffsetX = std::clamp(offsetX, -1.0, 1.0);
+		_cropOffsetY = std::clamp(offsetY, -1.0, 1.0);
 		update();
+	}
+
+	void setFramingChangedCallback(Fn<void(double, double, double)> callback) {
+		_onFramingChanged = std::move(callback);
 	}
 
 protected:
@@ -970,23 +1377,34 @@ protected:
 		p.setRenderHint(QPainter::Antialiasing, true);
 		p.setRenderHint(QPainter::SmoothPixmapTransform, true);
 
-		const int side = std::min(width(), height()) - 12;
-		if (side <= 16) {
+		const QRect rect = circleRect();
+		if (rect.width() <= 16) {
 			return;
 		}
-		const QRect circleRect((width() - side) / 2, (height() - side) / 2, side, side);
 		QPainterPath path;
-		path.addEllipse(circleRect);
+		path.addEllipse(rect);
 
 		p.save();
 		p.setClipPath(path);
-		if (!_image.isNull()) {
-			p.drawImage(circleRect, _image);
+		if (!_fullImage.isNull()) {
+			const QRect srcCrop = ComputeSquareCropRect(
+				_fullImage.width(),
+				_fullImage.height(),
+				_cropZoom,
+				_cropOffsetX,
+				_cropOffsetY);
+			p.drawImage(rect, _fullImage, srcCrop);
+			if (_dragging) {
+				QPen guidePen(QColor(255, 255, 255, 110), 1, Qt::DashLine);
+				p.setPen(guidePen);
+				p.drawLine(rect.center().x(), rect.top(), rect.center().x(), rect.bottom());
+				p.drawLine(rect.left(), rect.center().y(), rect.right(), rect.center().y());
+			}
 		} else {
-			p.fillRect(circleRect, st::windowBgOver);
+			p.fillRect(rect, st::windowBgOver);
 			p.setPen(st::windowSubTextFg);
 			p.drawText(
-				circleRect,
+				rect,
 				Qt::AlignCenter,
 				Spark::Tr("No Preview", "Нет превью", "Keine Vorschau"));
 		}
@@ -994,11 +1412,117 @@ protected:
 
 		p.setPen(QPen(st::activeButtonBg->c, 2));
 		p.setBrush(Qt::NoBrush);
-		p.drawEllipse(circleRect);
+		p.drawEllipse(rect);
+	}
+
+	void mousePressEvent(QMouseEvent *e) override {
+		if (e->button() == Qt::LeftButton
+			&& !_fullImage.isNull()
+			&& circleRect().contains(e->pos())) {
+			_dragging = true;
+			_lastDragPos = e->pos();
+			setCursor(Qt::ClosedHandCursor);
+			update();
+			e->accept();
+			return;
+		}
+		::Ui::RpWidget::mousePressEvent(e);
+	}
+
+	void mouseMoveEvent(QMouseEvent *e) override {
+		if (_dragging && !_fullImage.isNull()) {
+			const QPoint delta = e->pos() - _lastDragPos;
+			_lastDragPos = e->pos();
+			const QRect rect = circleRect();
+			if (rect.width() > 0) {
+				const int w = _fullImage.width();
+				const int h = _fullImage.height();
+				const QRect srcCrop = ComputeSquareCropRect(
+					w,
+					h,
+					_cropZoom,
+					_cropOffsetX,
+					_cropOffsetY);
+				const double scale = double(srcCrop.width()) / double(rect.width());
+				const int maxX = std::max(0, w - srcCrop.width());
+				const int maxY = std::max(0, h - srcCrop.height());
+				if (maxX > 0) {
+					const double dOx = (-double(delta.x()) * scale) * (2.0 / double(maxX));
+					_cropOffsetX = std::clamp(_cropOffsetX + dOx, -1.0, 1.0);
+				}
+				if (maxY > 0) {
+					const double dOy = (-double(delta.y()) * scale) * (2.0 / double(maxY));
+					_cropOffsetY = std::clamp(_cropOffsetY + dOy, -1.0, 1.0);
+				}
+				if (_onFramingChanged) {
+					_onFramingChanged(_cropZoom, _cropOffsetX, _cropOffsetY);
+				}
+				update();
+			}
+			e->accept();
+			return;
+		}
+		updateHoverCursor(e->pos());
+		::Ui::RpWidget::mouseMoveEvent(e);
+	}
+
+	void mouseReleaseEvent(QMouseEvent *e) override {
+		if (e->button() == Qt::LeftButton && _dragging) {
+			_dragging = false;
+			updateHoverCursor(e->pos());
+			update();
+			e->accept();
+			return;
+		}
+		::Ui::RpWidget::mouseReleaseEvent(e);
+	}
+
+	void wheelEvent(QWheelEvent *e) override {
+		if (!_fullImage.isNull() && circleRect().contains(e->position().toPoint())) {
+			const int dy = e->angleDelta().y();
+			if (dy != 0) {
+				const double step = (dy > 0) ? 0.1 : -0.1;
+				const double nextZoom = std::clamp(_cropZoom + step, 1.0, 3.0);
+				if (std::abs(nextZoom - _cropZoom) > 1e-4) {
+					_cropZoom = nextZoom;
+					if (_onFramingChanged) {
+						_onFramingChanged(_cropZoom, _cropOffsetX, _cropOffsetY);
+					}
+					update();
+				}
+				e->accept();
+				return;
+			}
+		}
+		::Ui::RpWidget::wheelEvent(e);
 	}
 
 private:
-	QImage _image;
+	[[nodiscard]] QRect circleRect() const {
+		const int side = std::min(width(), height()) - 12;
+		if (side <= 0) {
+			return {};
+		}
+		return QRect((width() - side) / 2, (height() - side) / 2, side, side);
+	}
+
+	void updateHoverCursor(const QPoint &pos) {
+		if (_dragging) {
+			setCursor(Qt::ClosedHandCursor);
+		} else if (!_fullImage.isNull() && circleRect().contains(pos)) {
+			setCursor(Qt::OpenHandCursor);
+		} else {
+			unsetCursor();
+		}
+	}
+
+	QImage _fullImage;
+	double _cropZoom = 1.0;
+	double _cropOffsetX = 0.0;
+	double _cropOffsetY = 0.0;
+	bool _dragging = false;
+	QPoint _lastDragPos;
+	Fn<void(double, double, double)> _onFramingChanged;
 };
 
 class PeakVuBarWidget final : public ::Ui::RpWidget {
@@ -1034,6 +1558,526 @@ private:
 };
 
 #ifdef Q_OS_WIN
+class WinWaveOutPreviewPlayer final {
+public:
+	WinWaveOutPreviewPlayer() = default;
+	~WinWaveOutPreviewPlayer() {
+		stop();
+	}
+
+	WinWaveOutPreviewPlayer(const WinWaveOutPreviewPlayer&) = delete;
+	WinWaveOutPreviewPlayer &operator=(const WinWaveOutPreviewPlayer&) = delete;
+
+	[[nodiscard]] bool isPlaying() const {
+		return _playing.load(std::memory_order_acquire);
+	}
+
+	bool startFloatPcm(
+			const std::vector<float> &pcm,
+			int sampleRate,
+			std::function<void()> onFinished = {}) {
+		stop();
+		if (pcm.empty() || sampleRate <= 0) {
+			return false;
+		}
+		std::vector<int16_t> pcm16(pcm.size());
+		for (size_t i = 0; i < pcm.size(); ++i) {
+			const float clamped = std::clamp(pcm[i], -1.0f, 1.0f);
+			pcm16[i] = static_cast<int16_t>(std::lrintf(clamped * 32767.0f));
+		}
+		return startInt16Pcm(std::move(pcm16), sampleRate, std::move(onFinished));
+	}
+
+	void stop() {
+		_stopRequested.store(true, std::memory_order_release);
+		{
+			std::lock_guard<std::mutex> lock(_handleMutex);
+			if (_doneEvent) {
+				SetEvent(_doneEvent);
+			}
+			if (_hWaveOut) {
+				waveOutReset(_hWaveOut);
+			}
+		}
+		if (_thread.joinable()) {
+			_thread.join();
+		}
+		_playing.store(false, std::memory_order_release);
+	}
+
+private:
+	bool startInt16Pcm(
+			std::vector<int16_t> pcm16,
+			int sampleRate,
+			std::function<void()> onFinished) {
+		if (pcm16.empty() || sampleRate <= 0) {
+			return false;
+		}
+		HANDLE ev = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+		if (!ev) {
+			return false;
+		}
+
+		WAVEFORMATEX wfx = {};
+		wfx.wFormatTag = WAVE_FORMAT_PCM;
+		wfx.nChannels = 1;
+		wfx.nSamplesPerSec = DWORD(sampleRate);
+		wfx.wBitsPerSample = 16;
+		wfx.nBlockAlign = 2;
+		wfx.nAvgBytesPerSec = DWORD(sampleRate) * 2;
+		wfx.cbSize = 0;
+
+		HWAVEOUT hOut = nullptr;
+		const MMRESULT openRes = waveOutOpen(
+			&hOut,
+			WAVE_MAPPER,
+			&wfx,
+			reinterpret_cast<DWORD_PTR>(ev),
+			0,
+			CALLBACK_EVENT);
+		if (openRes != MMSYSERR_NOERROR || !hOut) {
+			CloseHandle(ev);
+			return false;
+		}
+
+		_stopRequested.store(false, std::memory_order_release);
+		_playing.store(true, std::memory_order_release);
+		{
+			std::lock_guard<std::mutex> lock(_handleMutex);
+			_hWaveOut = hOut;
+			_doneEvent = ev;
+		}
+
+		_thread = std::thread([this, hOut, ev, sampleRate, pcm16 = std::move(pcm16), onFinished = std::move(onFinished)]() mutable {
+			constexpr size_t kNumBufs = 2;
+			const size_t chunkSamples = size_t(std::max(1024, sampleRate / 4)); // ~250ms chunks
+			std::array<WAVEHDR, kNumBufs> hdrs = {};
+			std::array<bool, kNumBufs> inFlight = { false, false };
+			size_t offset = 0;
+			bool failed = false;
+
+			while (!_stopRequested.load(std::memory_order_acquire) && !failed) {
+				for (size_t i = 0; i < kNumBufs; ++i) {
+					if (inFlight[i] && (hdrs[i].dwFlags & WHDR_DONE)) {
+						std::lock_guard<std::mutex> lock(_handleMutex);
+						if (_hWaveOut) {
+							waveOutUnprepareHeader(_hWaveOut, &hdrs[i], sizeof(WAVEHDR));
+						}
+						inFlight[i] = false;
+					}
+				}
+				for (size_t i = 0; i < kNumBufs; ++i) {
+					if (!inFlight[i]
+						&& offset < pcm16.size()
+						&& !_stopRequested.load(std::memory_order_acquire)) {
+						const size_t count = std::min(chunkSamples, pcm16.size() - offset);
+						hdrs[i] = {};
+						hdrs[i].lpData = reinterpret_cast<LPSTR>(pcm16.data() + offset);
+						hdrs[i].dwBufferLength = DWORD(count * sizeof(int16_t));
+						std::lock_guard<std::mutex> lock(_handleMutex);
+						if (_stopRequested.load(std::memory_order_acquire) || !_hWaveOut) {
+							break;
+						}
+						if (waveOutPrepareHeader(_hWaveOut, &hdrs[i], sizeof(WAVEHDR)) != MMSYSERR_NOERROR) {
+							failed = true;
+							break;
+						}
+						if (waveOutWrite(_hWaveOut, &hdrs[i], sizeof(WAVEHDR)) != MMSYSERR_NOERROR) {
+							waveOutUnprepareHeader(_hWaveOut, &hdrs[i], sizeof(WAVEHDR));
+							failed = true;
+							break;
+						}
+						inFlight[i] = true;
+						offset += count;
+					}
+				}
+				if (!inFlight[0] && !inFlight[1]) {
+					break;
+				}
+				WaitForSingleObject(ev, 50);
+			}
+
+			{
+				std::lock_guard<std::mutex> lock(_handleMutex);
+				_hWaveOut = nullptr;
+				_doneEvent = nullptr;
+			}
+
+			waveOutReset(hOut);
+			for (int retry = 0; retry < 20; ++retry) {
+				bool anyPending = false;
+				for (size_t i = 0; i < kNumBufs; ++i) {
+					if (inFlight[i] && !(hdrs[i].dwFlags & WHDR_DONE)) {
+						anyPending = true;
+					}
+				}
+				if (!anyPending) {
+					break;
+				}
+				WaitForSingleObject(ev, 10);
+			}
+			for (size_t i = 0; i < kNumBufs; ++i) {
+				if (inFlight[i]) {
+					waveOutUnprepareHeader(hOut, &hdrs[i], sizeof(WAVEHDR));
+					inFlight[i] = false;
+				}
+			}
+			waveOutClose(hOut);
+			CloseHandle(ev);
+
+			const bool completedNormally = !_stopRequested.load(std::memory_order_acquire);
+			_playing.store(false, std::memory_order_release);
+			if (completedNormally && onFinished) {
+				onFinished();
+			}
+		});
+		return true;
+	}
+
+	std::atomic<bool> _playing{ false };
+	std::atomic<bool> _stopRequested{ false };
+	std::mutex _handleMutex;
+	HWAVEOUT _hWaveOut = nullptr;
+	HANDLE _doneEvent = nullptr;
+	std::thread _thread;
+};
+
+struct AudioSourceProcess {
+	DWORD pid = 0;
+	QString exeName;
+	QString windowTitle;
+};
+
+struct EnumAudioWindowsContext {
+	DWORD selfPid = 0;
+	std::set<DWORD> seenPids;
+	std::vector<AudioSourceProcess> processes;
+};
+
+BOOL CALLBACK EnumAudioWindowProc(HWND hwnd, LPARAM lParam) {
+	auto *ctx = reinterpret_cast<EnumAudioWindowsContext*>(lParam);
+	if (!ctx || !IsWindowVisible(hwnd)) {
+		return TRUE;
+	}
+	const LONG_PTR exStyle = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+	if (exStyle & WS_EX_TOOLWINDOW) {
+		return TRUE;
+	}
+	const int titleLen = GetWindowTextLengthW(hwnd);
+	if (titleLen <= 0) {
+		return TRUE;
+	}
+	DWORD pid = 0;
+	GetWindowThreadProcessId(hwnd, &pid);
+	if (pid == 0 || pid == ctx->selfPid) {
+		return TRUE;
+	}
+	if (ctx->seenPids.count(pid) != 0) {
+		return TRUE;
+	}
+
+	std::wstring titleBuf(size_t(titleLen) + 1, L'\0');
+	const int copied = GetWindowTextW(hwnd, titleBuf.data(), titleLen + 1);
+	if (copied <= 0) {
+		return TRUE;
+	}
+	const QString title = QString::fromWCharArray(titleBuf.data(), copied).trimmed();
+	if (title.isEmpty()) {
+		return TRUE;
+	}
+
+	QString exeName;
+	HANDLE hProc = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+	if (hProc) {
+		wchar_t pathBuf[MAX_PATH * 2] = {};
+		DWORD pathSize = DWORD(std::size(pathBuf));
+		if (QueryFullProcessImageNameW(hProc, 0, pathBuf, &pathSize) && pathSize > 0) {
+			const QString fullPath = QString::fromWCharArray(pathBuf, int(pathSize));
+			exeName = QFileInfo(fullPath).fileName();
+		}
+		CloseHandle(hProc);
+	}
+	if (exeName.isEmpty()) {
+		return TRUE;
+	}
+	const QString lowerExe = exeName.toLower();
+	if (lowerExe == u"textinputhost.exe"_q
+		|| lowerExe == u"shellexperiencehost.exe"_q
+		|| lowerExe == u"searchhost.exe"_q
+		|| lowerExe == u"startmenuexperiencehost.exe"_q
+		|| lowerExe == u"lockapp.exe"_q) {
+		return TRUE;
+	}
+
+	ctx->seenPids.insert(pid);
+	ctx->processes.push_back(AudioSourceProcess{
+		.pid = pid,
+		.exeName = exeName,
+		.windowTitle = title,
+	});
+	return TRUE;
+}
+
+[[nodiscard]] std::vector<AudioSourceProcess> EnumerateAudioCandidateProcesses() {
+	EnumAudioWindowsContext ctx;
+	ctx.selfPid = GetCurrentProcessId();
+	EnumWindows(&EnumAudioWindowProc, reinterpret_cast<LPARAM>(&ctx));
+
+	const auto priorityScore = [](const QString &exeName) -> int {
+		const QString lower = exeName.toLower();
+		if (lower.contains(u"spotify"_q)
+			|| lower.contains(u"vlc"_q)
+			|| lower.contains(u"foobar"_q)
+			|| lower.contains(u"mpv"_q)
+			|| lower.contains(u"mpc"_q)
+			|| lower.contains(u"music"_q)
+			|| lower.contains(u"discord"_q)
+			|| lower.contains(u"obs"_q)) {
+			return 0;
+		}
+		if (lower.contains(u"chrome"_q)
+			|| lower.contains(u"firefox"_q)
+			|| lower.contains(u"msedge"_q)
+			|| lower.contains(u"brave"_q)
+			|| lower.contains(u"opera"_q)
+			|| lower.contains(u"vivaldi"_q)) {
+			return 1;
+		}
+		return 2;
+	};
+
+	std::sort(
+		ctx.processes.begin(),
+		ctx.processes.end(),
+		[&](const AudioSourceProcess &a, const AudioSourceProcess &b) {
+			const int pa = priorityScore(a.exeName);
+			const int pb = priorityScore(b.exeName);
+			if (pa != pb) {
+				return pa < pb;
+			}
+			return a.exeName.compare(b.exeName, Qt::CaseInsensitive) < 0;
+		});
+	constexpr size_t kMaxListedProcesses = 25;
+	if (ctx.processes.size() > kMaxListedProcesses) {
+		ctx.processes.resize(kMaxListedProcesses);
+	}
+	return ctx.processes;
+}
+
+enum SparkProcessLoopbackMode : int32_t {
+	SparkProcessLoopbackIncludeTree = 0,
+	SparkProcessLoopbackExcludeTree = 1,
+};
+
+struct SparkAudioClientProcessLoopbackParams {
+	DWORD targetProcessId = 0;
+	SparkProcessLoopbackMode processLoopbackMode = SparkProcessLoopbackIncludeTree;
+};
+
+enum SparkAudioClientActivationType : int32_t {
+	SparkAudioClientActivationDefault = 0,
+	SparkAudioClientActivationProcessLoopback = 1,
+};
+
+struct SparkAudioClientActivationParams {
+	SparkAudioClientActivationType activationType = SparkAudioClientActivationProcessLoopback;
+	union {
+		SparkAudioClientProcessLoopbackParams processLoopbackParams;
+	};
+};
+static_assert(sizeof(SparkAudioClientActivationParams) == 12);
+
+constexpr const wchar_t *kVirtualAudioDeviceProcessLoopback = L"VAD\\Process_Loopback";
+
+using ActivateAudioInterfaceAsyncFn = HRESULT (STDAPICALLTYPE *)(
+	LPCWSTR deviceInterfacePath,
+	REFIID riid,
+	PROPVARIANT *activationParams,
+	IActivateAudioInterfaceCompletionHandler *completionHandler,
+	IActivateAudioInterfaceAsyncOperation **activationOperation);
+
+class ProcessLoopbackActivationHandler final
+	: public IActivateAudioInterfaceCompletionHandler
+	, public IAgileObject {
+public:
+	ProcessLoopbackActivationHandler()
+		: _event(CreateEventW(nullptr, TRUE, FALSE, nullptr)) {
+	}
+
+	~ProcessLoopbackActivationHandler() {
+		if (_event) {
+			CloseHandle(_event);
+		}
+	}
+
+	HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void **ppv) override {
+		if (!ppv) {
+			return E_POINTER;
+		}
+		if (IsEqualIID(riid, __uuidof(IUnknown))
+			|| IsEqualIID(riid, __uuidof(IActivateAudioInterfaceCompletionHandler))) {
+			*ppv = static_cast<IActivateAudioInterfaceCompletionHandler*>(this);
+			AddRef();
+			return S_OK;
+		}
+		if (IsEqualIID(riid, __uuidof(IAgileObject))) {
+			*ppv = static_cast<IAgileObject*>(this);
+			AddRef();
+			return S_OK;
+		}
+		*ppv = nullptr;
+		return E_NOINTERFACE;
+	}
+
+	ULONG STDMETHODCALLTYPE AddRef() override {
+		return InterlockedIncrement(&_refCount);
+	}
+
+	ULONG STDMETHODCALLTYPE Release() override {
+		const ULONG count = InterlockedDecrement(&_refCount);
+		if (count == 0) {
+			delete this;
+		}
+		return count;
+	}
+
+	HRESULT STDMETHODCALLTYPE ActivateCompleted(
+			IActivateAudioInterfaceAsyncOperation *operation) override {
+		HRESULT activateHr = E_FAIL;
+		Microsoft::WRL::ComPtr<IUnknown> unk;
+		if (operation) {
+			const HRESULT getHr = operation->GetActivateResult(&activateHr, &unk);
+			if (FAILED(getHr)) {
+				_resultHr = getHr;
+			} else if (FAILED(activateHr)) {
+				_resultHr = activateHr;
+			} else if (unk) {
+				_resultHr = unk.As(&_client);
+			} else {
+				_resultHr = E_NOINTERFACE;
+			}
+		} else {
+			_resultHr = E_INVALIDARG;
+		}
+		if (_event) {
+			SetEvent(_event);
+		}
+		return S_OK;
+	}
+
+	[[nodiscard]] bool wait(DWORD timeoutMs = 5000) const {
+		return _event
+			&& (WaitForSingleObject(_event, timeoutMs) == WAIT_OBJECT_0);
+	}
+
+	[[nodiscard]] HRESULT resultHr() const {
+		return _resultHr;
+	}
+
+	[[nodiscard]] Microsoft::WRL::ComPtr<IAudioClient> client() const {
+		return _client;
+	}
+
+private:
+	volatile LONG _refCount = 1;
+	HANDLE _event = nullptr;
+	HRESULT _resultHr = E_PENDING;
+	Microsoft::WRL::ComPtr<IAudioClient> _client;
+};
+
+[[nodiscard]] HRESULT TryActivateProcessLoopbackClient(
+		DWORD targetPid,
+		HMODULE &mmdevapiModule,
+		Microsoft::WRL::ComPtr<IAudioClient> &outClient,
+		WAVEFORMATEX &outFormat,
+		HANDLE &outSampleReadyEvent) {
+	outClient.Reset();
+	outSampleReadyEvent = nullptr;
+	if (targetPid == 0) {
+		return E_INVALIDARG;
+	}
+	if (!mmdevapiModule) {
+		mmdevapiModule = LoadLibraryW(L"Mmdevapi.dll");
+	}
+	if (!mmdevapiModule) {
+		return E_NOINTERFACE;
+	}
+	const auto activateFn = reinterpret_cast<ActivateAudioInterfaceAsyncFn>(
+		GetProcAddress(mmdevapiModule, "ActivateAudioInterfaceAsync"));
+	if (!activateFn) {
+		return E_NOTIMPL;
+	}
+
+	SparkAudioClientActivationParams params = {};
+	params.activationType = SparkAudioClientActivationProcessLoopback;
+	params.processLoopbackParams.targetProcessId = targetPid;
+	params.processLoopbackParams.processLoopbackMode = SparkProcessLoopbackIncludeTree;
+
+	PROPVARIANT prop = {};
+	prop.vt = VT_BLOB;
+	prop.blob.cbSize = sizeof(params);
+	prop.blob.pBlobData = reinterpret_cast<BYTE*>(&params);
+
+	Microsoft::WRL::ComPtr<ProcessLoopbackActivationHandler> handler;
+	handler.Attach(new ProcessLoopbackActivationHandler());
+	Microsoft::WRL::ComPtr<IActivateAudioInterfaceAsyncOperation> asyncOp;
+
+	const HRESULT callHr = activateFn(
+		kVirtualAudioDeviceProcessLoopback,
+		__uuidof(IAudioClient),
+		&prop,
+		handler.Get(),
+		&asyncOp);
+	if (FAILED(callHr)) {
+		return callHr;
+	}
+	if (!handler->wait(5000)) {
+		return E_FAIL;
+	}
+	const HRESULT actHr = handler->resultHr();
+	if (FAILED(actHr)) {
+		return actHr;
+	}
+	auto client = handler->client();
+	if (!client) {
+		return E_NOINTERFACE;
+	}
+
+	HANDLE sampleEvent = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+	if (!sampleEvent) {
+		return E_OUTOFMEMORY;
+	}
+
+	WAVEFORMATEX wfx = {};
+	wfx.wFormatTag = WAVE_FORMAT_PCM;
+	wfx.nChannels = 2;
+	wfx.nSamplesPerSec = kVoiceSampleRate;
+	wfx.wBitsPerSample = 16;
+	wfx.nBlockAlign = WORD(wfx.nChannels * (wfx.wBitsPerSample / 8));
+	wfx.nAvgBytesPerSec = wfx.nSamplesPerSec * wfx.nBlockAlign;
+	wfx.cbSize = 0;
+
+	HRESULT hr = client->Initialize(
+		AUDCLNT_SHAREMODE_SHARED,
+		AUDCLNT_STREAMFLAGS_LOOPBACK | AUDCLNT_STREAMFLAGS_EVENTCALLBACK,
+		0,
+		0,
+		&wfx,
+		nullptr);
+	if (SUCCEEDED(hr)) {
+		hr = client->SetEventHandle(sampleEvent);
+	}
+	if (FAILED(hr)) {
+		CloseHandle(sampleEvent);
+		return hr;
+	}
+
+	outClient = std::move(client);
+	outFormat = wfx;
+	outSampleReadyEvent = sampleEvent;
+	return S_OK;
+}
+
 [[nodiscard]] bool IsFloatWaveFormat(const WAVEFORMATEX *pwfx) {
 	if (!pwfx) {
 		return false;
@@ -1128,6 +2172,8 @@ struct LoopbackRecorderState {
 	std::atomic<bool> stopFlag{ false };
 	std::atomic<bool> recording{ false };
 	std::atomic<bool> maxReached{ false };
+	std::atomic<bool> fallbackToSystemMix{ false };
+	std::atomic<bool> micUnavailable{ false };
 	std::atomic<float> peakLevel{ 0.0f };
 	std::atomic<int64_t> recordedSamples{ 0 };
 	std::atomic<int> sampleRate{ kVoiceSampleRate };
@@ -1194,33 +2240,8 @@ VoiceTranscodeResult postProcessVoiceBytes(
 		bool trimSilence,
 		int pitchSemitones) {
 	VoiceTranscodeResult res;
-	if (oggBytes.isEmpty()) {
-		res.error = Spark::Tr(
-			"Input audio bytes are empty.",
-			"Входные аудиоданные пусты.",
-			"Eingabe-Audiodaten sind leer.");
-		return res;
-	}
-
-	FFmpeg::ReadBytesWrap wrap{
-		.size = oggBytes.size(),
-		.data = reinterpret_cast<const uchar*>(oggBytes.constData()),
-	};
-	auto fmt = FFmpeg::MakeFormatPointer(
-		&wrap,
-		&FFmpeg::ReadBytesWrap::Read,
-		nullptr,
-		&FFmpeg::ReadBytesWrap::Seek);
-	if (!fmt) {
-		res.error = Spark::Tr(
-			"Failed to demux voice audio bytes.",
-			"Не удалось разобрать байты голосового сообщения.",
-			"Sprachnachricht-Bytes konnten nicht demultiplext werden.");
-		return res;
-	}
-
 	std::vector<float> pcm;
-	if (!DecodeAudioStreamTo48kMonoFloat(fmt.get(), pcm, &res.error)) {
+	if (!DecodeAudioBytesTo48kMonoFloat(oggBytes, pcm, &res.error)) {
 		return res;
 	}
 	return ProcessPcmAndEncodeVoice(
@@ -1233,7 +2254,10 @@ VoiceTranscodeResult postProcessVoiceBytes(
 
 QImage extractVideoPreviewFrame(
 		const QString &filePath,
-		double atSeconds) {
+		double atSeconds,
+		double cropZoom,
+		double cropOffsetX,
+		double cropOffsetY) {
 	if (filePath.trimmed().isEmpty()) {
 		return {};
 	}
@@ -1300,7 +2324,10 @@ QImage extractVideoPreviewFrame(
 				rotation,
 				kDefaultSquareSize,
 				toBgraSws,
-				bgraStorage);
+				bgraStorage,
+				cropZoom,
+				cropOffsetX,
+				cropOffsetY);
 			av_frame_unref(frame.get());
 			if (!square.isNull()) {
 				fallbackImage = square;
@@ -1633,7 +2660,10 @@ RoundVideoTranscodeResult transcodeVideoFileToRoundCircle(
 					rotation,
 					targetSize,
 					toBgraSws,
-					bgraStorage);
+					bgraStorage,
+					options.cropZoom,
+					options.cropOffsetX,
+					options.cropOffsetY);
 				av_frame_unref(decFrame.get());
 				continue;
 			}
@@ -1650,7 +2680,10 @@ RoundVideoTranscodeResult transcodeVideoFileToRoundCircle(
 				rotation,
 				targetSize,
 				toBgraSws,
-				bgraStorage);
+				bgraStorage,
+				options.cropZoom,
+				options.cropOffsetX,
+				options.cropOffsetY);
 			av_frame_unref(decFrame.get());
 			if (currentSquare.isNull()) {
 				continue;
@@ -2962,6 +3995,95 @@ void ShowSystemAudioRecorderBox(
 	});
 
 	controller->show(std::move(box), ::Ui::LayerOption::KeepOther);
+}
+
+void SendFileAsVoiceOrCircleAsync(
+		Main::Session *session,
+		PeerData *targetPeer,
+		const FullReplyTo &replyTo,
+		const Api::SendOptions &options,
+		const QString &filePath,
+		bool asRoundVideo,
+		std::shared_ptr<ChatHelpers::Show> show) {
+	if (!session || !targetPeer || filePath.isEmpty()) {
+		return;
+	}
+	if (show) {
+		show->showToast(asRoundVideo
+			? Spark::Tr(
+				"Encoding round video circle...",
+				"Кодирование видеокружка...",
+				"Videokreis wird kodiert...")
+			: Spark::Tr(
+				"Converting audio to voice note...",
+				"Конвертация аудио в голосовое...",
+				"Audio wird in Sprachnachricht konvertiert..."));
+	}
+	const auto weakSession = base::make_weak(session);
+	const auto peerId = targetPeer->id;
+	const auto trimSilence = Spark::NextGen::autoTrimVoiceSilence();
+	const auto pitch = Spark::NextGen::voicePitchSemitones();
+	crl::async([weakSession, peerId, replyTo, options, filePath, asRoundVideo, show, trimSilence, pitch] {
+		QByteArray bytes;
+		QVector<uchar> waveform;
+		int durationMs = 0;
+		bool ok = false;
+		QString err;
+		if (asRoundVideo) {
+			RoundVideoTranscodeOptions ropts;
+			ropts.maxDurationSec = 59.0;
+			ropts.squareSize = kDefaultSquareSize;
+			auto res = transcodeVideoFileToRoundCircle(filePath, ropts);
+			ok = res.ok;
+			bytes = std::move(res.mp4Bytes);
+			waveform = std::move(res.waveform);
+			durationMs = res.durationMs;
+			err = std::move(res.error);
+		} else {
+			VoiceTranscodeOptions vopts;
+			vopts.trimSilence = trimSilence;
+			vopts.pitchSemitones = pitch;
+			auto res = transcodeAudioFileToVoice(filePath, vopts);
+			ok = res.ok;
+			bytes = std::move(res.oggOpusBytes);
+			waveform = std::move(res.waveform);
+			durationMs = res.durationMs;
+			err = std::move(res.error);
+		}
+		crl::on_main(weakSession, [weakSession, peerId, replyTo, options, asRoundVideo, show, ok, err, bytes = std::move(bytes), waveform = std::move(waveform), durationMs]() mutable {
+			const auto strong = weakSession.get();
+			if (!strong) {
+				return;
+			}
+			if (!ok || bytes.isEmpty()) {
+				if (show) {
+					show->showToast(err.isEmpty()
+						? Spark::Tr("Conversion failed.", "Ошибка конвертации.", "Konvertierung fehlgeschlagen.")
+						: err);
+				}
+				return;
+			}
+			const auto peer = strong->data().peerLoaded(peerId);
+			if (!peer || !::Data::CanSendAnything(peer)) {
+				return;
+			}
+			auto action = Api::SendAction(strong->data().history(peer));
+			action.clearDraft = false;
+			action.replyTo = replyTo;
+			action.options = options;
+			strong->api().sendVoiceMessage(
+				bytes,
+				ToTdWaveform(waveform),
+				crl::time(std::max(1, durationMs)),
+				asRoundVideo,
+				action);
+			if (show) {
+				show->showToast(asRoundVideo
+					? Spark::Tr("Round video circle sent!", "Видеокружок отправлен!", "Videokreis gesendet!")
+					: Spark::Tr("Voice note sent!", "Голосовое отправлено!", "Sprachnachricht gesendet!"));
+			}
+		});
+	});
 }
 
 #endif // SPARK_DESKTOP_BUILD

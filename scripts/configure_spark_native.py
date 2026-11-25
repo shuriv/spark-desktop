@@ -10,7 +10,7 @@ import sys
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / 'scripts'))
-from spark_build_guard import build_lock, read_cache
+from spark_build_guard import build_lock, read_cache, resolve_cached_tool
 
 
 def main(argv=None) -> int:
@@ -26,7 +26,23 @@ def main(argv=None) -> int:
         print('Credential format is invalid; no configure was started.')
         return 2
     cache = read_cache((build / 'CMakeCache.txt').read_text(encoding='utf-8'))
-    cmake = cache.get('CMAKE_COMMAND', 'cmake')
+    cmake = resolve_cached_tool(
+        cache.get('CMAKE_COMMAND', 'cmake'),
+        'cmake',
+        (
+            'C:/BuildTools/Common7/IDE/CommonExtensions/Microsoft/CMake/CMake/bin/cmake.exe',
+            'C:/Program Files/Microsoft Visual Studio/18/Insiders/Common7/IDE/CommonExtensions/Microsoft/CMake/CMake/bin/cmake.exe',
+        ),
+    )
+    ninja = resolve_cached_tool(
+        cache.get('CMAKE_MAKE_PROGRAM', 'ninja'),
+        'ninja',
+        (
+            str((ROOT / '.buildenv/toolchain/ninja113/bin/ninja.exe').resolve()).replace('\\', '/'),
+            'C:/BuildTools/Common7/IDE/CommonExtensions/Microsoft/CMake/Ninja/ninja.exe',
+            'C:/Program Files/Microsoft Visual Studio/18/Insiders/Common7/IDE/CommonExtensions/Microsoft/CMake/Ninja/ninja.exe',
+        ),
+    )
     source = Path(cache['CMAKE_HOME_DIRECTORY']).resolve()
     expected = (ROOT / '.buildenv/tdesktop').resolve()
     if source != expected:
@@ -36,6 +52,7 @@ def main(argv=None) -> int:
     environment = dict(os.environ, CARGO_BUILD_JOBS='1', CMAKE_BUILD_PARALLEL_LEVEL='2',
         CARGO_HOME=str(ROOT / '.buildenv/ThirdParty/rust/cargo'))
     arguments = [cmake, '-S', str(source), '-B', str(build),
+        f'-DCMAKE_MAKE_PROGRAM={ninja}',
         f'-DTDESKTOP_API_ID={api_id}', f'-DTDESKTOP_API_HASH={api_hash}',
         '-DDESKTOP_APP_ENABLE_LTO=OFF', '-DFETCHCONTENT_UPDATES_DISCONNECTED=ON',
         '-DSPARK_TDESKTOP_RUST_MANIFEST=' + str(ROOT / '.buildenv/Libraries/win64/tdesktop_rust/Cargo.toml')]

@@ -77,6 +77,16 @@ def api_problems(api_id: str, api_hash: str) -> list[str]:
     return problems
 
 
+def resolve_cached_tool(value: str, default_name: str, fallbacks: tuple[str, ...]) -> str:
+    candidate = value or default_name
+    path = Path(candidate)
+    if path.is_absolute() and not path.is_file():
+        for fb in fallbacks:
+            if Path(fb).is_file():
+                return fb
+    return candidate
+
+
 def inspect_build(build: Path) -> dict:
     cache_file = build / 'CMakeCache.txt'
     graph_file = build / 'build.ninja'
@@ -100,8 +110,23 @@ def inspect_build(build: Path) -> dict:
     report['dependency_log'] = inspect_deps(deps_file.read_bytes()) if deps_file.is_file() else {'status': 'MISSING'}
     if report['dependency_log']['status'] != 'VALID':
         report['blockers'].append('dependency log is missing/corrupt; do not enter an automatic rebuild loop')
-    report['cmake'] = cache.get('CMAKE_COMMAND', 'cmake')
-    report['ninja'] = cache.get('CMAKE_MAKE_PROGRAM', 'ninja')
+    report['cmake'] = resolve_cached_tool(
+        cache.get('CMAKE_COMMAND', 'cmake'),
+        'cmake',
+        (
+            'C:/BuildTools/Common7/IDE/CommonExtensions/Microsoft/CMake/CMake/bin/cmake.exe',
+            'C:/Program Files/Microsoft Visual Studio/18/Insiders/Common7/IDE/CommonExtensions/Microsoft/CMake/CMake/bin/cmake.exe',
+        ),
+    )
+    report['ninja'] = resolve_cached_tool(
+        cache.get('CMAKE_MAKE_PROGRAM', 'ninja'),
+        'ninja',
+        (
+            str((ROOT / '.buildenv/toolchain/ninja113/bin/ninja.exe').resolve()).replace('\\', '/'),
+            'C:/BuildTools/Common7/IDE/CommonExtensions/Microsoft/CMake/Ninja/ninja.exe',
+            'C:/Program Files/Microsoft Visual Studio/18/Insiders/Common7/IDE/CommonExtensions/Microsoft/CMake/Ninja/ninja.exe',
+        ),
+    )
     return report
 
 

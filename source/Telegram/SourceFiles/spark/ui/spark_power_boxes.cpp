@@ -86,6 +86,8 @@
 #include <QtGui/QLinearGradient>
 #include <QtGui/QPainter>
 #include <QtGui/QPainterPath>
+#include <QtGui/QAbstractTextDocumentLayout>
+#include <QtGui/QTextDocument>
 #include <QtGui/QTextOption>
 
 #include <crl/crl_on_main.h>
@@ -118,6 +120,9 @@ struct ShotItemSnapshot {
 	::Ui::PeerUserpicView userpicView;
 	QString senderName;
 	QString text;
+	TextWithEntities richText;
+	QString replyAuthor;
+	QString replySnippet;
 	TimeId date = 0;
 	PhotoData *photo = nullptr;
 	FullMsgId fullId;
@@ -201,6 +206,111 @@ struct ExportMessage {
 	return {};
 }
 
+[[nodiscard]] QString BuildRichShotHtml(
+		const TextWithEntities &rich,
+		const QColor &bodyColor,
+		const QColor &accentColor,
+		const QColor &codeBgColor) {
+	const auto &src = rich.text;
+	if (src.isEmpty()) {
+		return QString();
+	}
+	struct Boundary {
+		int pos = 0;
+		bool isOpen = false;
+		int order = 0;
+		QString tag;
+	};
+	std::vector<Boundary> events;
+	events.reserve(rich.entities.size() * 2);
+	int order = 0;
+	const auto accentHex = accentColor.name();
+	const auto codeBgCss = QStringLiteral("rgba(%1,%2,%3,%4)")
+		.arg(codeBgColor.red())
+		.arg(codeBgColor.green())
+		.arg(codeBgColor.blue())
+		.arg(QString::number(codeBgColor.alphaF(), 'f', 2));
+	for (const auto &ent : rich.entities) {
+		const int start = std::clamp(int(ent.offset()), 0, int(src.size()));
+		const int end = std::clamp(int(ent.offset() + ent.length()), start, int(src.size()));
+		if (end <= start) {
+			continue;
+		}
+		QString openTag;
+		QString closeTag;
+		switch (ent.type()) {
+		case EntityType::Bold:
+			openTag = QStringLiteral("<b>");
+			closeTag = QStringLiteral("</b>");
+			break;
+		case EntityType::Italic:
+			openTag = QStringLiteral("<i>");
+			closeTag = QStringLiteral("</i>");
+			break;
+		case EntityType::Underline:
+			openTag = QStringLiteral("<u>");
+			closeTag = QStringLiteral("</u>");
+			break;
+		case EntityType::StrikeOut:
+			openTag = QStringLiteral("<s>");
+			closeTag = QStringLiteral("</s>");
+			break;
+		case EntityType::Code:
+		case EntityType::Pre:
+			openTag = QStringLiteral(
+				"<span style=\"font-family:Consolas,'Cascadia Mono',monospace;"
+				"background:%1;padding:1px 3px;\">").arg(codeBgCss);
+			closeTag = QStringLiteral("</span>");
+			break;
+		case EntityType::Url:
+		case EntityType::CustomUrl:
+		case EntityType::Mention:
+		case EntityType::MentionName:
+		case EntityType::Hashtag:
+		case EntityType::BotCommand:
+			openTag = QStringLiteral("<span style=\"color:%1;\">").arg(accentHex);
+			closeTag = QStringLiteral("</span>");
+			break;
+		default:
+			break;
+		}
+		if (!openTag.isEmpty()) {
+			events.push_back({ start, true, order, openTag });
+			events.push_back({ end, false, order, closeTag });
+			++order;
+		}
+	}
+	std::sort(events.begin(), events.end(), [](const Boundary &a, const Boundary &b) {
+		if (a.pos != b.pos) {
+			return a.pos < b.pos;
+		}
+		if (a.isOpen != b.isOpen) {
+			return !a.isOpen; // close tags before open tags at same offset
+		}
+		return a.isOpen ? (a.order < b.order) : (a.order > b.order);
+	});
+	QString html = QStringLiteral(
+		"<div style=\"color:%1;white-space:pre-wrap;\">").arg(bodyColor.name());
+	int cursor = 0;
+	std::size_t evIdx = 0;
+	while (cursor <= src.size()) {
+		while (evIdx < events.size() && events[evIdx].pos == cursor) {
+			html += events[evIdx].tag;
+			++evIdx;
+		}
+		if (cursor == src.size()) {
+			break;
+		}
+		const int nextPos = (evIdx < events.size()) ? events[evIdx].pos : int(src.size());
+		QString chunk = src.mid(cursor, nextPos - cursor).toHtmlEscaped();
+		chunk.replace(QLatin1Char('\n'), QStringLiteral("<br/>"));
+		html += chunk;
+		cursor = nextPos;
+	}
+	html += QStringLiteral("</div>");
+	return html;
+}
+
 [[nodiscard]] QImage RenderMessageShotImage(
 		std::vector<ShotItemSnapshot> &items,
 		ShotStyle style,
@@ -229,21 +339,58 @@ struct ExportMessage {
 	metaFont.setPointSizeF(8.5);
 
 	const QFontMetricsF senderFm(senderFont);
-	const QFontMetricsF bodyFm(bodyFont);
 	const QFontMetricsF metaFm(metaFont);
 
-	QTextOption wrapOpt(Qt::AlignLeft | Qt::AlignTop);
-	wrapOpt.setWrapMode(QTextOption::WrapAtWordBoundaryOrAnywhere);
+	QColor cardBg;
+	QColor cardBorder;
+	QColor bodyText;
+	QColor subText;
+	QColor codeBg;
+	QColor replyBg;
+
+	switch (style) {
+	case ShotStyle::MidnightAurora:
+		cardBg = QColor(22, 31, 52, 236);
+		cardBorder = QColor(129, 140, 248, 70);
+		bodyText = QColor(248, 250, 252);
+		subText = QColor(148, 163, 184);
+		codeBg = QColor(129, 140, 248, 45);
+		replyBg = QColor(129, 140, 248, 28);
+		break;
+	case ShotStyle::TelegramTheme:
+		cardBg = st::windowBg->c;
+		cardBorder = st::windowSubTextFg->c;
+		cardBorder.setAlpha(45);
+		bodyText = st::windowFg->c;
+		subText = st::windowSubTextFg->c;
+		codeBg = st::windowActiveTextFg->c;
+		codeBg.setAlpha(28);
+		replyBg = st::windowActiveTextFg->c;
+		replyBg.setAlpha(20);
+		break;
+	case ShotStyle::MinimalSlate:
+		cardBg = QColor(255, 255, 255, 246);
+		cardBorder = QColor(203, 213, 225);
+		bodyText = QColor(15, 23, 42);
+		subText = QColor(100, 116, 139);
+		codeBg = QColor(15, 23, 42, 18);
+		replyBg = QColor(37, 99, 235, 16);
+		break;
+	}
 
 	struct CardLayout {
 		int cardHeight = 0;
 		int headerHeight = 0;
+		int replyHeight = 0;
 		int photoHeight = 0;
 		int photoWidth = 0;
 		int textHeight = 0;
 		int footerHeight = 0;
 		QImage photo;
 		QString text;
+		QString richHtml;
+		QString replyAuthor;
+		QString replySnippet;
 		QString timestamp;
 	};
 
@@ -256,11 +403,15 @@ struct ExportMessage {
 		CardLayout cl;
 		cl.photo = ExtractLoadedPhoto(entry.photo);
 		cl.text = entry.text;
+		cl.replyAuthor = entry.replyAuthor;
+		cl.replySnippet = entry.replySnippet;
+		auto rich = entry.richText;
 		if (cl.text.isEmpty() && cl.photo.isNull()) {
 			cl.text = Spark::Tr(
 				"[Message]",
 				"[Сообщение]",
 				"[Nachricht]");
+			rich = TextWithEntities{ cl.text };
 		}
 		if (showTimestamp) {
 			cl.timestamp = FormatLocalTimestamp(entry.date);
@@ -276,6 +427,10 @@ struct ExportMessage {
 				std::ceil(senderFm.height())) + 6;
 		}
 
+		if (!cl.replyAuthor.isEmpty() || !cl.replySnippet.isEmpty()) {
+			cl.replyHeight = static_cast<int>(std::ceil(metaFm.height() * 2.0)) + 14;
+		}
+
 		if (!cl.photo.isNull()) {
 			const auto maxPhotoW = innerWidth;
 			const auto maxPhotoH = 260;
@@ -288,11 +443,20 @@ struct ExportMessage {
 		}
 
 		if (!cl.text.isEmpty()) {
-			const auto bounds = bodyFm.boundingRect(
-				QRectF(0, 0, innerWidth, 10000),
-				Qt::TextWordWrap | Qt::AlignLeft,
-				cl.text);
-			cl.textHeight = static_cast<int>(std::ceil(bounds.height()));
+			cl.richHtml = BuildRichShotHtml(
+				rich.text.isEmpty() ? TextWithEntities{ cl.text } : rich,
+				bodyText,
+				SenderAccentColor(entry.from, style),
+				codeBg);
+			QTextDocument measureDoc;
+			measureDoc.setDocumentMargin(0.0);
+			measureDoc.setDefaultFont(bodyFont);
+			QTextOption opt(Qt::AlignLeft | Qt::AlignTop);
+			opt.setWrapMode(QTextOption::WrapAtWordBoundaryOrAnywhere);
+			measureDoc.setDefaultTextOption(opt);
+			measureDoc.setTextWidth(innerWidth);
+			measureDoc.setHtml(cl.richHtml);
+			cl.textHeight = static_cast<int>(std::ceil(measureDoc.size().height()));
 		}
 
 		if (showTimestamp && !cl.timestamp.isEmpty()) {
@@ -301,6 +465,9 @@ struct ExportMessage {
 		}
 
 		int bodySum = cl.headerHeight;
+		if (cl.replyHeight > 0) {
+			bodySum += cl.replyHeight + 8;
+		}
 		if (cl.photoHeight > 0) {
 			bodySum += cl.photoHeight + (cl.textHeight > 0 ? 8 : 0);
 		}
@@ -343,11 +510,6 @@ struct ExportMessage {
 	outerClip.addRoundedRect(outerRect, kOuterRadius, kOuterRadius);
 	p.setClipPath(outerClip);
 
-	QColor cardBg;
-	QColor cardBorder;
-	QColor bodyText;
-	QColor subText;
-
 	switch (style) {
 	case ShotStyle::MidnightAurora: {
 		QLinearGradient grad(outerRect.topLeft(), outerRect.bottomRight());
@@ -355,10 +517,6 @@ struct ExportMessage {
 		grad.setColorAt(0.55, QColor(30, 27, 75));
 		grad.setColorAt(1.0, QColor(15, 45, 76));
 		p.fillRect(outerRect, grad);
-		cardBg = QColor(22, 31, 52, 236);
-		cardBorder = QColor(129, 140, 248, 70);
-		bodyText = QColor(248, 250, 252);
-		subText = QColor(148, 163, 184);
 		break;
 	}
 	case ShotStyle::TelegramTheme: {
@@ -368,11 +526,6 @@ struct ExportMessage {
 		grad.setColorAt(0.0, altBg);
 		grad.setColorAt(1.0, baseBg.darker(108));
 		p.fillRect(outerRect, grad);
-		cardBg = baseBg;
-		cardBorder = st::windowSubTextFg->c;
-		cardBorder.setAlpha(45);
-		bodyText = st::windowFg->c;
-		subText = st::windowSubTextFg->c;
 		break;
 	}
 	case ShotStyle::MinimalSlate: {
@@ -380,10 +533,6 @@ struct ExportMessage {
 		grad.setColorAt(0.0, QColor(241, 245, 249));
 		grad.setColorAt(1.0, QColor(226, 232, 240));
 		p.fillRect(outerRect, grad);
-		cardBg = QColor(255, 255, 255, 246);
-		cardBorder = QColor(203, 213, 225);
-		bodyText = QColor(15, 23, 42);
-		subText = QColor(100, 116, 139);
 		break;
 	}
 	}
@@ -392,6 +541,7 @@ struct ExportMessage {
 	for (std::size_t i = 0; i < items.size(); ++i) {
 		auto &entry = items[i];
 		const auto &cl = layouts[i];
+		const auto accent = SenderAccentColor(entry.from, style);
 		const QRectF cardRect(
 			kOuterPad,
 			y,
@@ -425,7 +575,7 @@ struct ExportMessage {
 		int curY = contentY;
 		if (showSenderAndAvatar) {
 			p.setFont(senderFont);
-			p.setPen(SenderAccentColor(entry.from, style));
+			p.setPen(accent);
 			const auto elidedName = senderFm.elidedText(
 				entry.senderName,
 				Qt::ElideRight,
@@ -435,6 +585,30 @@ struct ExportMessage {
 				Qt::AlignLeft | Qt::AlignTop,
 				elidedName);
 			curY += cl.headerHeight;
+		}
+
+		if (cl.replyHeight > 0) {
+			const QRectF rRect(textX, curY, innerWidth, cl.replyHeight);
+			QPainterPath rPath;
+			rPath.addRoundedRect(rRect, 8.0, 8.0);
+			p.fillPath(rPath, replyBg);
+			p.fillRect(QRectF(textX, curY + 3, 3.0, cl.replyHeight - 6), accent);
+			auto replyAuthorFont = metaFont;
+			replyAuthorFont.setWeight(QFont::DemiBold);
+			p.setFont(replyAuthorFont);
+			p.setPen(accent);
+			const auto rTextW = (std::max)(20, innerWidth - 16);
+			p.drawText(
+				QRectF(textX + 10, curY + 5, rTextW, metaFm.height() + 2),
+				Qt::AlignLeft | Qt::AlignTop,
+				QFontMetricsF(replyAuthorFont).elidedText(cl.replyAuthor, Qt::ElideRight, rTextW));
+			p.setFont(metaFont);
+			p.setPen(subText);
+			p.drawText(
+				QRectF(textX + 10, curY + 7 + metaFm.height(), rTextW, metaFm.height() + 2),
+				Qt::AlignLeft | Qt::AlignTop,
+				metaFm.elidedText(cl.replySnippet, Qt::ElideRight, rTextW));
+			curY += cl.replyHeight + 8;
 		}
 
 		if (!cl.photo.isNull() && cl.photoHeight > 0) {
@@ -448,13 +622,19 @@ struct ExportMessage {
 			curY += cl.photoHeight + (cl.textHeight > 0 ? 8 : 0);
 		}
 
-		if (!cl.text.isEmpty() && cl.textHeight > 0) {
-			p.setFont(bodyFont);
-			p.setPen(bodyText);
-			p.drawText(
-				QRectF(textX, curY, innerWidth, cl.textHeight + 4),
-				cl.text,
-				wrapOpt);
+		if (!cl.richHtml.isEmpty() && cl.textHeight > 0) {
+			QTextDocument doc;
+			doc.setDocumentMargin(0.0);
+			doc.setDefaultFont(bodyFont);
+			QTextOption opt(Qt::AlignLeft | Qt::AlignTop);
+			opt.setWrapMode(QTextOption::WrapAtWordBoundaryOrAnywhere);
+			doc.setDefaultTextOption(opt);
+			doc.setTextWidth(innerWidth);
+			doc.setHtml(cl.richHtml);
+			p.save();
+			p.translate(textX, curY);
+			doc.drawContents(&p, QRectF(0, 0, innerWidth, cl.textHeight + 4));
+			p.restore();
 			curY += cl.textHeight;
 		}
 
@@ -734,9 +914,10 @@ void ShowMessageShotForItems(
 		QImage rendered;
 	};
 
-	auto box = Box([items = std::move(items)](not_null<::Ui::GenericBox*> box) {
+	auto box = Box([controller, items = std::move(items)](not_null<::Ui::GenericBox*> box) {
 		const auto state = box->lifetime().make_state<ShotState>();
 		state->snapshots.reserve(items.size());
+		bool hasPendingPhoto = false;
 		for (const auto &item : items) {
 			const auto from = item->from();
 			from->loadUserpic();
@@ -747,6 +928,21 @@ void ShowMessageShotForItems(
 					const auto mv = photo->createMediaView();
 					if (!mv || !mv->image(Data::PhotoSize::Large)) {
 						photo->load(item->fullId());
+						hasPendingPhoto = true;
+					}
+				}
+			}
+			QString replyAuthor;
+			QString replySnippet;
+			if (const auto replyId = item->replyToId()) {
+				const auto replyFull = FullMsgId(item->history()->peer->id, replyId);
+				if (const auto replied = item->history()->owner().message(replyFull)) {
+					replyAuthor = replied->from()
+						? replied->from()->name()
+						: replied->history()->peer->name();
+					replySnippet = replied->originalText().text.simplified().left(140);
+					if (replySnippet.isEmpty() && replied->media()) {
+						replySnippet = Spark::Tr("[Media]", "[Медиа]", "[Medien]");
 					}
 				}
 			}
@@ -755,6 +951,9 @@ void ShowMessageShotForItems(
 				.userpicView = from->createUserpicView(),
 				.senderName = from->name(),
 				.text = item->originalText().text,
+				.richText = item->originalText(),
+				.replyAuthor = std::move(replyAuthor),
+				.replySnippet = std::move(replySnippet),
 				.date = item->date(),
 				.photo = photo,
 				.fullId = item->fullId(),
@@ -909,6 +1108,13 @@ void ShowMessageShotForItems(
 		}, timeToggle->lifetime());
 
 		rebuildRender();
+
+		if (hasPendingPhoto) {
+			controller->session().downloaderTaskFinished(
+			) | rpl::on_next([=] {
+				rebuildRender();
+			}, box->lifetime());
+		}
 
 		box->addLeftButton(
 			Spark::TrValue(

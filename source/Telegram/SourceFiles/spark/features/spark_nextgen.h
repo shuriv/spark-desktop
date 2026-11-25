@@ -3,9 +3,12 @@
 #include "spark/spark_types.h"
 
 #include <QColor>
+#include <QtCore/QJsonObject>
 #include <QString>
 #include <QStringList>
 #include <QVector>
+
+#include <utility>
 
 namespace Spark::NextGen {
 
@@ -48,6 +51,13 @@ struct PeerCrmTagInfo {
 	QColor color;
 };
 
+struct PeerCrmTagRecord {
+	AccountId accountId = 0;
+	PeerId peerId = 0;
+	QString label;
+	QColor color;
+};
+
 void ensureInitialized();
 
 // #4 Inbox Triage / Snooze Chat
@@ -61,6 +71,8 @@ void unsnoozeChat(AccountId accountId, PeerId peerId);
 [[nodiscard]] qint64 chatSnoozedUntil(AccountId accountId, PeerId peerId);
 [[nodiscard]] QVector<SnoozedChatEntry> listSnoozedChats(AccountId accountId = 0);
 [[nodiscard]] QVector<SnoozedChatEntry> popDueSnoozedChats(qint64 nowUnixMs);
+[[nodiscard]] bool hideSnoozedInChatList();
+void setHideSnoozedInChatList(bool enabled);
 
 // #5 Punto RU<->EN Keyboard Layout Switcher & Smart Snippets
 [[nodiscard]] bool puntoShortcutEnabled();
@@ -92,6 +104,11 @@ void setAutoDetectStreamingApps(bool enabled);
 [[nodiscard]] bool isStreamingAppDetectedNow();
 [[nodiscard]] bool shouldBlurSidebarNow();
 void pollStreamingProcessesAsync();
+[[nodiscard]] bool streamerBlurChatMedia();
+void setStreamerBlurChatMedia(bool enabled);
+[[nodiscard]] bool isStreamerWhitelisted(AccountId accountId, PeerId peerId);
+void setStreamerWhitelisted(AccountId accountId, PeerId peerId, bool whitelisted);
+[[nodiscard]] QVector<PeerId> streamerWhitelistedPeers(AccountId accountId);
 
 // #19 Link X-Ray (IDN Homograph / Punycode / Spoofed Domain Shield)
 [[nodiscard]] bool linkXrayEnabled();
@@ -128,6 +145,7 @@ void setPeerCrmTag(
 	const QString &label,
 	const QColor &color);
 void clearPeerCrmTag(AccountId accountId, PeerId peerId);
+[[nodiscard]] QVector<PeerCrmTagRecord> listAllCrmTags(AccountId accountId = 0);
 
 // #30 Account Persona Shield
 [[nodiscard]] bool personaShieldEnabled();
@@ -146,5 +164,25 @@ void setLocalIpcEnabled(bool enabled);
 [[nodiscard]] QString localIpcPipeName();
 [[nodiscard]] QString localIpcTokenFilePath();
 void syncLocalIpcServer();
+
+// Quick HUD Strip, Drawer Quick Toggles & Peer Context Menu Pins
+[[nodiscard]] bool showQuickHudStrip();
+void setShowQuickHudStrip(bool enabled);
+[[nodiscard]] bool showDrawerQuickToggles();
+void setShowDrawerQuickToggles(bool enabled);
+
+[[nodiscard]] QStringList pinnedPeerMenuActions();
+void setPinnedPeerMenuActions(const QStringList &actionIds);
+[[nodiscard]] bool isPeerMenuActionPinned(const QString &actionId);
+
+// Custom Hotkey Storage Foundation (actionId -> portable QKeySequence string)
+[[nodiscard]] QString customHotkey(const QString &actionId, const QString &defaultSeq);
+void setCustomHotkey(const QString &actionId, const QString &seq);
+void resetAllCustomHotkeys();
+[[nodiscard]] QVector<std::pair<QString, QString>> listCustomHotkeys();
+
+// Backup Serialization Helpers
+[[nodiscard]] QJsonObject exportBackupState(AccountId accountId = 0);
+int importBackupState(const QJsonObject &obj, AccountId accountId = 0);
 
 } // namespace Spark::NextGen

@@ -1,7 +1,9 @@
 #include "spark/ui/command_palette_box.h"
 
+#include "spark/ai/spark_ai_engine.h"
 #include "spark/features/anti_delete_controller.h"
 #include "spark/features/spark_media_radar.h"
+#include "spark/features/spark_nextgen.h"
 #include "spark/features/spark_power_tools.h"
 #include "spark/media/spark_media_studio.h"
 #include "spark/plugins/spark_plugin_engine.h"
@@ -16,12 +18,16 @@
 #include "spark/ui/spark_power_boxes.h"
 #include "spark/ui/spark_settings_box.h"
 #include "spark/ui/spark_theme_studio.h"
+#include "spark/ui/spark_v3_storage_insights.h"
+#include "spark/ui/spark_v3_vault_cart.h"
+#include "spark/ui/spark_v3_workspaces_dev.h"
 
 #include <QtCore/QEvent>
 #include <QtCore/QFileInfo>
 #include <QtCore/QJsonArray>
 #include <QtCore/QJsonDocument>
 #include <QtCore/QJsonObject>
+#include <QtCore/QSettings>
 #include <QtCore/QTimer>
 #include <QtGui/QClipboard>
 #include <QtGui/QGuiApplication>
@@ -30,6 +36,7 @@
 #include <algorithm>
 #include <functional>
 #include <map>
+#include <mutex>
 #include <utility>
 #include <vector>
 
@@ -204,6 +211,44 @@ constexpr const char *kAiLanguages[] = {
 	return nullptr;
 }
 
+enum class PaletteFilterMode {
+	All,
+	Actions,
+	Chats,
+	Bookmarks,
+	Math,
+	AskAi,
+};
+
+struct ParsedPaletteQuery {
+	PaletteFilterMode mode = PaletteFilterMode::All;
+	QString body;
+};
+
+[[nodiscard]] ParsedPaletteQuery ParsePaletteQuery(const QString &raw) {
+	const auto trimmed = raw.trimmed();
+	if (trimmed.isEmpty()) {
+		return { PaletteFilterMode::All, {} };
+	}
+	const auto first = trimmed.front();
+	if (first == QLatin1Char('>')) {
+		return { PaletteFilterMode::Actions, trimmed.mid(1).trimmed() };
+	}
+	if (first == QLatin1Char('@')) {
+		return { PaletteFilterMode::Chats, trimmed.mid(1).trimmed() };
+	}
+	if (first == QLatin1Char('#')) {
+		return { PaletteFilterMode::Bookmarks, trimmed.mid(1).trimmed() };
+	}
+	if (first == QLatin1Char('=')) {
+		return { PaletteFilterMode::Math, trimmed.mid(1).trimmed() };
+	}
+	if (first == QLatin1Char('?')) {
+		return { PaletteFilterMode::AskAi, trimmed.mid(1).trimmed() };
+	}
+	return { PaletteFilterMode::All, trimmed };
+}
+
 [[nodiscard]] bool HasMathOperator(const QString &query) {
 	for (const auto ch : query) {
 		if (ch == QLatin1Char('+')
@@ -257,22 +302,41 @@ enum class PaletteQuickActionKind {
 	AppearanceMaterial,
 	TileTwoPanes,
 	TileThreePanes,
+	SummarizeChat,
+	SparkSettings,
+	PluginManager,
+	AntiDeleteVault,
+	QuoteCart,
+	FloatingScratchpad,
+	StorageXray,
+	LiveDualLang,
+	ScreenRegionOcr,
+	Workspaces,
+	HotkeyRemapper,
+	ChatInsights,
+	SoundsAndFocus,
+	PluginDevConsole,
+	SetupWizard,
 };
 
 struct PaletteQuickAction {
 	PaletteQuickActionKind kind;
+	const char *id;
 	const char *en;
 	const char *ru;
 	const char *de;
+	const char *hint;
 	std::initializer_list<const char*> keywords;
 };
 
 constexpr PaletteQuickAction kPaletteQuickActions[] = {
 	{
 		PaletteQuickActionKind::ThemeStudio,
+		"action:theme_studio",
 		"Theme & Wallpaper Studio",
 		"Студия тем и обоев",
 		"Design- & Hintergrund-Studio",
+		"",
 		{
 			"theme", "themes", "color", "colors", "palette", "wallpaper",
 			"background", "studio", "тема", "темы", "цвет", "цвета", "обои",
@@ -281,9 +345,11 @@ constexpr PaletteQuickAction kPaletteQuickActions[] = {
 	},
 	{
 		PaletteQuickActionKind::PluginMarketplace,
+		"action:plugin_marketplace",
 		"Plugin Marketplace (@exteraPluginsSup)",
 		"Магазин плагинов (@exteraPluginsSup)",
 		"Plugin-Marktplatz (@exteraPluginsSup)",
+		"",
 		{
 			"plugin", "plugins", "store", "marketplace", "extera",
 			"плагин", "плагины", "магазин", "маркет", "marktplatz",
@@ -291,9 +357,11 @@ constexpr PaletteQuickAction kPaletteQuickActions[] = {
 	},
 	{
 		PaletteQuickActionKind::UnifiedUnreadInbox,
+		"action:unified_unread_inbox",
 		"Unified Multi-Account Unread Inbox",
 		"Общий инбокс непрочитанного",
 		"Vereinter Multi-Konto-Posteingang",
+		"",
 		{
 			"unread", "inbox", "multi", "account", "accounts", "unified",
 			"инбокс", "непрочит", "аккаунт", "общий",
@@ -302,9 +370,11 @@ constexpr PaletteQuickAction kPaletteQuickActions[] = {
 	},
 	{
 		PaletteQuickActionKind::MorningBriefing,
+		"action:morning_briefing",
 		"Morning Briefing (Unread Digest)",
 		"Утренняя сводка (дайджест непрочитанного)",
 		"Morgen-Briefing (Ungelesen-Zusammenfassung)",
+		"",
 		{
 			"morning", "briefing", "digest", "unread", "summary",
 			"утро", "утренняя", "сводка", "дайджест", "пересказ",
@@ -313,9 +383,11 @@ constexpr PaletteQuickAction kPaletteQuickActions[] = {
 	},
 	{
 		PaletteQuickActionKind::AiModelHub,
+		"action:ai_model_hub",
 		"AI Model Hub & Speed Benchmark",
 		"Центр моделей ИИ и бенчмарк скорости",
 		"KI-Modell-Hub & Geschwindigkeits-Benchmark",
+		"",
 		{
 			"ai", "model", "hub", "benchmark", "qwen", "whisper", "gguf", "tok",
 			"ии", "модел", "бенчмарк", "скорость", "центр",
@@ -324,9 +396,11 @@ constexpr PaletteQuickAction kPaletteQuickActions[] = {
 	},
 	{
 		PaletteQuickActionKind::VoiceCircleStudio,
+		"action:voice_circle_studio",
 		"Voice & Video Circle Studio",
 		"Студия голоса и видеокружков",
 		"Sprach- & Videokreis-Studio",
+		"",
 		{
 			"voice", "circle", "video", "round", "studio", "transcode",
 			"голос", "кружок", "кружки", "видео", "студия",
@@ -335,9 +409,11 @@ constexpr PaletteQuickAction kPaletteQuickActions[] = {
 	},
 	{
 		PaletteQuickActionKind::SystemAudioRecorder,
+		"action:system_audio_recorder",
 		"Record PC System Audio",
 		"Запись системного звука ПК",
 		"PC-Systemaudio aufnehmen",
+		"",
 		{
 			"record", "system", "audio", "wasapi", "loopback", "pc", "desktop",
 			"запись", "системн", "звук", "пк", "аудио",
@@ -346,9 +422,11 @@ constexpr PaletteQuickAction kPaletteQuickActions[] = {
 	},
 	{
 		PaletteQuickActionKind::SnoozedChats,
+		"action:snoozed_chats",
 		"Snoozed Chats",
 		"Отложенные чаты",
 		"Zurückgestellte Chats",
+		"",
 		{
 			"snooze", "snoozed", "triage", "later", "wake",
 			"отлож", "напомн", "чаты",
@@ -357,9 +435,11 @@ constexpr PaletteQuickAction kPaletteQuickActions[] = {
 	},
 	{
 		PaletteQuickActionKind::SnippetsManager,
+		"action:snippets_manager",
 		"Manage Smart Text Snippets",
 		"Управление текстовыми сниппетами",
 		"Intelligente Textbausteine verwalten",
+		";...",
 		{
 			"snippet", "snippets", "template", "templates", "macro",
 			"сниппет", "сниппеты", "шаблон", "текст",
@@ -368,9 +448,11 @@ constexpr PaletteQuickAction kPaletteQuickActions[] = {
 	},
 	{
 		PaletteQuickActionKind::DeveloperInspectorClipboard,
+		"action:dev_inspector_clipboard",
 		"Developer Inspector (Clipboard)",
 		"Инспектор разработчика (буфер обмена)",
 		"Entwickler-Inspektor (Zwischenablage)",
+		"",
 		{
 			"dev", "developer", "inspector", "json", "jwt", "base64", "hex", "epoch", "unix", "clipboard",
 			"инспектор", "разработ", "токен", "буфер", "время",
@@ -379,9 +461,11 @@ constexpr PaletteQuickAction kPaletteQuickActions[] = {
 	},
 	{
 		PaletteQuickActionKind::Bookmarks,
+		"action:bookmarks",
 		"Local Bookmarks (★)",
 		"Локальные закладки (★)",
 		"Lokale Lesezeichen (★)",
+		"#",
 		{
 			"bookmark", "bookmarks", "star", "saved",
 			"заклад", "закладка", "закладки", "избран",
@@ -390,9 +474,11 @@ constexpr PaletteQuickAction kPaletteQuickActions[] = {
 	},
 	{
 		PaletteQuickActionKind::SpamAndShadowban,
+		"action:spam_shadowban",
 		"Manage Shadowbans & Spam Rules",
 		"Теневые баны и фильтры спама",
 		"Shadowbans & Spam-Regeln verwalten",
+		"",
 		{
 			"filter", "filters", "shadowban", "spam", "rule", "rules",
 			"фильтр", "фильтры", "спам", "теневой", "бан", "правил",
@@ -401,9 +487,11 @@ constexpr PaletteQuickAction kPaletteQuickActions[] = {
 	},
 	{
 		PaletteQuickActionKind::MathEvaluator,
+		"action:math_evaluator",
 		"Math & Expression Evaluator",
 		"Калькулятор и вычисление выражений",
 		"Mathe- & Ausdrucksrechner",
+		"=",
 		{
 			"math", "calc", "calculator", "eval", "expression",
 			"кальк", "калькулятор", "матем", "вычисл", "выраж",
@@ -412,9 +500,11 @@ constexpr PaletteQuickAction kPaletteQuickActions[] = {
 	},
 	{
 		PaletteQuickActionKind::DeviceModel,
+		"action:device_model",
 		"Session Device Name",
 		"Имя устройства сессии",
 		"Gerätename der Sitzung",
+		"",
 		{
 			"device", "model", "session",
 			"устройств", "модель", "сесси",
@@ -423,9 +513,11 @@ constexpr PaletteQuickAction kPaletteQuickActions[] = {
 	},
 	{
 		PaletteQuickActionKind::BackupRestore,
+		"action:backup_restore",
 		"Backup & Restore (.sparkbackup.json)",
 		"Резервное копирование и восстановление (.sparkbackup.json)",
 		"Sicherung & Wiederherstellung (.sparkbackup.json)",
+		"",
 		{
 			"backup", "restore", "export", "import", "json",
 			"бэкап", "резерв", "копи", "восстанов", "экспорт", "импорт",
@@ -434,9 +526,11 @@ constexpr PaletteQuickAction kPaletteQuickActions[] = {
 	},
 	{
 		PaletteQuickActionKind::RadarFeed,
+		"action:radar_feed",
 		"Mention & Keyword Radar",
 		"Радар упоминаний и ключевых слов",
 		"Erwähnungs- & Stichwort-Radar",
+		"",
 		{
 			"radar", "mention", "mentions", "keyword",
 			"радар", "упомин", "ключев", "слов",
@@ -445,9 +539,11 @@ constexpr PaletteQuickAction kPaletteQuickActions[] = {
 	},
 	{
 		PaletteQuickActionKind::AudioMiniPlayer,
+		"action:audio_mini_player",
 		"Toggle Floating Audio Mini-Player",
 		"Переключить плавающий аудио мини-плеер",
 		"Schwebenden Audio-Mini-Player umschalten",
+		"",
 		{
 			"mini", "player", "audio", "music", "voice",
 			"плеер", "мини", "аудио", "музык", "голос",
@@ -456,9 +552,11 @@ constexpr PaletteQuickAction kPaletteQuickActions[] = {
 	},
 	{
 		PaletteQuickActionKind::AppearanceMaterial,
+		"action:appearance_material",
 		"Window Material & Monospace Font",
 		"Материал окна и моноширинный шрифт",
 		"Fenstermaterial & Festbreitenschrift",
+		"",
 		{
 			"mica", "acrylic", "material", "backdrop", "font", "mono", "monospace",
 			"шрифт", "моно", "материал", "окн", "фон", "акрил",
@@ -467,9 +565,11 @@ constexpr PaletteQuickAction kPaletteQuickActions[] = {
 	},
 	{
 		PaletteQuickActionKind::TileTwoPanes,
+		"action:tile_two_panes",
 		"Tile Chat Windows (2-Pane Split)",
 		"Разделить окна чатов (2 панели)",
 		"Chat-Fenster anordnen (2-fach geteilt)",
+		"",
 		{
 			"tile", "split", "pane", "2-pane",
 			"окн", "окна", "панел", "раздел", "плитк",
@@ -478,16 +578,561 @@ constexpr PaletteQuickAction kPaletteQuickActions[] = {
 	},
 	{
 		PaletteQuickActionKind::TileThreePanes,
+		"action:tile_three_panes",
 		"Tile Chat Windows (3-Pane Split)",
 		"Разделить окна чатов (3 панели)",
 		"Chat-Fenster anordnen (3-fach geteilt)",
+		"",
 		{
 			"tile", "split", "pane", "3-pane",
 			"окн", "окна", "панел", "раздел", "плитк",
 			"fenster", "teilen", "kachel", "3-fach",
 		},
 	},
+	{
+		PaletteQuickActionKind::SummarizeChat,
+		"action:summarize_chat",
+		"Summarize Chat / Unread",
+		"Пересказать чат / непрочитанное",
+		"Chat / Ungelesene zusammenfassen",
+		"AI",
+		{
+			"summarize", "summary", "digest", "unread", "chat", "ai", "tldr",
+			"пересказ", "сводк", "дайджест", "непрочит", "чат", "ии",
+			"zusammenfass", "ungelesen", "ki",
+		},
+	},
+	{
+		PaletteQuickActionKind::SparkSettings,
+		"action:spark_settings",
+		"Spark Settings",
+		"Настройки Spark",
+		"Spark-Einstellungen",
+		"",
+		{
+			"settings", "preferences", "config", "spark", "options",
+			"настройк", "параметр", "опции", "спарк",
+			"einstellungen", "optionen",
+		},
+	},
+	{
+		PaletteQuickActionKind::PluginManager,
+		"action:plugin_manager",
+		"Plugin Settings & Manager",
+		"Настройки и менеджер плагинов",
+		"Plugin-Einstellungen & Manager",
+		"",
+		{
+			"plugin", "plugins", "python", "manager", "settings",
+			"плагин", "плагины", "менеджер", "настройк",
+			"einstellungen", "verwalten",
+		},
+	},
+	{
+		PaletteQuickActionKind::AntiDeleteVault,
+		"action:anti_delete_vault",
+		"Anti-Delete & TTL Media Vault",
+		"Хранилище удалённых и TTL-медиа",
+		"Anti-Delete & TTL-Medien-Tresor",
+		"",
+		{
+			"vault", "deleted", "anti-delete", "ttl", "archive", "gallery", "revisions",
+			"хранилище", "удален", "архив", "правки", "галерея",
+			"tresor", "gelöscht", "archiv",
+		},
+	},
+	{
+		PaletteQuickActionKind::QuoteCart,
+		"action:quote_cart",
+		"Multi-Chat Quote Cart",
+		"Корзина цитат (из разных чатов)",
+		"Multi-Chat Zitat-Warenkorb",
+		"",
+		{
+			"quote", "cart", "basket", "collect", "multi-chat",
+			"корзин", "цитат", "сборник",
+			"zitat", "warenkorb",
+		},
+	},
+	{
+		PaletteQuickActionKind::FloatingScratchpad,
+		"action:floating_scratchpad",
+		"Toggle Floating Scratchpad",
+		"Плавающий блокнот заметок",
+		"Schwebender Notizblock",
+		"Ctrl+Shift+N",
+		{
+			"scratchpad", "note", "notes", "pad", "floating",
+			"блокнот", "заметк", "черновик",
+			"notiz", "notizblock",
+		},
+	},
+	{
+		PaletteQuickActionKind::StorageXray,
+		"action:storage_xray",
+		"Storage X-Ray & Selective Cleanup",
+		"Рентген хранилища и очистка",
+		"Speicher-Röntgen & Bereinigung",
+		"",
+		{
+			"storage", "xray", "cache", "cleanup", "disk", "space", "clean",
+			"хранилище", "рентген", "кэш", "очистк", "место", "диск",
+			"speicher", "bereinig", "cache",
+		},
+	},
+	{
+		PaletteQuickActionKind::LiveDualLang,
+		"action:live_dual_lang",
+		"Local Live Dual-Language Mode",
+		"Локальный живой двуязычный режим",
+		"Lokaler Live-Zweisprachenmodus",
+		"AI",
+		{
+			"dual", "language", "bilingual", "translate", "live", "subtitle",
+			"двуязыч", "перевод", "живой", "субтитр",
+			"zweisprach", "übersetz", "live",
+		},
+	},
+	{
+		PaletteQuickActionKind::ScreenRegionOcr,
+		"action:screen_region_ocr",
+		"Screen Region OCR & Translator",
+		"OCR области экрана и перевод",
+		"Bildschirm-OCR & Übersetzer",
+		"Ctrl+Shift+O",
+		{
+			"ocr", "screen", "region", "capture", "screenshot", "recognize",
+			"экран", "область", "распозна", "текст", "скрин",
+			"bildschirm", "bereich", "erkennen",
+		},
+	},
+	{
+		PaletteQuickActionKind::Workspaces,
+		"action:workspaces",
+		"Spark Workspaces (Profile Switcher)",
+		"Рабочие пространства Spark (профили)",
+		"Spark-Arbeitsbereiche (Profilwechsel)",
+		"",
+		{
+			"workspace", "workspaces", "profile", "profiles", "switch",
+			"пространств", "профил", "переключ",
+			"arbeitsbereich", "profil",
+		},
+	},
+	{
+		PaletteQuickActionKind::HotkeyRemapper,
+		"action:hotkey_remapper",
+		"Visual Hotkey Remapper",
+		"Настройка горячих клавиш",
+		"Tastenkürzel anpassen",
+		"",
+		{
+			"hotkey", "hotkeys", "shortcut", "shortcuts", "keybind", "remap",
+			"клавиш", "горяч", "сочетан", "хоткей",
+			"tastenkürzel", "shortcut",
+		},
+	},
+	{
+		PaletteQuickActionKind::ChatInsights,
+		"action:chat_insights",
+		"Chat Insights Dashboard",
+		"Аналитика активного чата",
+		"Chat-Einblicke Dashboard",
+		"",
+		{
+			"insights", "stats", "statistics", "analytics", "chart", "activity",
+			"аналитик", "статистик", "график", "активность",
+			"einblicke", "statistik", "diagramm",
+		},
+	},
+	{
+		PaletteQuickActionKind::SoundsAndFocus,
+		"action:sounds_and_focus",
+		"Focus Mode & Custom VIP/Radar Sounds",
+		"Режим фокуса и звуки VIP / Радара",
+		"Fokusmodus & Eigene VIP-/Radar-Töne",
+		"",
+		{
+			"focus", "pomodoro", "timer", "sound", "sounds", "vip", "mute",
+			"фокус", "помодоро", "таймер", "звук", "звуки",
+			"fokus", "timer", "ton", "töne",
+		},
+	},
+	{
+		PaletteQuickActionKind::PluginDevConsole,
+		"action:plugin_dev_console",
+		"Plugin Dev Console & Hot-Reload",
+		"Консоль разработчика плагинов и Hot-Reload",
+		"Plugin-Entwicklerkonsole & Hot-Reload",
+		"",
+		{
+			"console", "dev", "hot-reload", "hotreload", "plugin", "traceback", "scaffold",
+			"консоль", "разработ", "логи", "перезагруз",
+			"konsole", "entwickler",
+		},
+	},
+	{
+		PaletteQuickActionKind::SetupWizard,
+		"action:setup_wizard",
+		"Spark 3.0 Setup Wizard",
+		"Мастер настройки Spark 3.0",
+		"Spark 3.0 Einrichtungsassistent",
+		"",
+		{
+			"wizard", "setup", "onboarding", "welcome", "preset",
+			"мастер", "настройк", "приветств",
+			"assistent", "einrichtung",
+		},
+	},
 };
+
+[[nodiscard]] QString LiveToggleStateBadge(bool enabled) {
+	return enabled
+		? Spark::Tr("[ON]", "[ВКЛ]", "[AN]")
+		: Spark::Tr("[OFF]", "[ВЫКЛ]", "[AUS]");
+}
+
+enum class PaletteLiveToggleKind {
+	GhostModeAll,
+	StreamerMode,
+	SelectiveStreamerBlur,
+	WholeAppWallpaper,
+	LocalTelegramPremium,
+	AutoTrimVoiceSilence,
+	AccountPersonaShield,
+	QuickHudStrip,
+	PuntoLayoutFlip,
+};
+
+bool ReadToggleGhostAll() {
+	return (SparkSettings::ghostSubModes() & kAllGhostSubModes)
+		== kAllGhostSubModes;
+}
+
+void WriteToggleGhostAll(bool enabled, AccountId accountId) {
+	SparkSettings::setGhostSubModes(
+		enabled ? kAllGhostSubModes : GhostSubModes(0));
+	if (enabled && accountId != 0 && hasHost(accountId)) {
+		host(accountId).sendAccountUpdateStatus(true);
+	}
+}
+
+bool ReadToggleStreamerMode() {
+	return SparkSettings::streamerMode();
+}
+
+void WriteToggleStreamerMode(bool active, AccountId accountId) {
+	SparkSettings::setStreamerMode(active);
+	privacyModeChanged(active);
+	if (active) {
+		AntiDeleteController::instance().purgeAll();
+	}
+	host().blurSensitiveChats(active);
+	host().setSparkMenusVisible(!active);
+	host().setStreamerOverlaysVisible(active);
+	host().clearDeletedBadges();
+	if (accountId != 0 && hasHost(accountId)) {
+		host(accountId).clearDeletedBadges();
+	}
+}
+
+bool ReadToggleSelectiveBlur() {
+	return NextGen::selectiveStreamerBlur();
+}
+
+void WriteToggleSelectiveBlur(bool enabled, AccountId) {
+	NextGen::setSelectiveStreamerBlur(enabled);
+}
+
+bool ReadToggleWholeAppWallpaper() {
+	return ThemeStudio::wallpaperEnabled();
+}
+
+void WriteToggleWholeAppWallpaper(bool enabled, AccountId) {
+	ThemeStudio::setWallpaperEnabled(enabled);
+}
+
+bool ReadToggleLocalPremium() {
+	return PowerTools::localPremiumBadge();
+}
+
+void WriteToggleLocalPremium(bool enabled, AccountId) {
+	PowerTools::setLocalPremiumBadge(enabled);
+}
+
+bool ReadToggleAutoTrimVoice() {
+	return NextGen::autoTrimVoiceSilence();
+}
+
+void WriteToggleAutoTrimVoice(bool enabled, AccountId) {
+	NextGen::setAutoTrimVoiceSilence(enabled);
+}
+
+bool ReadTogglePersonaShield() {
+	return NextGen::personaShieldEnabled();
+}
+
+void WriteTogglePersonaShield(bool enabled, AccountId) {
+	NextGen::setPersonaShieldEnabled(enabled);
+}
+
+bool ReadToggleQuickHudStrip() {
+	return NextGen::showQuickHudStrip();
+}
+
+void WriteToggleQuickHudStrip(bool enabled, AccountId) {
+	NextGen::setShowQuickHudStrip(enabled);
+}
+
+bool ReadTogglePuntoLayout() {
+	return NextGen::puntoShortcutEnabled();
+}
+
+void WriteTogglePuntoLayout(bool enabled, AccountId) {
+	NextGen::setPuntoShortcutEnabled(enabled);
+}
+
+struct PaletteLiveToggle {
+	PaletteLiveToggleKind kind;
+	const char *id;
+	const char *en;
+	const char *ru;
+	const char *de;
+	const char *hotkeyHint;
+	bool (*read)();
+	void (*write)(bool, AccountId);
+	std::initializer_list<const char*> keywords;
+};
+
+const PaletteLiveToggle kPaletteLiveToggles[] = {
+	{
+		PaletteLiveToggleKind::GhostModeAll,
+		"toggle:ghost_all",
+		"Toggle Ghost Mode (All Stealth)",
+		"Режим призрака (вся невидимость)",
+		"Geistermodus umschalten (Alle Tarnmodi)",
+		"",
+		&ReadToggleGhostAll,
+		&WriteToggleGhostAll,
+		{
+			"ghost", "stealth", "invisible", "read", "stories", "online",
+			"typing", "toggle", "призрак", "невидим", "стелс", "скрыт",
+			"перекл", "geister", "tarnung", "unsichtbar",
+		},
+	},
+	{
+		PaletteLiveToggleKind::StreamerMode,
+		"toggle:streamer_mode",
+		"Toggle Streamer Cover Mode",
+		"Режим стримера (маскировка)",
+		"Streamer-Abdeckmodus umschalten",
+		"Ctrl+Shift+H",
+		&ReadToggleStreamerMode,
+		&WriteToggleStreamerMode,
+		{
+			"streamer", "cover", "privacy", "hide", "stream", "obs",
+			"ctrl+shift+h", "стример", "стрим", "маскировк", "приватн",
+			"скрыт", "datenschutz", "verbergen",
+		},
+	},
+	{
+		PaletteLiveToggleKind::SelectiveStreamerBlur,
+		"toggle:selective_blur",
+		"Toggle Selective Streamer Sidebar Blur",
+		"Умное размытие списка чатов (стример)",
+		"Selektive Streamer-Seitenleistenunschärfe",
+		"",
+		&ReadToggleSelectiveBlur,
+		&WriteToggleSelectiveBlur,
+		{
+			"selective", "streamer", "sidebar", "blur", "peek", "alt",
+			"chats", "размыт", "блюр", "список", "чатов", "стример",
+			"боков", "unschärfe", "seitenleiste",
+		},
+	},
+	{
+		PaletteLiveToggleKind::WholeAppWallpaper,
+		"toggle:wallpaper",
+		"Toggle Whole-App Wallpaper",
+		"Обои на всё окно",
+		"App-weiten Hintergrund umschalten",
+		"",
+		&ReadToggleWholeAppWallpaper,
+		&WriteToggleWholeAppWallpaper,
+		{
+			"wallpaper", "background", "gif", "theme", "glass", "whole",
+			"обои", "фон", "окно", "стекло", "тема", "hintergrund",
+		},
+	},
+	{
+		PaletteLiveToggleKind::LocalTelegramPremium,
+		"toggle:local_premium",
+		"Toggle Local Telegram Premium",
+		"Локальный Telegram Premium",
+		"Lokales Telegram Premium umschalten",
+		"",
+		&ReadToggleLocalPremium,
+		&WriteToggleLocalPremium,
+		{
+			"premium", "local", "badge", "star", "emoji", "status", "profile",
+			"премиум", "локальн", "значок", "звезда", "статус",
+			"abzeichen", "stern",
+		},
+	},
+	{
+		PaletteLiveToggleKind::AutoTrimVoiceSilence,
+		"toggle:auto_trim_voice",
+		"Toggle Auto-Trim Mic Voice Silence",
+		"Автообрезка тишины голосовых (микрофон)",
+		"Stille in Mikrofon-Sprachnachrichten kürzen",
+		"",
+		&ReadToggleAutoTrimVoice,
+		&WriteToggleAutoTrimVoice,
+		{
+			"trim", "silence", "mic", "microphone", "voice", "auto", "audio",
+			"обрез", "тишин", "микрофон", "голос", "аудио",
+			"stille", "mikrofon", "sprache", "kürzen",
+		},
+	},
+	{
+		PaletteLiveToggleKind::AccountPersonaShield,
+		"toggle:persona_shield",
+		"Toggle Account Persona Shield",
+		"Защита персоны аккаунта (Persona Shield)",
+		"Konto-Persona-Schutz umschalten",
+		"",
+		&ReadTogglePersonaShield,
+		&WriteTogglePersonaShield,
+		{
+			"persona", "shield", "account", "multi", "indicator", "banner",
+			"персон", "щит", "аккаунт", "защит", "индикатор",
+			"konto", "schutz",
+		},
+	},
+	{
+		PaletteLiveToggleKind::QuickHudStrip,
+		"toggle:quick_hud_strip",
+		"Toggle Spark Quick HUD Strip",
+		"Панель быстрого доступа Spark HUD",
+		"Spark-Schnell-HUD-Leiste umschalten",
+		"",
+		&ReadToggleQuickHudStrip,
+		&WriteToggleQuickHudStrip,
+		{
+			"hud", "strip", "bar", "quick", "toolbar", "spark",
+			"панель", "быстр", "хад", "худ", "полос",
+			"leiste", "schnell",
+		},
+	},
+	{
+		PaletteLiveToggleKind::PuntoLayoutFlip,
+		"toggle:punto_layout",
+		"Toggle Punto Layout Flip",
+		"Переключение раскладки Punto",
+		"Punto-Tastaturlayout-Wechsel umschalten",
+		"Alt+Q",
+		&ReadTogglePuntoLayout,
+		&WriteTogglePuntoLayout,
+		{
+			"punto", "layout", "keyboard", "flip", "alt+q", "ru", "en",
+			"раскладк", "пунто", "клавиатур", "перекл",
+			"tastatur", "wechsel",
+		},
+	},
+};
+
+constexpr int kMaxRecentPaletteActions = 5;
+constexpr const char *kRecentActionsSettingsKey = "SparkDesktop/PaletteRecentActions";
+
+[[nodiscard]] QString PaletteSettingsFilePath() {
+	if (!qEnvironmentVariable("SPARK_PROFILE_DIR").isEmpty()) {
+		return SparkSettings::appDataDir() + QStringLiteral("/settings.ini");
+	}
+	return QSettings(
+		QSettings::IniFormat,
+		QSettings::UserScope,
+		QStringLiteral("SparkDesktop"),
+		QStringLiteral("Spark")).fileName();
+}
+
+struct RecentPaletteActionsState {
+	std::mutex mutex;
+	bool loaded = false;
+	QStringList ids;
+};
+
+RecentPaletteActionsState &RecentActionsState() {
+	static RecentPaletteActionsState state;
+	return state;
+}
+
+void EnsureRecentActionsLoadedLocked(RecentPaletteActionsState &state) {
+	if (state.loaded) {
+		return;
+	}
+	state.loaded = true;
+	QSettings settings(PaletteSettingsFilePath(), QSettings::IniFormat);
+	const auto raw = settings.value(
+		QString::fromUtf8(kRecentActionsSettingsKey)).toStringList();
+	for (const auto &item : raw) {
+		const auto trimmed = item.trimmed();
+		if (!trimmed.isEmpty() && !state.ids.contains(trimmed)) {
+			state.ids.push_back(trimmed);
+			if (state.ids.size() >= kMaxRecentPaletteActions) {
+				break;
+			}
+		}
+	}
+}
+
+void RecordRecentPaletteCommand(const QString &commandId) {
+	const auto trimmed = commandId.trimmed();
+	if (trimmed.isEmpty()) {
+		return;
+	}
+	auto &state = RecentActionsState();
+	QStringList snapshot;
+	{
+		const std::lock_guard lock(state.mutex);
+		EnsureRecentActionsLoadedLocked(state);
+		state.ids.removeAll(trimmed);
+		state.ids.prepend(trimmed);
+		while (state.ids.size() > kMaxRecentPaletteActions) {
+			state.ids.removeLast();
+		}
+		snapshot = state.ids;
+	}
+	QSettings settings(PaletteSettingsFilePath(), QSettings::IniFormat);
+	settings.setValue(
+		QString::fromUtf8(kRecentActionsSettingsKey),
+		snapshot);
+	settings.sync();
+}
+
+[[nodiscard]] QStringList RecentPaletteCommands() {
+	auto &state = RecentActionsState();
+	const std::lock_guard lock(state.mutex);
+	EnsureRecentActionsLoadedLocked(state);
+	return state.ids;
+}
+
+[[nodiscard]] const PaletteQuickAction *FindQuickActionById(const QString &id) {
+	for (const auto &entry : kPaletteQuickActions) {
+		if (id == QString::fromUtf8(entry.id)) {
+			return &entry;
+		}
+	}
+	return nullptr;
+}
+
+[[nodiscard]] const PaletteLiveToggle *FindLiveToggleById(const QString &id) {
+	for (const auto &entry : kPaletteLiveToggles) {
+		if (id == QString::fromUtf8(entry.id)) {
+			return &entry;
+		}
+	}
+	return nullptr;
+}
 
 [[nodiscard]] QString ConvertEnToRuLayout(const QString &inputLower) {
 	QString out;
@@ -675,28 +1320,59 @@ constexpr PaletteQuickAction kPaletteQuickActions[] = {
 	return best;
 }
 
-[[nodiscard]] int ScoreQuickAction(
-		const PaletteQuickAction &entry,
-		const QString &trimmedQuery) {
+[[nodiscard]] int ScoreKeywordsAndTitle(
+		const QString &localizedTitle,
+		const char *hotkeyHint,
+		std::initializer_list<const char*> keywords,
+		const QString &trimmedQuery,
+		bool allowSingleChar) {
 	if (trimmedQuery.isEmpty()) {
 		return 100;
 	}
-	if (trimmedQuery.size() < 2) {
+	if (!allowSingleChar && trimmedQuery.size() < 2) {
 		return -1;
 	}
-	const auto localizedTitle = Spark::Tr(entry.en, entry.ru, entry.de);
 	int best = BestQueryMatchScore(localizedTitle, trimmedQuery);
+	if (hotkeyHint && *hotkeyHint != '\0') {
+		best = (std::max)(
+			best,
+			BestQueryMatchScore(QString::fromUtf8(hotkeyHint), trimmedQuery));
+	}
 	const auto variants = BuildLayoutVariants(trimmedQuery);
-	for (const auto *raw : entry.keywords) {
+	for (const auto *raw : keywords) {
 		const auto kw = QString::fromUtf8(raw);
-		best = std::max(best, BestQueryMatchScore(kw, trimmedQuery));
+		best = (std::max)(best, BestQueryMatchScore(kw, trimmedQuery));
 		for (const auto &v : variants) {
-			if (v.contains(kw)) {
-				best = std::max(best, 800);
+			if (v.size() >= 2 && kw.size() >= 2 && v.contains(kw)) {
+				best = (std::max)(best, 800);
 			}
 		}
 	}
 	return best;
+}
+
+[[nodiscard]] int ScoreQuickAction(
+		const PaletteQuickAction &entry,
+		const QString &trimmedQuery,
+		bool allowSingleChar = false) {
+	return ScoreKeywordsAndTitle(
+		Spark::Tr(entry.en, entry.ru, entry.de),
+		entry.hint,
+		entry.keywords,
+		trimmedQuery,
+		allowSingleChar);
+}
+
+[[nodiscard]] int ScoreLiveToggle(
+		const PaletteLiveToggle &entry,
+		const QString &trimmedQuery,
+		bool allowSingleChar = false) {
+	return ScoreKeywordsAndTitle(
+		Spark::Tr(entry.en, entry.ru, entry.de),
+		entry.hotkeyHint,
+		entry.keywords,
+		trimmedQuery,
+		allowSingleChar);
 }
 
 [[nodiscard]] AccountId ResolveAccountForWidget(QWidget *widget) {
@@ -1645,49 +2321,112 @@ void StreamerModeController::rewriteDraft() {
 		"Lokale Umformulierung gestartet."));
 }
 
+namespace {
+struct BoundSparkShortcut {
+	QPointer<QShortcut> shortcut;
+	QString actionId;
+	QString defaultKey;
+};
+std::vector<BoundSparkShortcut> &BoundShortcutsRegistry() {
+	static std::vector<BoundSparkShortcut> reg;
+	return reg;
+}
+} // namespace
+
+void RefreshAllSparkHotkeys() {
+	auto &reg = BoundShortcutsRegistry();
+	reg.erase(
+		std::remove_if(reg.begin(), reg.end(), [](const BoundSparkShortcut &b) {
+			return b.shortcut.isNull();
+		}),
+		reg.end());
+	for (auto &b : reg) {
+		const auto seq = Spark::NextGen::customHotkey(b.actionId, b.defaultKey);
+		b.shortcut->setKey(QKeySequence(seq));
+	}
+}
+
 void registerSparkHotkeys(QWidget *mainWindow) {
 	if (!mainWindow || mainWindow->property("sparkHotkeysInstalled").toBool()) {
 		return;
 	}
 	mainWindow->setProperty("sparkHotkeysInstalled", true);
 	const auto controller = new StreamerModeController(mainWindow);
-	const auto bind = [&](
-			const QString &keys,
-			void (StreamerModeController::*action)()) {
-		const auto shortcut = new QShortcut(QKeySequence(keys), mainWindow);
+	const auto bindFn = [&](
+			const QString &actionId,
+			const QString &defaultKey,
+			std::function<void()> callback) {
+		const auto effective = Spark::NextGen::customHotkey(actionId, defaultKey);
+		const auto shortcut = new QShortcut(QKeySequence(effective), mainWindow);
 		shortcut->setContext(Qt::WindowShortcut);
 		QObject::connect(
 			shortcut,
 			&QShortcut::activated,
 			controller,
-			[controller, action] { (controller->*action)(); });
+			[cb = std::move(callback)] { cb(); });
+		BoundShortcutsRegistry().push_back({ shortcut, actionId, defaultKey });
 	};
-	bind(QStringLiteral("Ctrl+K"), &StreamerModeController::showPalette);
-	bind(QStringLiteral("Ctrl+Shift+H"), &StreamerModeController::toggleStreamer);
-	bind(QStringLiteral("Ctrl+Shift+T"), &StreamerModeController::translateDraft);
-	bind(QStringLiteral("Ctrl+Shift+R"), &StreamerModeController::rewriteDraft);
+	bindFn(QStringLiteral("command_palette"), QStringLiteral("Ctrl+K"), [controller] {
+		controller->showPalette();
+	});
+	bindFn(QStringLiteral("streamer_panic"), QStringLiteral("Ctrl+Shift+H"), [controller] {
+		controller->toggleStreamer();
+	});
+	bindFn(QStringLiteral("translate_draft"), QStringLiteral("Ctrl+Alt+T"), [controller] {
+		controller->translateDraft();
+	});
+	bindFn(QStringLiteral("rewrite_draft"), QStringLiteral("Ctrl+Shift+R"), [controller] {
+		controller->rewriteDraft();
+	});
+#if defined(SPARK_DESKTOP_BUILD)
+	const QPointer<QWidget> winPtr(mainWindow);
+	bindFn(QStringLiteral("floating_scratchpad"), QStringLiteral("Ctrl+Shift+N"), [winPtr] {
+		ToggleFloatingScratchpad(ResolveSessionController(winPtr));
+	});
+	bindFn(QStringLiteral("screen_ocr"), QStringLiteral("Ctrl+Shift+O"), [winPtr] {
+		StartScreenRegionOcr(ResolveSessionController(winPtr));
+	});
+	bindFn(QStringLiteral("toggle_ghost"), QStringLiteral("Ctrl+Shift+G"), [winPtr] {
+		const bool next = (SparkSettings::ghostSubModes() == 0);
+		SparkSettings::setGhostSubModes(next ? kAllGhostSubModes : 0);
+		if (const auto sc = ResolveSessionController(winPtr)) {
+			sc->showToast(next
+				? Spark::Tr("Ghost Mode: ON", "Режим призрака: ВКЛ", "Geistmodus: EIN")
+				: Spark::Tr("Ghost Mode: OFF", "Режим призрака: ВЫКЛ", "Geistmodus: AUS"));
+		}
+	});
+	bindFn(QStringLiteral("wasapi_record"), QStringLiteral("Ctrl+Shift+W"), [winPtr] {
+		if (const auto sc = ResolveSessionController(winPtr)) {
+			const auto active = sc->activeChatCurrent();
+			MediaStudio::ShowSystemAudioRecorderBox(sc, active.peer(), 0);
+		}
+	});
+	EnsurePluginHotReloadWatcher();
+#endif
 }
 
 #if defined(SPARK_DESKTOP_BUILD)
 class CommandPaletteBox::DesktopPrivate {
 public:
-	static constexpr int kMaxRows = 28;
+	static constexpr int kMaxRows = 40;
 	struct Row {
 		rpl::variable<QString> text;
+		rpl::variable<QString> rightLabel;
 		std::function<void()> action;
 		::Ui::SlideWrap<::Ui::VerticalLayout> *wrap = nullptr;
 		Settings::Button *button = nullptr;
 	};
 	std::vector<std::unique_ptr<Row>> rows;
 	int selectedIndex = -1;
+	int preserveSelection = -1;
 	int visibleCount = 0;
 	Fn<void()> updateSelection;
 	Fn<bool()> activateSelected;
+	Fn<void()> refreshGhostButtons;
+	::Ui::SlideWrap<::Ui::VerticalLayout> *staticQuickWrap = nullptr;
 	bool triedLayoutFallback = false;
-	rpl::variable<QString> mathText;
-	QString mathValue;
-	::Ui::SlideWrap<::Ui::VerticalLayout> *mathWrap = nullptr;
-	Fn<void(const QString &)> updateMath;
+	QVector<SearchHit> lastHits;
+	QString lastError;
 	rpl::variable<QString> hint{
 		Spark::Tr(
 			"Quick actions & local search",
@@ -1706,15 +2445,26 @@ CommandPaletteBox::~CommandPaletteBox() {
 
 void CommandPaletteBox::search(QString query) {
 	Ai::Engine::cancel(_searchRequest);
+	const auto previousQuery = _query;
 	_query = query.trimmed();
 #if defined(SPARK_DESKTOP_BUILD)
+	const auto parsed = ParsePaletteQuery(_query);
 	if (_d) {
 		_d->triedLayoutFallback = false;
+		_d->lastHits.clear();
+		_d->lastError.clear();
 	}
-	if (_d && _d->updateMath) {
-		_d->updateMath(_query);
+	if (_query.isEmpty()
+		|| _query.startsWith(QLatin1Char('/'))
+		|| parsed.mode != PaletteFilterMode::All) {
+		applyHits({}, {});
+		return;
 	}
-#endif
+	if (_query != previousQuery) {
+		applyHits({}, {});
+	}
+#else
+	Q_UNUSED(previousQuery);
 	if (_query.isEmpty()
 		|| _query.startsWith(QLatin1Char('/'))
 		|| _query.startsWith(QLatin1Char('='))) {
@@ -1722,6 +2472,7 @@ void CommandPaletteBox::search(QString query) {
 		return;
 	}
 	applyHits({}, {});
+#endif
 	const auto guard = QPointer<CommandPaletteBox>(this);
 	const auto expected = _query;
 	_searchRequest = Ai::Engine::instance().requestSearch(
@@ -1886,6 +2637,10 @@ void CommandPaletteBox::Show(QWidget *parent, AccountId accountId) {
 }
 
 void CommandPaletteBox::prepare() {
+	PowerTools::ensureLoaded();
+	NextGen::ensureInitialized();
+	ThemeStudio::ensureInitialized();
+
 	setTitle(Spark::TrValue(
 		"Spark Command Palette",
 		"Палитра команд Spark",
@@ -1899,9 +2654,9 @@ void CommandPaletteBox::prepare() {
 			this,
 			st::defaultInputField,
 			Spark::TrValue(
-				"Search messages, type = for math, or filter actions...",
-				"Поиск сообщений, = для расчётов или фильтр команд...",
-				"Nachrichten suchen, = für Mathe oder Aktionen filtern..."),
+				"Search chats & messages · > actions · @ chats · # bookmarks · = math · ? AI",
+				"Поиск · > действия · @ чаты · # закладки · = расчёт · ? ИИ",
+				"Suche · > Aktionen · @ Chats · # Lesezeichen · = Mathe · ? KI"),
 			QString()),
 		st::boxRowPadding);
 	::Ui::PostponeCall(this, [=] {
@@ -1909,116 +2664,113 @@ void CommandPaletteBox::prepare() {
 	});
 
 	{
-		auto mathInner = object_ptr<::Ui::VerticalLayout>(layout);
+		auto quickInner = object_ptr<::Ui::VerticalLayout>(layout);
+		const auto quickLayout = quickInner.data();
+
 		Settings::AddButtonWithLabel(
-			mathInner.data(),
-			_d->mathText.value(),
-			Spark::TrValue("copy", "копировать", "kopieren"),
+			quickLayout,
+			Spark::TrValue(
+				"🤖 Summarize Chat / Unread",
+				"🤖 Пересказать чат / непрочитанное",
+				"🤖 Chat / Ungelesene zusammenfassen"),
+			Spark::TrValue("local AI", "локальный ИИ", "lokale KI"),
 			st::defaultSettingsButton
 		)->setClickedCallback([this] {
-			if (!_d || _d->mathValue.isEmpty()) {
-				return;
-			}
-			QGuiApplication::clipboard()->setText(_d->mathValue);
-			showToast(Spark::Tr(
-				"Copied \"%1\" to clipboard.",
-				"Скопировано «%1» в буфер обмена.",
-				"„%1“ in die Zwischenablage kopiert.").arg(_d->mathValue));
+			RecordRecentPaletteCommand(QStringLiteral("action:summarize_chat"));
+			digest();
 		});
-		auto mathWrap = object_ptr<::Ui::SlideWrap<::Ui::VerticalLayout>>(
-			layout,
-			std::move(mathInner));
-		_d->mathWrap = mathWrap.data();
-		layout->add(std::move(mathWrap));
-		_d->mathWrap->toggle(false, anim::type::instant);
 
-		_d->updateMath = [this](const QString &rawQuery) {
-			if (!_d || !_d->mathWrap) {
-				return;
-			}
-			const auto mathRes = EvaluatePaletteMath(rawQuery);
-			if (mathRes.ok) {
-				_d->mathValue = mathRes.formatted;
-				_d->mathText = Spark::Tr(
-					"= %1 (Click to Copy)",
-					"= %1 (Нажмите, чтобы скопировать)",
-					"= %1 (Klicken zum Kopieren)").arg(mathRes.formatted);
-				_d->mathWrap->toggle(true, anim::type::instant);
+		Settings::AddButtonWithLabel(
+			quickLayout,
+			Spark::TrValue(
+				"⚡ Spark Settings",
+				"⚡ Настройки Spark",
+				"⚡ Spark-Einstellungen"),
+			Spark::TrValue(
+				"privacy, local AI, customization",
+				"приватность, локальный ИИ, оформление",
+				"Datenschutz, lokale KI, Anpassung"),
+			st::defaultSettingsButton
+		)->setClickedCallback([this] {
+			RecordRecentPaletteCommand(QStringLiteral("action:spark_settings"));
+			const auto parentWindow = hasHost(_accountId)
+				? host(_accountId).mainWindow()
+				: nullptr;
+			if (const auto controller = ResolveSessionController(
+					parentWindow ? parentWindow : this)) {
+				closeBox();
+				controller->showSettings(SparkSettingsId());
 			} else {
-				_d->mathValue.clear();
-				_d->mathWrap->toggle(false, anim::type::instant);
+				SparkSettingsBox::Show(parentWindow, _accountId);
+			}
+		});
+
+		Settings::AddButtonWithLabel(
+			quickLayout,
+			Spark::TrValue(
+				"⚡ Plugin Settings",
+				"⚡ Настройки плагинов",
+				"⚡ Plugin-Einstellungen"),
+			Spark::TrValue("Python plugins", "плагины Python", "Python-Plugins"),
+			st::defaultSettingsButton
+		)->setClickedCallback([this] {
+			RecordRecentPaletteCommand(QStringLiteral("action:plugin_manager"));
+			ShowPluginManager(
+				hasHost(_accountId) ? host(_accountId).mainWindow() : nullptr,
+				_accountId);
+		});
+
+		auto ghostStates = _d->lifetime.make_state<
+			std::vector<std::pair<GhostEntry, rpl::variable<QString>*>>
+		>();
+		for (const auto &entry : kGhosts) {
+			const auto labelState = _d->lifetime.make_state<rpl::variable<QString>>(
+				GhostLabel(entry));
+			ghostStates->emplace_back(entry, labelState);
+			const auto button = Settings::AddButtonWithLabel(
+				quickLayout,
+				labelState->value(),
+				Spark::TrValue("toggle", "перекл.", "umschalten"),
+				st::defaultSettingsButton);
+			button->setClickedCallback([this, entry] {
+				auto mask = SparkSettings::ghostSubModes();
+				const bool nextOn = !ghostHas(mask, entry.mode);
+				ghostSet(mask, entry.mode, nextOn);
+				SparkSettings::setGhostSubModes(mask);
+				if (nextOn
+					&& entry.mode == GhostSubMode::OnlineStatus
+					&& _accountId != 0
+					&& hasHost(_accountId)) {
+					host(_accountId).sendAccountUpdateStatus(true);
+				}
+				if (_d && _d->refreshGhostButtons) {
+					_d->refreshGhostButtons();
+				}
+				if (_d) {
+					_d->preserveSelection = _d->selectedIndex;
+					const auto savedHits = _d->lastHits;
+					const auto savedError = _d->lastError;
+					applyHits(savedHits, savedError);
+				}
+				_d->hint = Spark::Tr(
+					"Ghost preference updated.",
+					"Настройка призрака обновлена.",
+					"Geistermodus-Einstellung aktualisiert.");
+			});
+		}
+		_d->refreshGhostButtons = [ghostStates] {
+			for (const auto &[entry, state] : *ghostStates) {
+				if (state) {
+					*state = GhostLabel(entry);
+				}
 			}
 		};
-	}
 
-	Settings::AddButtonWithLabel(
-		layout,
-		Spark::TrValue(
-			"Summarize Chat / Unread",
-			"Пересказать чат / непрочитанное",
-			"Chat / Ungelesene zusammenfassen"),
-		Spark::TrValue("local AI", "локальный ИИ", "lokale KI"),
-		st::defaultSettingsButton
-	)->setClickedCallback([this] {
-		digest();
-	});
-
-	Settings::AddButtonWithLabel(
-		layout,
-		Spark::TrValue(
-			"Spark Settings",
-			"Настройки Spark",
-			"Spark-Einstellungen"),
-		Spark::TrValue(
-			"privacy, local AI, customization",
-			"приватность, локальный ИИ, оформление",
-			"Datenschutz, lokale KI, Anpassung"),
-		st::defaultSettingsButton
-	)->setClickedCallback([this] {
-		const auto parentWindow = hasHost(_accountId)
-			? host(_accountId).mainWindow()
-			: nullptr;
-		if (const auto controller = ResolveSessionController(
-				parentWindow ? parentWindow : this)) {
-			closeBox();
-			controller->showSettings(SparkSettingsId());
-		} else {
-			SparkSettingsBox::Show(parentWindow, _accountId);
-		}
-	});
-
-	Settings::AddButtonWithLabel(
-		layout,
-		Spark::TrValue(
-			"Plugin Settings",
-			"Настройки плагинов",
-			"Plugin-Einstellungen"),
-		Spark::TrValue("Python plugins", "плагины Python", "Python-Plugins"),
-		st::defaultSettingsButton
-	)->setClickedCallback([this] {
-		ShowPluginManager(
-			hasHost(_accountId) ? host(_accountId).mainWindow() : nullptr,
-			_accountId);
-	});
-
-	for (const auto &entry : kGhosts) {
-		const auto labelState = _d->lifetime.make_state<rpl::variable<QString>>(
-			GhostLabel(entry));
-		const auto button = Settings::AddButtonWithLabel(
+		auto staticWrap = object_ptr<::Ui::SlideWrap<::Ui::VerticalLayout>>(
 			layout,
-			labelState->value(),
-			Spark::TrValue("toggle", "перекл.", "umschalten"),
-			st::defaultSettingsButton);
-		button->setClickedCallback([this, entry, labelState] {
-			auto mask = SparkSettings::ghostSubModes();
-			ghostSet(mask, entry.mode, !ghostHas(mask, entry.mode));
-			SparkSettings::setGhostSubModes(mask);
-			*labelState = GhostLabel(entry);
-			_d->hint = Spark::Tr(
-				"Ghost preference updated.",
-				"Настройка призрака обновлена.",
-				"Geistermodus-Einstellung aktualisiert.");
-		});
+			std::move(quickInner));
+		_d->staticQuickWrap = staticWrap.data();
+		layout->add(std::move(staticWrap));
 	}
 
 	::Ui::AddSubsectionTitle(layout, _d->hint.value());
@@ -2028,13 +2780,16 @@ void CommandPaletteBox::prepare() {
 		const auto rowButton = Settings::AddButtonWithLabel(
 			inner.data(),
 			row->text.value(),
-			rpl::single(QString()),
+			row->rightLabel.value(),
 			st::defaultSettingsButton);
 		rowButton->setAllowTextLines(2);
 		rowButton->setClickedCallback([this, i] {
-			const auto &row = _d->rows[static_cast<std::size_t>(i)];
-			if (row->action) {
-				row->action();
+			if (!_d || i < 0 || i >= static_cast<int>(_d->rows.size())) {
+				return;
+			}
+			auto action = _d->rows[static_cast<std::size_t>(i)]->action;
+			if (action) {
+				action();
 			}
 		});
 		row->button = rowButton;
@@ -2070,9 +2825,9 @@ void CommandPaletteBox::prepare() {
 			&& _d->selectedIndex < _d->visibleCount)
 			? _d->selectedIndex
 			: 0;
-		const auto &row = _d->rows[static_cast<std::size_t>(idx)];
-		if (row->action) {
-			row->action();
+		auto action = _d->rows[static_cast<std::size_t>(idx)]->action;
+		if (action) {
+			action();
 			return true;
 		}
 		return false;
@@ -2155,10 +2910,19 @@ void CommandPaletteBox::prepare() {
 	});
 	_d->lifetime.add(input->changes().start([this, input] {
 		Ai::Engine::cancel(_searchRequest);
-		if (_d && _d->updateMath) {
-			_d->updateMath(input->getLastText());
+		const auto text = input->getLastText();
+		const auto trimmed = text.trimmed();
+		const auto parsed = ParsePaletteQuery(trimmed);
+		if (parsed.mode != PaletteFilterMode::All
+			|| trimmed.isEmpty()
+			|| trimmed.startsWith(QLatin1Char('/'))) {
+			_debounce->stop();
+			search(text);
+		} else {
+			_query = trimmed;
+			applyHits({}, {});
+			_debounce->start();
 		}
-		_debounce->start();
 	}, [] {}, [] {}));
 	applyHits({}, {});
 	setInnerWidget(std::move(content));
@@ -2170,160 +2934,341 @@ void CommandPaletteBox::applyHits(
 	if (!_d) {
 		return;
 	}
+	_d->lastHits = hits;
+	_d->lastError = error;
+
+	const auto parsed = ParsePaletteQuery(_query);
+	if (_d->staticQuickWrap) {
+		_d->staticQuickWrap->toggle(_query.isEmpty(), anim::type::instant);
+	}
+
 	struct RowEntry {
 		QString text;
+		QString rightLabel;
 		std::function<void()> action;
 	};
 	std::vector<RowEntry> entries;
 	entries.reserve(_d->rows.size());
 
-	struct ScoredQuickAction {
-		int score = 0;
-		const PaletteQuickAction *entry = nullptr;
-	};
-	std::vector<ScoredQuickAction> matchedQuick;
-	for (const auto &quick : kPaletteQuickActions) {
-		const int score = ScoreQuickAction(quick, _query);
-		if (score >= 0) {
-			matchedQuick.push_back({ score, &quick });
-		}
-	}
-	if (!_query.isEmpty()) {
-		std::stable_sort(
-			matchedQuick.begin(),
-			matchedQuick.end(),
-			[](const auto &a, const auto &b) { return a.score > b.score; });
-	}
-
-	for (const auto &matched : matchedQuick) {
-		const auto &quick = *matched.entry;
-		const auto kind = quick.kind;
-		const auto title = Spark::Tr(quick.en, quick.ru, quick.de);
-		const auto exprSeed = (_query.startsWith(QLatin1Char('='))
-			? _query.mid(1).trimmed()
-			: EvaluatePaletteMath(_query).ok
-			? _query
-			: QString());
-		entries.push_back({
-			.text = Spark::Tr("[Action] %1", "[Действие] %1", "[Aktion] %1")
-				.arg(title),
-			.action = [this, kind, exprSeed] {
-				if (kind == PaletteQuickActionKind::AudioMiniPlayer) {
-					closeBox();
-					ToggleAudioMiniPlayer();
-					return;
-				}
-				const auto parentWindow = hasHost(_accountId)
-					? host(_accountId).mainWindow()
-					: nullptr;
-				const auto controller = ResolveWindowSessionController(
-					this,
-					_accountId);
-				if (kind == PaletteQuickActionKind::ThemeStudio) {
-					closeBox();
-					ShowThemeStudioBox(controller, parentWindow);
-					return;
-				}
-				if (kind == PaletteQuickActionKind::PluginMarketplace) {
-					closeBox();
-					ShowPluginManager(parentWindow, _accountId);
-					return;
-				}
-				if (kind == PaletteQuickActionKind::AiModelHub) {
-					closeBox();
-					ShowAiModelHubBox(controller, parentWindow);
-					return;
-				}
-				if (kind == PaletteQuickActionKind::DeveloperInspectorClipboard) {
-					const auto clip = QGuiApplication::clipboard()->text();
-					closeBox();
-					ShowDeveloperInspectorBox(controller, clip);
-					return;
-				}
-				if (!controller) {
-					showToast(Spark::Tr(
-						"Sign in to an account first.",
-						"Сначала войдите в аккаунт.",
-						"Melde dich zuerst bei einem Konto an."));
-					return;
-				}
-				closeBox();
-				switch (kind) {
-				case PaletteQuickActionKind::UnifiedUnreadInbox:
-					ShowUnifiedUnreadInboxBox(controller);
-					break;
-				case PaletteQuickActionKind::MorningBriefing:
-					ShowMorningBriefingBox(controller);
-					break;
-				case PaletteQuickActionKind::VoiceCircleStudio:
-					MediaStudio::ShowMediaCircleVoiceStudioBox(
-						controller,
-						nullptr);
-					break;
-				case PaletteQuickActionKind::SystemAudioRecorder:
-					MediaStudio::ShowSystemAudioRecorderBox(
-						controller,
-						nullptr);
-					break;
-				case PaletteQuickActionKind::SnoozedChats:
-					ShowSnoozedChatsBox(controller);
-					break;
-				case PaletteQuickActionKind::SnippetsManager:
-					ShowSnippetsManagerBox(controller);
-					break;
-				case PaletteQuickActionKind::Bookmarks:
-					ShowLocalBookmarksBox(controller);
-					break;
-				case PaletteQuickActionKind::SpamAndShadowban:
-					ShowSpamAndShadowbanBox(controller);
-					break;
-				case PaletteQuickActionKind::MathEvaluator:
-					ShowMathEvaluatorBox(controller, exprSeed);
-					break;
-				case PaletteQuickActionKind::DeviceModel:
-					ShowDeviceModelBox(controller);
-					break;
-				case PaletteQuickActionKind::BackupRestore:
-					ShowBackupRestoreBox(controller);
-					break;
-				case PaletteQuickActionKind::RadarFeed:
-					ShowRadarFeedBox(controller);
-					break;
-				case PaletteQuickActionKind::AudioMiniPlayer:
-					ToggleAudioMiniPlayer();
-					break;
-				case PaletteQuickActionKind::AppearanceMaterial:
-					ShowAppearanceMaterialAndMonoBox(controller);
-					break;
-				case PaletteQuickActionKind::TileTwoPanes:
-					TileSparkWindows(controller, 2);
-					break;
-				case PaletteQuickActionKind::TileThreePanes:
-					TileSparkWindows(controller, 3);
-					break;
-				case PaletteQuickActionKind::ThemeStudio:
-				case PaletteQuickActionKind::PluginMarketplace:
-				case PaletteQuickActionKind::AiModelHub:
-				case PaletteQuickActionKind::DeveloperInspectorClipboard:
-					break;
-				}
-			},
-		});
-	}
-	const auto quickCount = static_cast<int>(entries.size());
-
 	const auto sessionController = ResolveWindowSessionController(
 		this,
 		_accountId);
-	auto chatCount = 0;
-	if (sessionController
-		&& !_query.isEmpty()
-		&& !_query.startsWith(QLatin1Char('='))
-		&& !_query.startsWith(QLatin1Char('/'))) {
+	const auto exprSeed = (parsed.mode == PaletteFilterMode::Math)
+		? parsed.body
+		: (EvaluatePaletteMath(_query).ok ? _query : QString());
+
+	const auto makeQuickActionCallback = [this, exprSeed](
+			const PaletteQuickAction &quick) -> std::function<void()> {
+		const auto kind = quick.kind;
+		const auto idStr = QString::fromUtf8(quick.id);
+		return [this, kind, idStr, exprSeed] {
+			RecordRecentPaletteCommand(idStr);
+			if (kind == PaletteQuickActionKind::SummarizeChat) {
+				digest();
+				return;
+			}
+			if (kind == PaletteQuickActionKind::AudioMiniPlayer) {
+				closeBox();
+				ToggleAudioMiniPlayer();
+				return;
+			}
+			const auto parentWindow = hasHost(_accountId)
+				? host(_accountId).mainWindow()
+				: nullptr;
+			const auto controller = ResolveWindowSessionController(
+				this,
+				_accountId);
+			if (kind == PaletteQuickActionKind::SparkSettings) {
+				if (controller) {
+					closeBox();
+					controller->showSettings(SparkSettingsId());
+				} else {
+					SparkSettingsBox::Show(parentWindow, _accountId);
+				}
+				return;
+			}
+			if (kind == PaletteQuickActionKind::PluginManager) {
+				ShowPluginManager(parentWindow, _accountId);
+				return;
+			}
+			if (kind == PaletteQuickActionKind::ThemeStudio) {
+				closeBox();
+				ShowThemeStudioBox(controller, parentWindow);
+				return;
+			}
+			if (kind == PaletteQuickActionKind::PluginMarketplace) {
+				closeBox();
+				ShowPluginMarketplaceBox(controller, parentWindow);
+				return;
+			}
+			if (kind == PaletteQuickActionKind::AiModelHub) {
+				closeBox();
+				ShowAiModelHubBox(controller, parentWindow);
+				return;
+			}
+			if (kind == PaletteQuickActionKind::DeveloperInspectorClipboard) {
+				const auto clip = QGuiApplication::clipboard()->text();
+				closeBox();
+				ShowDeveloperInspectorBox(controller, clip);
+				return;
+			}
+			if (!controller) {
+				showToast(Spark::Tr(
+					"Sign in to an account first.",
+					"Сначала войдите в аккаунт.",
+					"Melde dich zuerst bei einem Konto an."));
+				return;
+			}
+			closeBox();
+			switch (kind) {
+			case PaletteQuickActionKind::UnifiedUnreadInbox:
+				ShowUnifiedUnreadInboxBox(controller);
+				break;
+			case PaletteQuickActionKind::MorningBriefing:
+				ShowMorningBriefingBox(controller);
+				break;
+			case PaletteQuickActionKind::VoiceCircleStudio: {
+				const auto active = controller->activeChatCurrent();
+				const auto topicId = active.topic()
+					? static_cast<qint64>(active.topic()->rootId().bare)
+					: qint64(0);
+				MediaStudio::ShowMediaCircleVoiceStudioBox(
+					controller,
+					active.peer(),
+					topicId);
+				break;
+			}
+			case PaletteQuickActionKind::SystemAudioRecorder: {
+				const auto active = controller->activeChatCurrent();
+				const auto topicId = active.topic()
+					? static_cast<qint64>(active.topic()->rootId().bare)
+					: qint64(0);
+				MediaStudio::ShowSystemAudioRecorderBox(
+					controller,
+					active.peer(),
+					topicId);
+				break;
+			}
+			case PaletteQuickActionKind::SnoozedChats:
+				ShowSnoozedChatsBox(controller);
+				break;
+			case PaletteQuickActionKind::SnippetsManager:
+				ShowSnippetsManagerBox(controller);
+				break;
+			case PaletteQuickActionKind::Bookmarks:
+				ShowLocalBookmarksBox(controller);
+				break;
+			case PaletteQuickActionKind::SpamAndShadowban:
+				ShowSpamAndShadowbanBox(controller);
+				break;
+			case PaletteQuickActionKind::MathEvaluator:
+				ShowMathEvaluatorBox(controller, exprSeed);
+				break;
+			case PaletteQuickActionKind::DeviceModel:
+				ShowDeviceModelBox(controller);
+				break;
+			case PaletteQuickActionKind::BackupRestore:
+				ShowBackupRestoreBox(controller);
+				break;
+			case PaletteQuickActionKind::RadarFeed:
+				ShowRadarFeedBox(controller);
+				break;
+			case PaletteQuickActionKind::AudioMiniPlayer:
+				ToggleAudioMiniPlayer();
+				break;
+			case PaletteQuickActionKind::AppearanceMaterial:
+				ShowAppearanceMaterialAndMonoBox(controller);
+				break;
+			case PaletteQuickActionKind::TileTwoPanes:
+				TileSparkWindows(controller, 2);
+				break;
+			case PaletteQuickActionKind::TileThreePanes:
+				TileSparkWindows(controller, 3);
+				break;
+			case PaletteQuickActionKind::AntiDeleteVault:
+				ShowAntiDeleteVaultBox(controller, nullptr);
+				break;
+			case PaletteQuickActionKind::QuoteCart:
+				ShowQuoteCartBox(controller);
+				break;
+			case PaletteQuickActionKind::FloatingScratchpad:
+				ToggleFloatingScratchpad(controller);
+				break;
+			case PaletteQuickActionKind::StorageXray:
+				ShowStorageXrayBox(controller);
+				break;
+			case PaletteQuickActionKind::LiveDualLang:
+				ShowLiveDualLangPanelBox(controller, nullptr);
+				break;
+			case PaletteQuickActionKind::ScreenRegionOcr:
+				StartScreenRegionOcr(controller);
+				break;
+			case PaletteQuickActionKind::Workspaces:
+				ShowWorkspacesBox(controller);
+				break;
+			case PaletteQuickActionKind::HotkeyRemapper:
+				ShowHotkeyRemapperBox(controller);
+				break;
+			case PaletteQuickActionKind::ChatInsights:
+				ShowChatInsightsBox(controller, nullptr);
+				break;
+			case PaletteQuickActionKind::SoundsAndFocus:
+				ShowSoundsAndFocusBox(controller, nullptr);
+				break;
+			case PaletteQuickActionKind::PluginDevConsole:
+				ShowPluginDevConsoleBox(controller);
+				break;
+			case PaletteQuickActionKind::SetupWizard:
+				ShowSparkSetupWizardBox(controller, true);
+				break;
+			case PaletteQuickActionKind::ThemeStudio:
+			case PaletteQuickActionKind::PluginMarketplace:
+			case PaletteQuickActionKind::AiModelHub:
+			case PaletteQuickActionKind::DeveloperInspectorClipboard:
+			case PaletteQuickActionKind::SummarizeChat:
+			case PaletteQuickActionKind::SparkSettings:
+			case PaletteQuickActionKind::PluginManager:
+				break;
+			}
+		};
+	};
+
+	const auto makeQuickActionRow = [&](
+			const PaletteQuickAction &quick,
+			bool asRecent) -> RowEntry {
+		const auto title = Spark::Tr(quick.en, quick.ru, quick.de);
+		const auto hintText = (quick.hint && *quick.hint != '\0')
+			? QString::fromUtf8(quick.hint)
+			: QString();
+		return {
+			.text = asRecent
+				? Spark::Tr(
+					"🕘 Recent: ⚡ %1",
+					"🕘 Недавнее: ⚡ %1",
+					"🕘 Zuletzt: ⚡ %1").arg(title)
+				: u"⚡ %1"_q.arg(title),
+			.rightLabel = !hintText.isEmpty()
+				? hintText
+				: (asRecent
+					? Spark::Tr("recent", "недавнее", "zuletzt")
+					: Spark::Tr("action", "действие", "Aktion")),
+			.action = makeQuickActionCallback(quick),
+		};
+	};
+
+	const auto makeLiveToggleCallback = [this](
+			const PaletteLiveToggle &toggle) -> std::function<void()> {
+		const auto kind = toggle.kind;
+		const auto idStr = QString::fromUtf8(toggle.id);
+		const auto title = Spark::Tr(toggle.en, toggle.ru, toggle.de);
+		const auto readFn = toggle.read;
+		const auto writeFn = toggle.write;
+		return [this, kind, idStr, title, readFn, writeFn] {
+			RecordRecentPaletteCommand(idStr);
+			const bool nextState = !readFn();
+			const auto accountId = _accountId;
+			const int prevSelected = _d ? _d->selectedIndex : 0;
+			writeFn(nextState, accountId);
+
+			if (kind == PaletteLiveToggleKind::StreamerMode && nextState) {
+				const auto msg = Spark::Tr(
+					"Streamer Cover Mode: %1",
+					"Режим стримера: %1",
+					"Streamer-Abdeckmodus: %1")
+					.arg(LiveToggleStateBadge(true));
+				if (const auto sc = ResolveWindowSessionController(
+						this,
+						accountId)) {
+					sc->showToast(msg);
+				} else if (accountId != 0 && hasHost(accountId)) {
+					host(accountId).showToast(msg);
+				}
+				closeBox();
+				return;
+			}
+
+			if (kind == PaletteLiveToggleKind::WholeAppWallpaper
+				&& nextState
+				&& ThemeStudio::wallpaperPath().trimmed().isEmpty()) {
+				showToast(Spark::Tr(
+					"%1: %2 (pick an image in Theme Studio)",
+					"%1: %2 (выберите изображение в Студии тем)",
+					"%1: %2 (Bild im Design-Studio wählen)")
+					.arg(title, LiveToggleStateBadge(true)));
+			} else {
+				showToast(u"%1: %2"_q.arg(
+					title,
+					LiveToggleStateBadge(nextState)));
+			}
+
+			if (_d && _d->refreshGhostButtons) {
+				_d->refreshGhostButtons();
+			}
+			if (_d) {
+				_d->preserveSelection = _query.isEmpty() ? 0 : prevSelected;
+				const auto savedHits = _d->lastHits;
+				const auto savedError = _d->lastError;
+				applyHits(savedHits, savedError);
+			}
+		};
+	};
+
+	const auto makeLiveToggleRow = [&](
+			const PaletteLiveToggle &toggle,
+			bool asRecent) -> RowEntry {
+		const auto baseTitle = Spark::Tr(toggle.en, toggle.ru, toggle.de);
+		const auto title = (toggle.hotkeyHint && *toggle.hotkeyHint != '\0')
+			? u"%1 (%2)"_q.arg(baseTitle, QString::fromUtf8(toggle.hotkeyHint))
+			: baseTitle;
+		const auto badge = LiveToggleStateBadge(toggle.read());
+		return {
+			.text = asRecent
+				? Spark::Tr(
+					"🕘 Recent: 🔀 %1",
+					"🕘 Недавнее: 🔀 %1",
+					"🕘 Zuletzt: 🔀 %1").arg(title)
+				: u"🔀 %1"_q.arg(title),
+			.rightLabel = badge,
+			.action = makeLiveToggleCallback(toggle),
+		};
+	};
+
+	const auto pushMathResultRow = [&](const MathEvalResult &mathRes) {
+		if (!mathRes.ok || entries.size() >= _d->rows.size()) {
+			return;
+		}
+		const auto formatted = mathRes.formatted;
+		entries.push_back({
+			.text = u"⚡ = %1"_q.arg(formatted),
+			.rightLabel = Spark::Tr(
+				"Enter to copy",
+				"Enter — копировать",
+				"Enter zum Kopieren"),
+			.action = [this, formatted] {
+				QGuiApplication::clipboard()->setText(formatted);
+				showToast(Spark::Tr(
+					"Copied \"%1\" to clipboard.",
+					"Скопировано «%1» в буфер обмена.",
+					"„%1“ in die Zwischenablage kopiert.").arg(formatted));
+			},
+		});
+	};
+
+	const auto appendChatMatches = [&](
+			const QString &chatQuery,
+			int maxResults,
+			bool listAllWhenEmpty) -> int {
+		if (!sessionController) {
+			return 0;
+		}
+		if (chatQuery.isEmpty() && !listAllWhenEmpty) {
+			return 0;
+		}
 		struct MatchedChat {
 			int score = 0;
 			::PeerId peerId;
-			QString label;
+			QString title;
+			QString rightLabel;
 		};
 		std::vector<MatchedChat> chats;
 		const auto list = sessionController->session().data().chatsList()->indexed();
@@ -2333,36 +3278,46 @@ void CommandPaletteBox::applyHits(
 				continue;
 			}
 			const auto peer = history->peer;
-			int score = BestQueryMatchScore(peer->name(), _query);
 			const auto uname = peer->username();
-			if (!uname.isEmpty()) {
-				score = std::max(score, BestQueryMatchScore(u"@"_q + uname, _query));
+			int score = 100;
+			if (!chatQuery.isEmpty()) {
+				score = BestQueryMatchScore(peer->name(), chatQuery);
+				if (!uname.isEmpty()) {
+					score = (std::max)(
+						score,
+						BestQueryMatchScore(uname, chatQuery));
+					score = (std::max)(
+						score,
+						BestQueryMatchScore(u"@"_q + uname, chatQuery));
+				}
 			}
 			if (score >= 0) {
-				const auto title = uname.isEmpty()
-					? peer->name()
-					: u"%1 (@%2)"_q.arg(peer->name(), uname);
 				chats.push_back({
 					score,
 					peer->id,
-					Spark::Tr("[Chat] %1", "[Чат] %1", "[Chat] %1").arg(title),
+					u"💬 %1"_q.arg(peer->name()),
+					uname.isEmpty()
+						? Spark::Tr("chat", "чат", "Chat")
+						: (u"@"_q + uname),
 				});
 			}
 		}
-		std::stable_sort(
-			chats.begin(),
-			chats.end(),
-			[](const auto &a, const auto &b) { return a.score > b.score; });
-		constexpr int kMaxChatResults = 6;
+		if (!chatQuery.isEmpty()) {
+			std::stable_sort(
+				chats.begin(),
+				chats.end(),
+				[](const auto &a, const auto &b) { return a.score > b.score; });
+		}
+		auto added = 0;
 		for (const auto &chat : chats) {
-			if (chatCount >= kMaxChatResults
-				|| entries.size() >= _d->rows.size()) {
+			if (added >= maxResults || entries.size() >= _d->rows.size()) {
 				break;
 			}
-			++chatCount;
+			++added;
 			const auto targetPeerId = chat.peerId;
 			entries.push_back({
-				.text = chat.label,
+				.text = chat.title,
+				.rightLabel = chat.rightLabel,
 				.action = [this, targetPeerId] {
 					if (const auto sc = ResolveWindowSessionController(
 							this,
@@ -2376,126 +3331,533 @@ void CommandPaletteBox::applyHits(
 				},
 			});
 		}
-	}
+		return added;
+	};
 
-	auto hitCount = 0;
-	for (const auto &hit : hits) {
-		if (hit.accountId != _accountId) {
-			continue;
-		}
-		if (entries.size() >= _d->rows.size()) {
-			break;
-		}
-		++hitCount;
-		QString chatTitle;
-		QString senderName;
-		QString dateText;
-		if (sessionController) {
-			const auto tdPeerId = ::PeerId(static_cast<uint64>(hit.peerId));
-			if (const auto peer = sessionController->session().data().peerLoaded(
-					tdPeerId)) {
-				chatTitle = peer->name();
+	const auto appendMessageHits = [&]() -> int {
+		auto added = 0;
+		for (const auto &hit : hits) {
+			if (hit.accountId != _accountId) {
+				continue;
 			}
-			if (const auto item = sessionController->session().data().message(
-					tdPeerId,
-					::MsgId(static_cast<int64>(hit.msgId)))) {
-				senderName = item->from()->name();
-				if (item->date() > 0) {
-					dateText = base::unixtime::parse(item->date()).toString(
-						u"dd.MM HH:mm"_q);
-				}
+			if (entries.size() >= _d->rows.size()) {
+				break;
 			}
-		}
-		if ((senderName.isEmpty() || dateText.isEmpty())
-			&& hasHost(hit.accountId)) {
-			if (const auto snap = host(hit.accountId).liveSnapshot(
-					hit.peerId,
-					hit.msgId)) {
-				if (dateText.isEmpty() && snap->date > 0) {
-					dateText = base::unixtime::parse(snap->date).toString(
-						u"dd.MM HH:mm"_q);
+			++added;
+			QString chatTitle;
+			QString senderName;
+			QString dateText;
+			if (sessionController) {
+				const auto tdPeerId = ::PeerId(static_cast<uint64>(hit.peerId));
+				if (const auto peer = sessionController->session().data().peerLoaded(
+						tdPeerId)) {
+					chatTitle = peer->name();
 				}
-				if (senderName.isEmpty() && snap->senderId != 0 && sessionController) {
-					if (const auto sp = sessionController->session().data().peerLoaded(
-							::PeerId(static_cast<uint64>(snap->senderId)))) {
-						senderName = sp->name();
+				if (const auto item = sessionController->session().data().message(
+						tdPeerId,
+						::MsgId(static_cast<int64>(hit.msgId)))) {
+					senderName = item->from()->name();
+					if (item->date() > 0) {
+						dateText = base::unixtime::parse(item->date()).toString(
+							u"dd.MM HH:mm"_q);
 					}
 				}
 			}
-		}
-		if (chatTitle.isEmpty()) {
-			chatTitle = Spark::Tr("Chat %1", "Чат %1", "Chat %1")
-				.arg(hit.peerId);
-		}
-		QStringList headerParts;
-		headerParts.push_back(u"[%1] %2"_q.arg(
-			hit.source == SearchSource::Semantic
-				? Spark::Tr("AI", "ИИ", "KI")
-				: Spark::Tr("text", "текст", "Text"),
-			chatTitle));
-		if (!senderName.isEmpty()) {
-			headerParts.push_back(senderName);
-		}
-		if (!dateText.isEmpty()) {
-			headerParts.push_back(dateText);
-		}
-		const auto snippet = hit.textPlain.simplified().left(110);
-		entries.push_back({
-			.text = u"%1\n%2"_q.arg(
-				headerParts.join(u" · "_q),
-				snippet),
-			.action = [this, hit] {
-				if (hasHost(hit.accountId)) {
-					closeBox();
-					host(hit.accountId).openMessage(hit.peerId, hit.msgId);
+			if ((senderName.isEmpty() || dateText.isEmpty())
+				&& hasHost(hit.accountId)) {
+				if (const auto snap = host(hit.accountId).liveSnapshot(
+						hit.peerId,
+						hit.msgId)) {
+					if (dateText.isEmpty() && snap->date > 0) {
+						dateText = base::unixtime::parse(
+							static_cast<::TimeId>(snap->date)).toString(
+								u"dd.MM HH:mm"_q);
+					}
+					if (senderName.isEmpty()
+						&& snap->senderId != 0
+						&& sessionController) {
+						if (const auto sp = sessionController->session().data().peerLoaded(
+								::PeerId(static_cast<uint64>(snap->senderId)))) {
+							senderName = sp->name();
+						}
+					}
 				}
-			},
-		});
+			}
+			if (chatTitle.isEmpty()) {
+				chatTitle = Spark::Tr("Chat %1", "Чат %1", "Chat %1")
+					.arg(hit.peerId);
+			}
+			QStringList headerParts;
+			headerParts.push_back(u"%1 %2"_q.arg(
+				hit.source == SearchSource::Semantic
+					? QStringLiteral("🤖")
+					: QStringLiteral("💬"),
+				chatTitle));
+			if (!senderName.isEmpty()) {
+				headerParts.push_back(senderName);
+			}
+			if (!dateText.isEmpty()) {
+				headerParts.push_back(dateText);
+			}
+			const auto snippet = hit.textPlain.simplified().left(110);
+			entries.push_back({
+				.text = u"%1\n%2"_q.arg(
+					headerParts.join(u" · "_q),
+					snippet),
+				.rightLabel = (hit.source == SearchSource::Semantic)
+					? Spark::Tr("AI", "ИИ", "KI")
+					: Spark::Tr("msg", "сообщ.", "Nachr."),
+				.action = [this, hit] {
+					if (hasHost(hit.accountId)) {
+						closeBox();
+						host(hit.accountId).openMessage(hit.peerId, hit.msgId);
+					}
+				},
+			});
+		}
+		return added;
+	};
+
+	const auto appendScoredCommands = [&](
+			const QString &cmdQuery,
+			bool allowSingleChar,
+			const QStringList &skipIds) -> int {
+		struct ScoredCommand {
+			int score = 0;
+			bool isToggle = false;
+			const PaletteQuickAction *action = nullptr;
+			const PaletteLiveToggle *toggle = nullptr;
+		};
+		std::vector<ScoredCommand> matched;
+		for (const auto &toggle : kPaletteLiveToggles) {
+			if (!skipIds.isEmpty()
+				&& skipIds.contains(QString::fromUtf8(toggle.id))) {
+				continue;
+			}
+			const int score = ScoreLiveToggle(toggle, cmdQuery, allowSingleChar);
+			if (score >= 0) {
+				matched.push_back({ score, true, nullptr, &toggle });
+			}
+		}
+		for (const auto &quick : kPaletteQuickActions) {
+			if (!skipIds.isEmpty()
+				&& skipIds.contains(QString::fromUtf8(quick.id))) {
+				continue;
+			}
+			const int score = ScoreQuickAction(quick, cmdQuery, allowSingleChar);
+			if (score >= 0) {
+				matched.push_back({ score, false, &quick, nullptr });
+			}
+		}
+		if (!cmdQuery.isEmpty()) {
+			std::stable_sort(
+				matched.begin(),
+				matched.end(),
+				[](const auto &a, const auto &b) { return a.score > b.score; });
+		}
+		auto added = 0;
+		for (const auto &item : matched) {
+			if (entries.size() >= _d->rows.size()) {
+				break;
+			}
+			if (item.isToggle && item.toggle) {
+				entries.push_back(makeLiveToggleRow(*item.toggle, false));
+				++added;
+			} else if (item.action) {
+				entries.push_back(makeQuickActionRow(*item.action, false));
+				++added;
+			}
+		}
+		return added;
+	};
+
+	switch (parsed.mode) {
+	case PaletteFilterMode::Math: {
+		const auto mathRes = EvaluatePaletteMath(_query);
+		if (mathRes.ok) {
+			pushMathResultRow(mathRes);
+		}
+		if (const auto *mathAction = FindQuickActionById(
+				QStringLiteral("action:math_evaluator"))) {
+			if (entries.size() < _d->rows.size()) {
+				entries.push_back(makeQuickActionRow(*mathAction, false));
+			}
+		}
+		if (parsed.body.isEmpty()) {
+			_d->hint = Spark::Tr(
+				"Type a math expression after = (e.g. = 2^10, = sqrt(144), = 0xff)",
+				"Введите выражение после = (напр. = 2^10, = sqrt(144), = 0xff)",
+				"Ausdruck nach = eingeben (z. B. = 2^10, = sqrt(144), = 0xff)");
+		} else if (mathRes.ok) {
+			_d->hint = Spark::Tr(
+				"Math result — press Enter or click to copy.",
+				"Результат вычисления — нажмите Enter или кликните, чтобы скопировать.",
+				"Mathe-Ergebnis — Enter drücken oder klicken zum Kopieren.");
+		} else {
+			_d->hint = mathRes.error.isEmpty()
+				? Spark::Tr(
+					"Invalid math expression.",
+					"Некорректное математическое выражение.",
+					"Ungültiger mathematischer Ausdruck.")
+				: mathRes.error;
+		}
+		break;
 	}
 
-	if (_query.isEmpty()) {
-		_d->hint = Spark::Tr(
-			"Quick actions (type to search chats/messages or = for math)",
-			"Быстрые действия (поиск чатов/сообщений или = для расчётов)",
-			"Schnellaktionen (Chats/Nachrichten suchen oder = für Mathe)");
-	} else if (_query.startsWith(QLatin1Char('='))) {
-		const auto expr = _query.mid(1).trimmed();
-		if (expr.isEmpty()) {
+	case PaletteFilterMode::AskAi: {
+		const auto question = parsed.body;
+		const auto openFullAskDialog = [this] {
+			const auto controller = ResolveWindowSessionController(
+				this,
+				_accountId);
+			if (!controller) {
+				showToast(Spark::Tr(
+					"Sign in to an account first.",
+					"Сначала войдите в аккаунт.",
+					"Melde dich zuerst bei einem Konto an."));
+				return;
+			}
+			const auto accountId = _accountId;
+			const auto active = controller->activeChatCurrent();
+			const auto peerId = active.peer()
+				? static_cast<PeerId>(active.peer()->id.value)
+				: PeerId(0);
+			const auto topicId = active.topic()
+				? static_cast<TopicRootId>(active.topic()->rootId().bare)
+				: kNoTopic;
+			closeBox();
+			ShowAskSparkAiBox(
+				controller,
+				[accountId]() -> QString {
+					return hasHost(accountId)
+						? host(accountId).composerText()
+						: QString();
+				},
+				[accountId](QString updated) {
+					if (hasHost(accountId)) {
+						host(accountId).setComposerText(std::move(updated));
+					}
+				},
+				peerId,
+				topicId);
+		};
+
+		if (!question.isEmpty()) {
+			const auto compact = question.simplified();
+			const auto preview = (compact.size() > 80)
+				? (compact.left(80) + QStringLiteral("…"))
+				: compact;
+			entries.push_back({
+				.text = Spark::Tr(
+					"🤖 Ask Spark AI: \"%1\"",
+					"🤖 Спросить Spark AI: «%1»",
+					"🤖 Spark AI fragen: „%1“").arg(preview),
+				.rightLabel = Spark::Tr(
+					"local AI · Enter",
+					"локальный ИИ · Enter",
+					"lokale KI · Enter"),
+				.action = [this, question] {
+					const auto parentWindow = hasHost(_accountId)
+						? host(_accountId).mainWindow()
+						: nullptr;
+					const auto controller = ResolveWindowSessionController(
+						this,
+						_accountId);
+					const auto accountId = _accountId;
+					closeBox();
+					ShowSparkStreamingBox(
+						controller,
+						parentWindow,
+						Spark::Tr(
+							"Ask Spark AI",
+							"Спросить Spark AI",
+							"Spark AI fragen"),
+						Spark::Tr(
+							"Generating local Spark AI answer...",
+							"Генерация локального ответа Spark AI...",
+							"Lokale Spark-AI-Antwort wird generiert..."),
+						[accountId, question](Ai::TextDone done, Ai::TokenDone token) {
+							return Ai::Engine::instance().requestPrompt(
+								accountId,
+								u"You are Spark AI, a concise, helpful on-device assistant inside Telegram Desktop. Answer directly and clearly in the user's language without filler."_q,
+								question,
+								std::move(done),
+								std::move(token));
+						});
+				},
+			});
+			if (entries.size() < _d->rows.size()) {
+				entries.push_back({
+					.text = Spark::Tr(
+						"🤖 Open Full Ask Spark AI Dialog...",
+						"🤖 Открыть диалог «Спросить Spark AI»...",
+						"🤖 Vollständigen Spark-AI-Dialog öffnen..."),
+					.rightLabel = Spark::Tr("dialog", "диалог", "Dialog"),
+					.action = openFullAskDialog,
+				});
+			}
 			_d->hint = Spark::Tr(
-				"Type a math expression after =",
-				"Введите математическое выражение после =",
-				"Gib einen mathematischen Ausdruck nach = ein");
+				"🤖 Press Enter to stream local Spark AI answer.",
+				"🤖 Нажмите Enter, чтобы получить ответ от локального Spark AI.",
+				"🤖 Enter drücken, um die lokale Spark-AI-Antwort zu streamen.");
 		} else {
-			const auto mathRes = PowerTools::evaluateMathExpression(expr);
-			_d->hint = mathRes.ok
-				? Spark::Tr(
-					"Math evaluation",
-					"Вычисление выражения",
-					"Mathematische Auswertung")
-				: (mathRes.error.isEmpty()
-					? Spark::Tr(
-						"Invalid math expression",
-						"Некорректное выражение",
-						"Ungültiger mathematischer Ausdruck")
-					: mathRes.error);
+			entries.push_back({
+				.text = Spark::Tr(
+					"🤖 Ask Spark AI...",
+					"🤖 Спросить Spark AI...",
+					"🤖 Spark AI fragen..."),
+				.rightLabel = Spark::Tr("local AI", "локальный ИИ", "lokale KI"),
+				.action = openFullAskDialog,
+			});
+			_d->hint = Spark::Tr(
+				"🤖 Type a question after ? to ask Spark Local AI directly.",
+				"🤖 Введите вопрос после ?, чтобы спросить локальный Spark AI.",
+				"🤖 Frage nach ? eingeben, um Spark Lokale KI direkt zu fragen.");
 		}
-	} else if (!error.isEmpty() && quickCount == 0 && chatCount == 0) {
-		_d->hint = error;
-	} else {
-		_d->hint = Spark::Tr(
-			"%1 local result(s).",
-			"Локальных результатов: %1.",
-			"%1 lokale(s) Ergebnis(se).").arg(quickCount + chatCount + hitCount);
+		break;
+	}
+
+	case PaletteFilterMode::Bookmarks: {
+		PowerTools::ensureLoaded();
+		const auto allBookmarks = PowerTools::bookmarks(_accountId);
+		struct ScoredBookmark {
+			int score = 0;
+			BookmarkEntry entry;
+		};
+		std::vector<ScoredBookmark> matchedBookmarks;
+		matchedBookmarks.reserve(allBookmarks.size());
+		for (const auto &bm : allBookmarks) {
+			int score = 100;
+			if (!parsed.body.isEmpty()) {
+				score = BestQueryMatchScore(bm.textPreview, parsed.body);
+				if (!bm.peerName.isEmpty()) {
+					score = (std::max)(
+						score,
+						BestQueryMatchScore(bm.peerName, parsed.body));
+				}
+				if (!bm.senderName.isEmpty()) {
+					score = (std::max)(
+						score,
+						BestQueryMatchScore(bm.senderName, parsed.body));
+				}
+			}
+			if (score >= 0) {
+				matchedBookmarks.push_back({ score, bm });
+			}
+		}
+		if (!parsed.body.isEmpty()) {
+			std::stable_sort(
+				matchedBookmarks.begin(),
+				matchedBookmarks.end(),
+				[](const auto &a, const auto &b) { return a.score > b.score; });
+		}
+		auto bmCount = 0;
+		for (const auto &item : matchedBookmarks) {
+			if (entries.size() >= _d->rows.size()) {
+				break;
+			}
+			const auto &bm = item.entry;
+			QString peerTitle = bm.peerName;
+			if (peerTitle.isEmpty() && sessionController) {
+				if (const auto peer = sessionController->session().data().peerLoaded(
+						::PeerId(static_cast<uint64>(bm.peerId)))) {
+					peerTitle = peer->name();
+				}
+			}
+			if (peerTitle.isEmpty()) {
+				peerTitle = Spark::Tr("Chat %1", "Чат %1", "Chat %1")
+					.arg(bm.peerId);
+			}
+			QStringList headerParts;
+			headerParts.push_back(u"★ %1"_q.arg(peerTitle));
+			if (!bm.senderName.isEmpty() && bm.senderName != peerTitle) {
+				headerParts.push_back(bm.senderName);
+			}
+			const auto dateLabel = (bm.msgDate > 0)
+				? base::unixtime::parse(static_cast<::TimeId>(bm.msgDate))
+					.toString(u"dd.MM HH:mm"_q)
+				: Spark::Tr("bookmark", "закладка", "Lesezeichen");
+			const auto preview = bm.textPreview.simplified().left(110);
+			const auto targetAccountId = _accountId;
+			const auto targetPeerId = bm.peerId;
+			const auto targetMsgId = bm.msgId;
+			entries.push_back({
+				.text = u"%1\n%2"_q.arg(
+					headerParts.join(u" · "_q),
+					preview.isEmpty()
+						? Spark::Tr("[Message]", "[Сообщение]", "[Nachricht]")
+						: preview),
+				.rightLabel = dateLabel,
+				.action = [this, targetAccountId, targetPeerId, targetMsgId] {
+					if (const auto sc = ResolveWindowSessionController(
+							this,
+							targetAccountId)) {
+						const auto tdPeerId = ::PeerId(
+							static_cast<uint64>(targetPeerId));
+						if (const auto peer = sc->session().data().peerLoaded(
+								tdPeerId)) {
+							closeBox();
+							sc->showPeerHistory(
+								peer,
+								::Window::SectionShow::Way::Forward,
+								::MsgId(static_cast<int64>(targetMsgId)));
+							return;
+						}
+					}
+					if (hasHost(targetAccountId)) {
+						closeBox();
+						host(targetAccountId).openMessage(
+							targetPeerId,
+							targetMsgId);
+					} else {
+						showToast(Spark::Tr(
+							"Chat is not loaded in this session yet.",
+							"Чат ещё не загружен в этой сессии.",
+							"Chat ist in dieser Sitzung noch nicht geladen."));
+					}
+				},
+			});
+			++bmCount;
+		}
+		if (allBookmarks.empty()) {
+			_d->hint = Spark::Tr(
+				"★ No local bookmarks saved for this account.",
+				"★ Для этого аккаунта нет локальных закладок.",
+				"★ Keine lokalen Lesezeichen für dieses Konto gespeichert.");
+		} else if (bmCount == 0) {
+			_d->hint = Spark::Tr(
+				"★ No bookmarks match your filter.",
+				"★ Нет закладок, подходящих под фильтр.",
+				"★ Keine Lesezeichen entsprechen deinem Filter.");
+		} else {
+			_d->hint = Spark::Tr(
+				"★ %1 local bookmark(s) — click or press Enter to jump.",
+				"★ Локальных закладок: %1 — нажмите Enter для перехода.",
+				"★ %1 lokale(s) Lesezeichen — Enter zum Springen.").arg(bmCount);
+		}
+		break;
+	}
+
+	case PaletteFilterMode::Chats: {
+		const int chatCount = appendChatMatches(
+			parsed.body,
+			24,
+			true);
+		if (!sessionController) {
+			_d->hint = Spark::Tr(
+				"Sign in to an account to search chats.",
+				"Войдите в аккаунт для поиска чатов.",
+				"Melde dich an, um Chats zu durchsuchen.");
+		} else if (chatCount == 0) {
+			_d->hint = Spark::Tr(
+				"💬 No matching chats found.",
+				"💬 Подходящие чаты не найдены.",
+				"💬 Keine passenden Chats gefunden.");
+		} else {
+			_d->hint = Spark::Tr(
+				"💬 %1 chat(s).",
+				"💬 Найдено чатов: %1.",
+				"💬 %1 Chat(s).").arg(chatCount);
+		}
+		break;
+	}
+
+	case PaletteFilterMode::Actions: {
+		const int cmdCount = appendScoredCommands(parsed.body, true, {});
+		if (parsed.body.isEmpty()) {
+			_d->hint = Spark::Tr(
+				"⚡ %1 Spark actions & live toggles.",
+				"⚡ Действий и переключателей Spark: %1.",
+				"⚡ %1 Spark-Aktionen & Live-Schalter.").arg(cmdCount);
+		} else if (cmdCount == 0) {
+			_d->hint = Spark::Tr(
+				"⚡ No matching Spark actions or toggles.",
+				"⚡ Подходящие действия или переключатели не найдены.",
+				"⚡ Keine passenden Spark-Aktionen oder Schalter.");
+		} else {
+			_d->hint = Spark::Tr(
+				"⚡ %1 matching action(s) & toggle(s).",
+				"⚡ Найдено действий и переключателей: %1.",
+				"⚡ %1 passende Aktion(en) & Schalter.").arg(cmdCount);
+		}
+		break;
+	}
+
+	case PaletteFilterMode::All: {
+		if (_query.isEmpty()) {
+			const int citationCount = !hits.isEmpty() ? appendMessageHits() : 0;
+
+			QStringList recentShownIds;
+			for (const auto &recentId : RecentPaletteCommands()) {
+				if (entries.size() >= _d->rows.size()) {
+					break;
+				}
+				if (const auto *toggle = FindLiveToggleById(recentId)) {
+					entries.push_back(makeLiveToggleRow(*toggle, true));
+					recentShownIds.push_back(recentId);
+				} else if (const auto *action = FindQuickActionById(recentId)) {
+					entries.push_back(makeQuickActionRow(*action, true));
+					recentShownIds.push_back(recentId);
+				}
+			}
+
+			appendScoredCommands(QString(), false, recentShownIds);
+
+			if (citationCount > 0) {
+				_d->hint = Spark::Tr(
+					"Summary citations (%1) & quick commands",
+					"Цитаты сводки (%1) и быстрые команды",
+					"Zusammenfassungszitate (%1) & Schnellbefehle")
+					.arg(citationCount);
+			} else {
+				_d->hint = Spark::Tr(
+					"Prefixes: > actions · @ chats · # bookmarks · = math · ? AI",
+					"Префиксы: > действия · @ чаты · # закладки · = расчёт · ? ИИ",
+					"Präfixe: > Aktionen · @ Chats · # Lesezeichen · = Mathe · ? KI");
+			}
+		} else {
+			const auto autoMath = EvaluatePaletteMath(_query);
+			if (autoMath.ok) {
+				pushMathResultRow(autoMath);
+			}
+			const int cmdCount = appendScoredCommands(parsed.body, false, {});
+			const int chatCount = !_query.startsWith(QLatin1Char('/'))
+				? appendChatMatches(parsed.body, 6, false)
+				: 0;
+			const int hitCount = appendMessageHits();
+			const int total = static_cast<int>(entries.size());
+
+			if (!error.isEmpty() && cmdCount == 0 && chatCount == 0 && hitCount == 0) {
+				_d->hint = error;
+			} else {
+				_d->hint = Spark::Tr(
+					"%1 local result(s).",
+					"Локальных результатов: %1.",
+					"%1 lokale(s) Ergebnis(se).").arg(total);
+			}
+		}
+		break;
+	}
 	}
 
 	_d->visibleCount = static_cast<int>(
 		(std::min)(entries.size(), _d->rows.size()));
-	_d->selectedIndex = (_d->visibleCount > 0) ? 0 : -1;
+	if (_d->preserveSelection >= 0 && _d->visibleCount > 0) {
+		_d->selectedIndex = std::clamp(
+			_d->preserveSelection,
+			0,
+			_d->visibleCount - 1);
+	} else {
+		_d->selectedIndex = (_d->visibleCount > 0) ? 0 : -1;
+	}
+	_d->preserveSelection = -1;
 
 	for (auto i = 0; i < static_cast<int>(_d->rows.size()); ++i) {
 		auto &row = _d->rows[static_cast<std::size_t>(i)];
 		if (i < static_cast<int>(entries.size())) {
 			row->text = std::move(entries[static_cast<std::size_t>(i)].text);
+			row->rightLabel = std::move(
+				entries[static_cast<std::size_t>(i)].rightLabel);
 			row->action = std::move(entries[static_cast<std::size_t>(i)].action);
 			row->wrap->toggle(true, anim::type::instant);
 		} else {

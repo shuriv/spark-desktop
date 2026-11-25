@@ -93,11 +93,18 @@ public:
 	void unloadPlugin(const QString &id);
 	void unloadAll();
 	[[nodiscard]] QVector<PluginMeta> loadedPlugins() const;
+	[[nodiscard]] QVector<PluginMeta> loadedPlugins(AccountId accountId) const;
+	[[nodiscard]] bool isPluginLoaded(AccountId accountId, const QString &pluginId) const;
 	void dispatchAppEvent(int appEvent);
 	void requestStart(std::function<void(bool)> done = {});
 	void requestDiscover(std::function<void(QVector<PluginMeta>)> done);
 	void requestLoad(PluginMeta meta, AccountId accountId, std::function<void(bool)> done);
 	void requestUnload(QString id, AccountId accountId, std::function<void(bool)> done = {});
+	void requestReload(PluginMeta meta, AccountId accountId, std::function<void(bool)> done = {});
+	[[nodiscard]] bool uninstallPlugin(
+		const QString &filePath,
+		const QString &pluginId,
+		QString *errorOut = nullptr);
 	void notifyMessage(const MessageSnapshot &snapshot);
 	void accountAttached(AccountId accountId);
 	void accountDetached(AccountId accountId);
@@ -153,6 +160,7 @@ public:
 	// Bounded per-plugin ring buffer of console lines.
 	[[nodiscard]] QString consoleLog(const QString &pluginId) const;
 	void appendLog(const QString &pluginId, const QString &line) const;
+	void clearConsoleLog(const QString &pluginId);
 
 private:
 	PythonEngine();

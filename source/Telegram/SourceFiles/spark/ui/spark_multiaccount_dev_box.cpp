@@ -9,8 +9,10 @@
 #include "spark/spark_i18n.h"
 #include "spark/spark_settings.h"
 #include "spark/ui/command_palette_box.h"
+#include "spark/ui/plugin_settings_box.h"
 #include "spark/ui/revisions_box.h"
 #include "spark/ui/spark_power_boxes.h"
+#include "spark/ui/spark_v3_vault_cart.h"
 
 #include "api/api_common.h"
 #include "api/api_sending.h"
@@ -23,6 +25,7 @@
 #include "data/data_chat.h"
 #include "data/data_document.h"
 #include "data/data_document_media.h"
+#include "data/data_file_click_handler.h"
 #include "data/data_media_types.h"
 #include "data/data_peer.h"
 #include "data/data_photo.h"
@@ -1459,7 +1462,52 @@ void AddUnifiedSparkContextActions(
 		return;
 	}
 
-	// 3. Message Shot (top-level for quick capture)
+	// 3. Install Spark Plugin (top-level for .plugin / .elyx / .eaf attachments)
+	if (const auto media = item->media()) {
+		if (const auto doc = media->document();
+			doc && Spark::Ui::IsSupportedPluginFilePath(doc->filename())) {
+			menu->addAction(
+				Spark::Tr(
+					"Install Spark Plugin...",
+					"Установить плагин Spark...",
+					"Spark-Plugin installieren..."),
+				[controllerWeak, itemId, doc] {
+					const auto strong = controllerWeak.get();
+					if (!strong || SparkSettings::streamerMode()) {
+						return;
+					}
+					doc->saveFromDataSilent();
+					const auto path = doc->filepath(true);
+					if (!path.isEmpty() && QFileInfo::exists(path)) {
+						Spark::Ui::InstallPluginFromLocalFile(strong, nullptr, path);
+						return;
+					}
+					strong->showToast(Spark::Tr(
+						"Downloading plugin...",
+						"Загрузка плагина...",
+						"Plugin wird heruntergeladen..."));
+					auto waitLifetime = std::make_shared<rpl::lifetime>();
+					strong->session().downloaderTaskFinished(
+					) | rpl::on_next([doc, controllerWeak, waitLifetime] {
+						const auto s = controllerWeak.get();
+						if (!s) {
+							waitLifetime->destroy();
+							return;
+						}
+						doc->saveFromDataSilent();
+						const auto ready = doc->filepath(true);
+						if (!ready.isEmpty() && QFileInfo::exists(ready)) {
+							waitLifetime->destroy();
+							Spark::Ui::InstallPluginFromLocalFile(s, nullptr, ready);
+						}
+					}, *waitLifetime);
+					DocumentSaveClickHandler::Save(itemId, doc);
+				},
+				&st::menuIconCustomize);
+		}
+	}
+
+	// 3b. Message Shot (top-level for quick capture)
 	if (item->isRegular()) {
 		menu->addAction(
 			Spark::Tr(
@@ -1540,7 +1588,22 @@ void AddUnifiedSparkContextActions(
 		},
 		bookmarked ? &st::menuIconUnfave : &st::menuIconFave);
 
-	// 4b. Remind Me...
+	// 4b. Add to Multi-Chat Quote Cart
+	sparkTools->addAction(
+		Spark::Tr(
+			"Add to Quote Cart",
+			"Добавить в корзину цитат",
+			"In Zitat-Warenkorb legen"),
+		[controllerWeak, itemId] {
+			if (const auto strong = controllerWeak.get()) {
+				if (const auto live = strong->session().data().message(itemId)) {
+					AddMessageToQuoteCart(strong, live);
+				}
+			}
+		},
+		&st::menuIconCopy);
+
+	// 4c. Remind Me...
 	sparkTools->addAction(
 		Spark::Tr("Remind Me...", "Напомнить...", "Erinnerung..."),
 		[controllerWeak, itemId] {

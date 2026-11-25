@@ -48,6 +48,9 @@ set(SPARK_CORE_HEADERS
   ${SPARK_SOURCE_ROOT}/spark/ui/spark_power_boxes.h
   ${SPARK_SOURCE_ROOT}/spark/ui/spark_settings_box.h
   ${SPARK_SOURCE_ROOT}/spark/ui/spark_theme_studio.h
+  ${SPARK_SOURCE_ROOT}/spark/ui/spark_v3_storage_insights.h
+  ${SPARK_SOURCE_ROOT}/spark/ui/spark_v3_vault_cart.h
+  ${SPARK_SOURCE_ROOT}/spark/ui/spark_v3_workspaces_dev.h
   ${SPARK_SOURCE_ROOT}/spark/ui/plugin_settings_box.h
 )
 
@@ -84,6 +87,9 @@ set(SPARK_CORE_SOURCES
   ${SPARK_SOURCE_ROOT}/spark/ui/spark_power_boxes.cpp
   ${SPARK_SOURCE_ROOT}/spark/ui/spark_settings_box.cpp
   ${SPARK_SOURCE_ROOT}/spark/ui/spark_theme_studio.cpp
+  ${SPARK_SOURCE_ROOT}/spark/ui/spark_v3_storage_insights.cpp
+  ${SPARK_SOURCE_ROOT}/spark/ui/spark_v3_vault_cart.cpp
+  ${SPARK_SOURCE_ROOT}/spark/ui/spark_v3_workspaces_dev.cpp
   ${SPARK_SOURCE_ROOT}/spark/ui/plugin_settings_box.cpp
 )
 

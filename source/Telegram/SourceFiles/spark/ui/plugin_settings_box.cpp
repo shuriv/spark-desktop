@@ -119,11 +119,15 @@ void ShowBoxLayer(QWidget *parent, object_ptr<::Ui::BoxContent> box) {
 	return Spark::Tr("Unknown", "Неизвестно", "Unbekannt");
 }
 
-[[nodiscard]] bool IsPluginLoaded(const QString &pluginId) {
-	const auto loaded = Plugins::PythonEngine::instance().loadedPlugins();
-	return std::any_of(loaded.begin(), loaded.end(), [&](const PluginMeta &m) {
-		return m.id == pluginId;
-	});
+[[nodiscard]] bool IsPluginLoaded(
+		const QString &pluginId,
+		AccountId accountId) {
+	if (accountId != 0) {
+		return Plugins::PythonEngine::instance().isPluginLoaded(
+			accountId,
+			pluginId);
+	}
+	return false;
 }
 
 [[nodiscard]] Window::SessionController *ResolveSessionController(
@@ -336,7 +340,151 @@ constexpr MarketplaceCategoryDef kMarketplaceCategories[] = {
 	if (!IsSupportedPluginExtension(name) && !name.toLower().endsWith(u".py"_q)) {
 		name += u".plugin"_q;
 	}
+	if (QFileInfo(name).completeBaseName().trimmed().isEmpty()) {
+		name = u"plugin_%1%2"_q.arg(msgId).arg(PluginExtensionBadge(name));
+	}
 	return name;
+}
+
+[[nodiscard]] QString ExtractVersionToken(const QString &raw) {
+	const auto text = raw.trimmed();
+	if (text.isEmpty()) {
+		return QString();
+	}
+	static const auto kVersionRe = QRegularExpression(
+		u"(?:^|[^A-Za-z0-9])v?(\\d+(?:\\.\\d+)+(?:[-._+][A-Za-z0-9.-]+)?)"_q,
+		QRegularExpression::CaseInsensitiveOption);
+	QString token;
+	if (const auto m = kVersionRe.match(text); m.hasMatch()) {
+		token = m.captured(1);
+	} else {
+		static const auto kSingleVerRe = QRegularExpression(
+			u"^v?(\\d+(?:[-._][A-Za-z0-9.-]+)?)$"_q,
+			QRegularExpression::CaseInsensitiveOption);
+		if (const auto m2 = kSingleVerRe.match(text); m2.hasMatch()) {
+			token = m2.captured(1);
+		}
+	}
+	while (!token.isEmpty()
+		&& (token.endsWith(u'.') || token.endsWith(u'-') || token.endsWith(u'_'))) {
+		token.chop(1);
+	}
+	return token;
+}
+
+// Returns -1 if installed < remote, 0 if equal, +1 if installed > remote.
+[[nodiscard]] int ComparePluginVersions(
+		const QString &installed,
+		const QString &remote) {
+	struct ParsedVersion {
+		std::vector<int> core;
+		QString prerelease;
+	};
+	const auto parse = [](QString raw) -> ParsedVersion {
+		ParsedVersion out;
+		raw = raw.trimmed();
+		static const auto kLeading = QRegularExpression(
+			u"^(?:>=|<=|==|~=|!=|>|<|=|\\s|v|V)+"_q);
+		raw.remove(kLeading);
+		if (const auto plus = raw.indexOf(u'+'); plus >= 0) {
+			raw = raw.left(plus);
+		}
+		QString corePart = raw;
+		if (const auto dash = raw.indexOf(u'-'); dash >= 0) {
+			corePart = raw.left(dash);
+			out.prerelease = raw.mid(dash + 1).trimmed();
+		}
+		static const auto kSep = QRegularExpression(u"[._]"_q);
+		const auto tokens = corePart.split(kSep, Qt::SkipEmptyParts);
+		for (const auto &tok : tokens) {
+			QString digits;
+			int i = 0;
+			for (; i < tok.size() && tok[i].isDigit(); ++i) {
+				digits.append(tok[i]);
+			}
+			bool ok = false;
+			const int num = digits.isEmpty() ? 0 : digits.toInt(&ok);
+			out.core.push_back(ok ? num : 0);
+			if (i < tok.size() && out.prerelease.isEmpty()) {
+				out.prerelease = tok.mid(i).trimmed();
+			}
+		}
+		return out;
+	};
+
+	auto left = parse(installed);
+	auto right = parse(remote);
+	const auto count = std::max(left.core.size(), right.core.size());
+	left.core.resize(count, 0);
+	right.core.resize(count, 0);
+	for (std::size_t i = 0; i < count; ++i) {
+		if (left.core[i] < right.core[i]) {
+			return -1;
+		}
+		if (left.core[i] > right.core[i]) {
+			return 1;
+		}
+	}
+	if (left.prerelease.isEmpty() && right.prerelease.isEmpty()) {
+		return 0;
+	}
+	if (left.prerelease.isEmpty()) {
+		return 1;
+	}
+	if (right.prerelease.isEmpty()) {
+		return -1;
+	}
+	static const auto kPreSep = QRegularExpression(u"[.\\-_]"_q);
+	const auto lParts = left.prerelease.split(kPreSep, Qt::SkipEmptyParts);
+	const auto rParts = right.prerelease.split(kPreSep, Qt::SkipEmptyParts);
+	const auto preCount = std::min(lParts.size(), rParts.size());
+	for (qsizetype i = 0; i < preCount; ++i) {
+		bool lOk = false;
+		bool rOk = false;
+		const auto lNum = lParts[i].toInt(&lOk);
+		const auto rNum = rParts[i].toInt(&rOk);
+		if (lOk && rOk) {
+			if (lNum < rNum) {
+				return -1;
+			}
+			if (lNum > rNum) {
+				return 1;
+			}
+		} else {
+			const auto cmp = QString::compare(
+				lParts[i],
+				rParts[i],
+				Qt::CaseInsensitive);
+			if (cmp < 0) {
+				return -1;
+			}
+			if (cmp > 0) {
+				return 1;
+			}
+		}
+	}
+	if (lParts.size() < rParts.size()) {
+		return -1;
+	}
+	if (lParts.size() > rParts.size()) {
+		return 1;
+	}
+	return 0;
+}
+
+[[nodiscard]] QString NormalizePluginStem(const QString &filename) {
+	return QFileInfo(filename.trimmed()).completeBaseName().trimmed().toLower();
+}
+
+[[nodiscard]] QString StripVersionSuffixFromStem(QString stem) {
+	static const auto kTrailingVer = QRegularExpression(
+		u"[-_\\s]*v?\\d+(?:\\.\\d+)+(?:[-._][A-Za-z0-9]+)?$"_q,
+		QRegularExpression::CaseInsensitiveOption);
+	stem.remove(kTrailingVer);
+	while (!stem.isEmpty() && (stem.endsWith(u'_') || stem.endsWith(u'-') || stem.endsWith(u' '))) {
+		stem.chop(1);
+	}
+	return stem.trimmed().toLower();
 }
 
 [[nodiscard]] QString FormatFileSizeText(int64 bytes) {
@@ -519,6 +667,8 @@ struct MarketplacePluginEntry {
 	QString extension;
 	QString sizeText;
 	int64 sizeBytes = 0;
+	QString version;
+	QString pluginId;
 	QString titleEn;
 	QString titleRu;
 	QString authorEn;
@@ -566,6 +716,56 @@ struct MarketplacePluginEntry {
 		return rawText;
 	}
 };
+
+[[nodiscard]] const PluginMeta *FindInstalledPluginMatch(
+		const MarketplacePluginEntry &entry,
+		const QString &safeName,
+		const QVector<PluginMeta> &installed) {
+	const auto entryId = entry.pluginId.trimmed();
+	const auto entryStem = NormalizePluginStem(safeName);
+	const auto strippedEntryStem = StripVersionSuffixFromStem(entryStem);
+
+	if (!entryId.isEmpty()) {
+		for (const auto &meta : installed) {
+			if (!meta.id.isEmpty()
+				&& meta.id.compare(entryId, Qt::CaseInsensitive) == 0) {
+				return &meta;
+			}
+		}
+	}
+	for (const auto &meta : installed) {
+		if (QFileInfo(meta.filePath).fileName().compare(
+				safeName, Qt::CaseInsensitive) == 0) {
+			return &meta;
+		}
+	}
+	if (!entryStem.isEmpty()) {
+		for (const auto &meta : installed) {
+			if (!meta.id.isEmpty()
+				&& meta.id.compare(entryStem, Qt::CaseInsensitive) == 0) {
+				return &meta;
+			}
+			const auto metaStem = NormalizePluginStem(meta.filePath);
+			if (!metaStem.isEmpty() && metaStem == entryStem) {
+				return &meta;
+			}
+		}
+	}
+	if (strippedEntryStem.size() >= 3) {
+		for (const auto &meta : installed) {
+			if (!meta.id.isEmpty()
+				&& meta.id.compare(strippedEntryStem, Qt::CaseInsensitive) == 0) {
+				return &meta;
+			}
+			const auto metaStripped = StripVersionSuffixFromStem(
+				NormalizePluginStem(meta.filePath));
+			if (!metaStripped.isEmpty() && metaStripped == strippedEntryStem) {
+				return &meta;
+			}
+		}
+	}
+	return nullptr;
+}
 
 void ParseBilingualMarketplaceText(
 		const QString &plainText,
@@ -701,7 +901,19 @@ void ParseBilingualMarketplaceText(
 			for (const auto &tok : val.split(QRegularExpression(u"[,;/\\s]+"_q), Qt::SkipEmptyParts)) {
 				categoryTokens.push_back(tok);
 			}
-		} else if (matchPrefix({ "Версия:", "Version:", "Требования:", "Requirements:", "SDK:", "Min version:" }, val)) {
+		} else if (matchPrefix({ "Версия:", "Version:", "Ver:" }, val)) {
+			if (const auto ver = ExtractVersionToken(val); !ver.isEmpty()) {
+				entry.version = ver;
+			}
+			activeField = ActiveField::Other;
+		} else if (matchPrefix({ "ID:", "Plugin ID:", "Идентификатор:" }, val)) {
+			auto cleanedId = val.section(QRegularExpression(u"\\s+"_q), 0, 0).trimmed();
+			cleanedId.remove(u'`');
+			if (!cleanedId.isEmpty()) {
+				entry.pluginId = cleanedId;
+			}
+			activeField = ActiveField::Other;
+		} else if (matchPrefix({ "Требования:", "Requirements:", "SDK:", "Min version:" }, val)) {
 			activeField = ActiveField::Other;
 		} else if (line.startsWith(u'#')) {
 			activeField = ActiveField::Categories;
@@ -711,6 +923,27 @@ void ParseBilingualMarketplaceText(
 				target += u'\n';
 			}
 			target += line;
+		}
+	}
+
+	if (entry.version.isEmpty()) {
+		static const auto kTitleVerRe = QRegularExpression(
+			u"(?:^|\\s)v(\\d+(?:\\.\\d+)+(?:[-._][A-Za-z0-9.-]+)?)"_q,
+			QRegularExpression::CaseInsensitiveOption);
+		for (const auto &cand : { entry.titleEn, entry.titleRu }) {
+			if (const auto m = kTitleVerRe.match(cand); m.hasMatch()) {
+				entry.version = m.captured(1);
+				break;
+			}
+		}
+	}
+	if (entry.version.isEmpty() && !entry.filename.isEmpty()) {
+		static const auto kFileVerRe = QRegularExpression(
+			u"[_-]?v?(\\d+(?:\\.\\d+)+)$"_q,
+			QRegularExpression::CaseInsensitiveOption);
+		const auto stem = QFileInfo(entry.filename).completeBaseName();
+		if (const auto m = kFileVerRe.match(stem); m.hasMatch()) {
+			entry.version = m.captured(1);
 		}
 	}
 
@@ -819,6 +1052,7 @@ struct MarketplaceState {
 	QString currentCategory = u"All"_q;
 
 	std::map<int32, MarketplacePluginEntry, std::greater<int32>> entriesByMsgId;
+	QVector<PluginMeta> installedPlugins;
 	QSet<int32> downloadingMsgIds;
 	int32 oldestMsgId = 0;
 	bool loadingWeb = false;
@@ -826,6 +1060,7 @@ struct MarketplaceState {
 	bool hasMore = true;
 	Fn<void()> onPluginInstalled;
 
+	Fn<void()> refreshInstalled;
 	Fn<void()> rebuildList;
 	Fn<void(int32)> fetchWebPage;
 	Fn<void(int32)> fetchMtprotoHistory;
@@ -854,6 +1089,12 @@ void MergeMarketplaceEntry(
 		existing.filename = incoming.filename;
 		existing.extension = incoming.extension;
 	}
+	if (!incoming.version.isEmpty() && existing.version.isEmpty()) {
+		existing.version = incoming.version;
+	}
+	if (!incoming.pluginId.isEmpty() && existing.pluginId.isEmpty()) {
+		existing.pluginId = incoming.pluginId;
+	}
 	if (existing.rawText.isEmpty() && !incoming.rawText.isEmpty()) {
 		existing.rawText = incoming.rawText;
 		existing.titleEn = incoming.titleEn;
@@ -864,6 +1105,12 @@ void MergeMarketplaceEntry(
 		existing.descRu = incoming.descRu;
 		existing.tags = incoming.tags;
 		existing.categories = incoming.categories;
+		if (!incoming.version.isEmpty()) {
+			existing.version = incoming.version;
+		}
+		if (!incoming.pluginId.isEmpty()) {
+			existing.pluginId = incoming.pluginId;
+		}
 	} else {
 		if (existing.titleEn.isEmpty()) existing.titleEn = incoming.titleEn;
 		if (existing.titleRu.isEmpty()) existing.titleRu = incoming.titleRu;
@@ -964,6 +1211,7 @@ void ShowPluginMarketplaceBoxImpl(
 		::Ui::AddSkip(layout);
 
 		box->lifetime().add([state] {
+			state->refreshInstalled = nullptr;
 			state->rebuildList = nullptr;
 			state->fetchWebPage = nullptr;
 			state->fetchMtprotoHistory = nullptr;
@@ -971,6 +1219,34 @@ void ShowPluginMarketplaceBoxImpl(
 			state->onPluginInstalled = nullptr;
 			state->resolveWaiters.clear();
 		});
+
+		state->refreshInstalled = [=] {
+			if (!SparkSettings::pluginsEnabled()) {
+				return;
+			}
+			const auto discoverNow = [weakBox, state] {
+				Plugins::PythonEngine::instance().requestDiscover(
+					[weakBox, state](QVector<PluginMeta> discovered) {
+						if (!weakBox) {
+							return;
+						}
+						state->installedPlugins = std::move(discovered);
+						if (state->rebuildList) {
+							state->rebuildList();
+						}
+					});
+			};
+			if (Plugins::PythonEngine::instance().running()) {
+				discoverNow();
+			} else {
+				Plugins::PythonEngine::instance().requestStart(
+					[weakBox, discoverNow](bool ok) {
+						if (weakBox && ok) {
+							discoverNow();
+						}
+					});
+			}
+		};
 
 		const auto resolveChannel = [=](Fn<void(ChannelData *)> done) {
 			if (!state->weakSession || !state->session) {
@@ -1038,7 +1314,7 @@ void ShowPluginMarketplaceBoxImpl(
 			}).send();
 		};
 
-		const auto updateStatusSummary = [=](int shownCount) {
+		const auto updateStatusSummary = [=](int shownCount, int updatesCount) {
 			const auto total = int(state->entriesByMsgId.size());
 			if (state->loadingWeb && total == 0) {
 				state->statusText = Spark::Tr(
@@ -1054,20 +1330,26 @@ void ShowPluginMarketplaceBoxImpl(
 					"Noch keine Plugins geladen.");
 				return;
 			}
+			const auto updateSuffix = (updatesCount > 0)
+				? Spark::Tr(
+					" · %1 update(s) available",
+					" · доступно обновлений: %1",
+					" · %1 Update(s) verfügbar").arg(updatesCount)
+				: QString();
 			if (state->loadingWeb || state->loadingMtproto) {
 				state->statusText = Spark::Tr(
 					"Showing %1 of %2 plugins · Syncing…",
 					"Показано %1 из %2 плагинов · Синхронизация…",
 					"%1 von %2 Plugins angezeigt · Synchronisierung…")
 					.arg(shownCount)
-					.arg(total);
+					.arg(total) + updateSuffix;
 			} else {
 				state->statusText = Spark::Tr(
 					"Showing %1 of %2 plugins from @exteraPluginsSup",
 					"Показано %1 из %2 плагинов из @exteraPluginsSup",
 					"%1 von %2 Plugins aus @exteraPluginsSup angezeigt")
 					.arg(shownCount)
-					.arg(total);
+					.arg(total) + updateSuffix;
 			}
 		};
 
@@ -1082,8 +1364,26 @@ void ShowPluginMarketplaceBoxImpl(
 			if (state->downloadingMsgIds.contains(entry.msgId)) {
 				return;
 			}
-			state->downloadingMsgIds.insert(entry.msgId);
 			const auto safeName = SafePluginFilename(entry.filename, entry.msgId);
+			const auto *existingInstalled = FindInstalledPluginMatch(
+				entry,
+				safeName,
+				state->installedPlugins);
+			const auto existingFilePath = existingInstalled
+				? existingInstalled->filePath
+				: QString();
+			const auto existingId = existingInstalled
+				? existingInstalled->id
+				: QString();
+			const auto existingVersion = existingInstalled
+				? existingInstalled->version.trimmed()
+				: QString();
+			const auto isUpdate = (existingInstalled != nullptr)
+				&& !existingVersion.isEmpty()
+				&& !entry.version.trimmed().isEmpty()
+				&& (ComparePluginVersions(existingVersion, entry.version.trimmed()) < 0);
+
+			state->downloadingMsgIds.insert(entry.msgId);
 			box->showToast(Spark::Tr(
 				"Downloading %1…",
 				"Загрузка %1…",
@@ -1168,7 +1468,40 @@ void ShowPluginMarketplaceBoxImpl(
 						"%1 heruntergeladen. Plugin wird geprüft…").arg(finalName));
 
 					const auto proceedDiscover = [=] {
-						crl::async([weakBox, targetFilePath, finalName, state] {
+						crl::async([
+								weakBox,
+								targetFilePath,
+								finalName,
+								existingFilePath,
+								existingId,
+								isUpdate,
+								pluginsDir,
+								state] {
+							const auto classified = Plugins::PythonEngine::instance()
+								.classify(targetFilePath);
+
+							// If updating replaced an older version with a different filename
+							// for the exact same plugin id inside pluginsDir, remove the duplicate.
+							if (!existingFilePath.isEmpty()
+								&& !existingId.isEmpty()
+								&& !classified.id.isEmpty()
+								&& classified.id == existingId) {
+								const auto targetCanon = QDir::cleanPath(
+									QFileInfo(targetFilePath).canonicalFilePath());
+								const auto oldCanon = QDir::cleanPath(
+									QFileInfo(existingFilePath).canonicalFilePath());
+								const auto rootCanon = QDir::cleanPath(
+									QDir(pluginsDir).canonicalPath());
+								const auto rootPrefix = rootCanon.endsWith(u'/')
+									? rootCanon
+									: (rootCanon + u'/');
+								if (!oldCanon.isEmpty()
+									&& oldCanon.compare(targetCanon, Qt::CaseInsensitive) != 0
+									&& oldCanon.startsWith(rootPrefix, Qt::CaseInsensitive)) {
+									QFile::remove(oldCanon);
+								}
+							}
+
 							auto discovered = Plugins::PythonEngine::instance().discoverPlugins();
 							std::optional<PluginMeta> matched;
 							const auto targetCanonical = QFileInfo(targetFilePath).canonicalFilePath();
@@ -1180,12 +1513,19 @@ void ShowPluginMarketplaceBoxImpl(
 								}
 							}
 							if (!matched) {
-								matched = Plugins::PythonEngine::instance().classify(targetFilePath);
+								matched = classified;
 							}
-							crl::on_main(weakBox, [weakBox, meta = *matched, finalName, state] {
+							crl::on_main(weakBox, [
+									weakBox,
+									discovered = std::move(discovered),
+									meta = *matched,
+									finalName,
+									isUpdate,
+									state] {
 								if (!weakBox) {
 									return;
 								}
+								state->installedPlugins = discovered;
 								if (state->onPluginInstalled) {
 									state->onPluginInstalled();
 								}
@@ -1212,6 +1552,105 @@ void ShowPluginMarketplaceBoxImpl(
 								}
 								const auto accountId = static_cast<AccountId>(
 									state->session->userId().bare);
+								const auto isLoadedNow = Plugins::PythonEngine::instance()
+									.isPluginLoaded(accountId, meta.id);
+
+								if (isLoadedNow) {
+									weakBox->getDelegate()->show(::Ui::MakeConfirmBox({
+										.text = Spark::Tr(
+											"Updated \"%1\" to v%2.\n\n"
+											"Reload this plugin now to apply the new version?",
+											"Плагин «%1» обновлён до v%2.\n\n"
+											"Перезагрузить его сейчас, чтобы применить новую версию?",
+											"„%1“ auf v%2 aktualisiert.\n\n"
+											"Dieses Plugin jetzt neu laden, um die neue Version anzuwenden?")
+											.arg(meta.name, meta.version),
+										.confirmed = crl::guard(weakBox.get(), [=](Fn<void()> close) {
+											close();
+											const auto doReload = crl::guard(weakBox.get(), [=] {
+												state->statusText = Spark::Tr(
+													"Reloading %1…",
+													"Перезагрузка %1…",
+													"%1 wird neu geladen…").arg(meta.name);
+												Plugins::PythonEngine::instance().requestReload(
+													meta,
+													accountId,
+													[weakBox, name = meta.name, ver = meta.version, state](bool ok) {
+														if (!weakBox) {
+															return;
+														}
+														const auto msg = ok
+															? Spark::Tr(
+																"Reloaded %1 (v%2).",
+																"Плагин %1 (v%2) перезагружен.",
+																"%1 (v%2) neu geladen.").arg(name, ver)
+															: Spark::Tr(
+																"Failed to reload %1. Check plugin logs.",
+																"Не удалось перезагрузить %1. Проверьте логи плагина.",
+																"Neuladen von %1 fehlgeschlagen. Plugin-Logs prüfen.")
+																.arg(name);
+														state->statusText = msg;
+														weakBox->showToast(msg);
+														if (state->refreshInstalled) {
+															state->refreshInstalled();
+														}
+														if (state->onPluginInstalled) {
+															state->onPluginInstalled();
+														}
+													});
+											});
+											if (!meta.requirements.isEmpty()) {
+												state->statusText = Spark::Tr(
+													"Installing requirements for %1…",
+													"Установка зависимостей для %1…",
+													"Abhängigkeiten für %1 werden installiert…")
+													.arg(meta.name);
+												const auto metaCopy = meta;
+												crl::async([weakBox, metaCopy, doReload, state] {
+													const auto reqOk = Plugins::PythonEngine::instance()
+														.installRequirements(metaCopy);
+													crl::on_main(weakBox, [weakBox, reqOk, name = metaCopy.name, doReload, state] {
+														if (!reqOk) {
+															const auto errMsg = Spark::Tr(
+																"Failed to install pip requirements for %1.",
+																"Не удалось установить pip-зависимости для %1.",
+																"Installation der pip-Abhängigkeiten für %1 fehlgeschlagen.")
+																.arg(name);
+															state->statusText = errMsg;
+															weakBox->showToast(errMsg);
+															return;
+														}
+														doReload();
+													});
+												});
+											} else {
+												doReload();
+											}
+										}),
+										.confirmText = Spark::Tr(
+											"Reload Now",
+											"Перезагрузить",
+											"Jetzt neu laden"),
+										.cancelText = Spark::Tr(
+											"Later",
+											"Позже",
+											"Später"),
+										.title = Spark::Tr(
+											"Plugin Updated",
+											"Плагин обновлён",
+											"Plugin aktualisiert"),
+									}));
+									return;
+								}
+
+								if (isUpdate) {
+									weakBox->showToast(Spark::Tr(
+										"Updated %1 to v%2.",
+										"Плагин %1 обновлён до v%2.",
+										"%1 auf v%2 aktualisiert.")
+										.arg(meta.name, meta.version));
+								}
+
 								PromptTrustAndEnablePlugin(
 									weakBox.get(),
 									meta,
@@ -1220,6 +1659,9 @@ void ShowPluginMarketplaceBoxImpl(
 										state->statusText = msg;
 									},
 									[state](bool) {
+										if (state->refreshInstalled) {
+											state->refreshInstalled();
+										}
 										if (state->onPluginInstalled) {
 											state->onPluginInstalled();
 										}
@@ -1380,7 +1822,37 @@ void ShowPluginMarketplaceBoxImpl(
 				filtered.push_back(entry);
 			}
 
-			updateStatusSummary(int(filtered.size()));
+			const auto findInstalled = [&](const MarketplacePluginEntry &entry, const QString &safeName) -> const PluginMeta * {
+				const auto targetStem = QFileInfo(safeName).completeBaseName().toLower();
+				for (const auto &meta : state->installedPlugins) {
+					if (!entry.pluginId.isEmpty()
+						&& meta.id.compare(entry.pluginId, Qt::CaseInsensitive) == 0) {
+						return &meta;
+					}
+					if (!meta.filePath.isEmpty()) {
+						const auto instName = QFileInfo(meta.filePath).fileName();
+						if (instName.compare(safeName, Qt::CaseInsensitive) == 0
+							|| QFileInfo(instName).completeBaseName().compare(targetStem, Qt::CaseInsensitive) == 0) {
+							return &meta;
+						}
+					}
+				}
+				return nullptr;
+			};
+
+			int updatesCount = 0;
+			for (const auto &entry : filtered) {
+				const auto safeName = SafePluginFilename(entry.filename, entry.msgId);
+				if (const auto *inst = findInstalled(entry, safeName)) {
+					if (!entry.version.isEmpty()
+						&& !inst->version.isEmpty()
+						&& ComparePluginVersions(inst->version, entry.version) < 0) {
+						++updatesCount;
+					}
+				}
+			}
+
+			updateStatusSummary(int(filtered.size()), updatesCount);
 
 			if (filtered.empty()) {
 				const auto emptyText = (state->loadingWeb && state->entriesByMsgId.empty())
@@ -1401,13 +1873,22 @@ void ShowPluginMarketplaceBoxImpl(
 			} else {
 				for (const auto &entry : filtered) {
 					const auto safeName = SafePluginFilename(entry.filename, entry.msgId);
-					const auto isInstalled = QFileInfo::exists(
-						QDir(pluginsDir).filePath(safeName));
+					const auto *instMeta = findInstalled(entry, safeName);
+					const auto isInstalled = (instMeta != nullptr)
+						|| QFileInfo::exists(QDir(pluginsDir).filePath(safeName));
+					const auto installedVersion = instMeta ? instMeta->version : QString();
+					const auto hasUpdate = isInstalled
+						&& !installedVersion.isEmpty()
+						&& !entry.version.isEmpty()
+						&& ComparePluginVersions(installedVersion, entry.version) < 0;
 					const auto isDownloading = state->downloadingMsgIds.contains(entry.msgId);
 
 					auto headerTitle = u"%1  [%2]"_q.arg(
 						entry.displayTitle(),
 						entry.extension);
+					if (!entry.version.isEmpty()) {
+						headerTitle += u" · v%1"_q.arg(entry.version);
+					}
 					const auto author = entry.displayAuthor();
 					auto metaLine = safeName;
 					if (!author.isEmpty()) {
@@ -1419,11 +1900,22 @@ void ShowPluginMarketplaceBoxImpl(
 					if (!entry.sizeText.isEmpty()) {
 						metaLine += u" · %1"_q.arg(entry.sizeText);
 					}
-					if (isInstalled) {
+					if (hasUpdate) {
 						metaLine += u" · "_q + Spark::Tr(
-							"Installed ✓",
-							"Установлен ✓",
-							"Installiert ✓");
+							"Update available (v%1 -> v%2)",
+							"Доступно обновление (v%1 -> v%2)",
+							"Update verfügbar (v%1 -> v%2)")
+							.arg(installedVersion, entry.version);
+					} else if (isInstalled) {
+						metaLine += u" · "_q + (installedVersion.isEmpty()
+							? Spark::Tr(
+								"Installed ✓",
+								"Установлен ✓",
+								"Installiert ✓")
+							: Spark::Tr(
+								"Installed (v%1) ✓",
+								"Установлен (v%1) ✓",
+								"Installiert (v%1) ✓").arg(installedVersion));
 					}
 
 					const auto titleLabel = state->listLayout->add(
@@ -1455,17 +1947,29 @@ void ShowPluginMarketplaceBoxImpl(
 							"Downloading…",
 							"Загрузка…",
 							"Wird heruntergeladen…")
-						: isInstalled
+						: hasUpdate
 						? Spark::Tr(
-							"Installed ✓",
-							"Установлен ✓",
-							"Installiert ✓")
+							"Update to v%1",
+							"Обновить до v%1",
+							"Auf v%1 aktualisieren").arg(entry.version)
+						: isInstalled
+						? (installedVersion.isEmpty()
+							? Spark::Tr(
+								"Installed ✓",
+								"Установлен ✓",
+								"Installiert ✓")
+							: Spark::Tr(
+								"Installed (v%1) ✓",
+								"Установлен (v%1) ✓",
+								"Installiert (v%1) ✓").arg(installedVersion))
 						: Spark::Tr(
 							"Download & Install",
 							"Скачать и установить",
 							"Herunterladen & installieren");
 					const auto rightText = isDownloading
 						? safeName
+						: hasUpdate
+						? Spark::Tr("Update", "Обновить", "Aktualisieren")
 						: isInstalled
 						? Spark::Tr("Reinstall", "Переустановить", "Neu installieren")
 						: entry.sizeText;
@@ -1474,8 +1978,8 @@ void ShowPluginMarketplaceBoxImpl(
 						state->listLayout,
 						rpl::single(actionText),
 						rpl::single(rightText),
-						isInstalled ? st::settingsButton : st::settingsButtonLight,
-						{ isInstalled ? &st::menuIconMarkRead : &st::menuIconDownload });
+						(isInstalled && !hasUpdate) ? st::settingsButton : st::settingsButtonLight,
+						{ (isInstalled && !hasUpdate) ? &st::menuIconMarkRead : &st::menuIconDownload });
 					actionBtn->setClickedCallback([=] {
 						crl::on_main(weakBox, [state, entry] {
 							if (state->downloadAndInstall) {
@@ -2221,14 +2725,16 @@ void PluginManagerBox::installFromPath(const QString &sourcePath) {
 PluginSettingsBox::PluginSettingsBox(
 	QWidget *,
 	PluginMeta meta,
-	AccountId accountId)
+	AccountId accountId,
+	Fn<void()> onChanged)
 : _meta(std::move(meta))
 , _accountId(accountId)
+, _onChanged(std::move(onChanged))
 , _statusText(Spark::Tr(
 	"Loading plugin configuration…",
 	"Загрузка конфигурации плагина…",
 	"Plugin-Konfiguration wird geladen…"))
-, _pluginLoaded(IsPluginLoaded(_meta.id)) {
+, _pluginLoaded(IsPluginLoaded(_meta.id, _accountId)) {
 }
 
 PluginSettingsBox::~PluginSettingsBox() = default;
@@ -2241,11 +2747,21 @@ void PluginSettingsBox::Show(
 		QWidget *parent,
 		const PluginMeta &meta,
 		AccountId accountId) {
+	Show(parent, meta, accountId, nullptr);
+}
+
+void PluginSettingsBox::Show(
+		QWidget *parent,
+		const PluginMeta &meta,
+		AccountId accountId,
+		Fn<void()> onChanged) {
 	if (SparkSettings::streamerMode()) {
 		return;
 	}
 	const auto resolved = ResolvePluginAccountId(parent, accountId);
-	ShowBoxLayer(parent, Box<PluginSettingsBox>(meta, resolved));
+	ShowBoxLayer(
+		parent,
+		Box<PluginSettingsBox>(meta, resolved, std::move(onChanged)));
 }
 
 void PluginSettingsBox::prepare() {
@@ -2389,17 +2905,46 @@ void PluginSettingsBox::prepare() {
 							}
 						} else {
 							weak->_pluginLoaded.force_assign(
-								IsPluginLoaded(weak->_meta.id));
+								IsPluginLoaded(weak->_meta.id, weak->_accountId));
 							weak->_statusText = Spark::Tr(
 								"This account does not own the active plugin instance.",
 								"Активный экземпляр плагина принадлежит другому аккаунту.",
 								"Dieses Konto besitzt keine aktive Instanz dieses Plugins.");
+						}
+						if (weak->_onChanged) {
+							weak->_onChanged();
 						}
 						weak->showToast(weak->_statusText.current());
 						weak->refreshLogs();
 					});
 			}
 		}, enableBtn->lifetime());
+
+		const auto reloadBtn = ::Settings::AddButtonWithIcon(
+			layout,
+			Spark::TrValue(
+				"Reload Plugin",
+				"Перезагрузить плагин",
+				"Plugin neu laden"),
+			st::settingsButton,
+			{ &st::menuIconRestore });
+		reloadBtn->setClickedCallback([this] {
+			reloadPlugin();
+		});
+	}
+
+	if (!_meta.filePath.isEmpty()) {
+		const auto uninstallBtn = ::Settings::AddButtonWithIcon(
+			layout,
+			Spark::TrValue(
+				"Uninstall Plugin",
+				"Удалить плагин",
+				"Plugin deinstallieren"),
+			st::settingsButtonLight,
+			{ &st::menuIconDelete });
+		uninstallBtn->setClickedCallback([this] {
+			confirmUninstall();
+		});
 	}
 
 	::Ui::AddSkip(layout);
@@ -2678,21 +3223,110 @@ void PluginSettingsBox::render(const QJsonObject &response) {
 	}
 }
 
+void PluginSettingsBox::reloadPlugin() {
+	if (_accountId == 0 || !_meta.enabled()) {
+		return;
+	}
+	const auto weak = base::make_weak(this);
+	_statusText = Spark::Tr(
+		"Reloading plugin…",
+		"Перезагрузка плагина…",
+		"Plugin wird neu geladen…");
+	Plugins::PythonEngine::instance().requestReload(
+		_meta,
+		_accountId,
+		[weak](bool ok) {
+			if (!weak) {
+				return;
+			}
+			weak->_pluginLoaded.force_assign(
+				IsPluginLoaded(weak->_meta.id, weak->_accountId));
+			weak->_statusText = ok
+				? Spark::Tr(
+					"Plugin reloaded.",
+					"Плагин перезагружен.",
+					"Plugin neu geladen.")
+				: Spark::Tr(
+					"Failed to reload plugin. Check logs below.",
+					"Не удалось перезагрузить плагин. Проверьте логи ниже.",
+					"Plugin konnte nicht neu geladen werden. Logs unten prüfen.");
+			weak->showToast(weak->_statusText.current());
+			if (weak->_onChanged) {
+				weak->_onChanged();
+			}
+			weak->loadDescriptors();
+			weak->refreshLogs();
+		});
+}
+
+void PluginSettingsBox::confirmUninstall() {
+	const auto weak = base::make_weak(this);
+	const auto name = _meta.name.isEmpty() ? _meta.id : _meta.name;
+	getDelegate()->show(::Ui::MakeConfirmBox({
+		.text = Spark::Tr(
+			"Uninstall \"%1\"?\n\nThe plugin will be unloaded from all accounts "
+			"and its file will be removed from your Spark plugins folder.",
+			"Удалить «%1»?\n\nПлагин будет выгружен из всех аккаунтов, а его файл "
+			"удалён из папки плагинов Spark.",
+			"„%1“ deinstallieren?\n\nDas Plugin wird aus allen Konten entladen "
+			"und seine Datei aus dem Spark-Plugin-Ordner entfernt.").arg(name),
+		.confirmed = [=](Fn<void()> close) {
+			close();
+			if (!weak) {
+				return;
+			}
+			const auto filePath = weak->_meta.filePath;
+			const auto pluginId = weak->_meta.id;
+			crl::async([weak, filePath, pluginId, name] {
+				QString err;
+				const bool ok = Plugins::PythonEngine::instance().uninstallPlugin(
+					filePath,
+					pluginId,
+					&err);
+				crl::on_main(weak, [weak, ok, err, name] {
+					if (!weak) {
+						return;
+					}
+					if (!ok) {
+						weak->showToast(err.isEmpty()
+							? Spark::Tr(
+								"Failed to uninstall %1.",
+								"Не удалось удалить %1.",
+								"%1 konnte nicht deinstalliert werden.").arg(name)
+							: err);
+						return;
+					}
+					if (weak->_onChanged) {
+						weak->_onChanged();
+					}
+					weak->showToast(Spark::Tr(
+						"Uninstalled %1.",
+						"Плагин %1 удалён.",
+						"%1 deinstalliert.").arg(name));
+					weak->closeBox();
+				});
+			});
+		},
+		.confirmText = Spark::TrValue("Uninstall", "Удалить", "Deinstallieren"),
+		.confirmStyle = &st::attentionBoxButton,
+	}));
+}
+
 void PluginSettingsBox::refreshLogs() {
 	if (!_logsLayout) {
 		return;
 	}
 	_logsLayout->clear();
 	const auto logs = Plugins::PythonEngine::instance().consoleLog(_meta.id);
+	::Ui::AddDivider(_logsLayout);
+	::Ui::AddSkip(_logsLayout);
+	::Ui::AddSubsectionTitle(
+		_logsLayout,
+		Spark::TrValue(
+			"Console & Tracebacks",
+			"Консоль и ошибки (Traceback)",
+			"Konsole & Tracebacks"));
 	if (!logs.isEmpty()) {
-		::Ui::AddDivider(_logsLayout);
-		::Ui::AddSkip(_logsLayout);
-		::Ui::AddSubsectionTitle(
-			_logsLayout,
-			Spark::TrValue(
-				"Console Output",
-				"Вывод консоли",
-				"Konsolenausgabe"));
 		const auto logLabel = _logsLayout->add(
 			object_ptr<::Ui::FlatLabel>(
 				_logsLayout,
@@ -2700,6 +3334,45 @@ void PluginSettingsBox::refreshLogs() {
 				st::settingsExperimentalAbout),
 			st::boxRowPadding);
 		logLabel->setSelectable(true);
+
+		const auto copyBtn = ::Settings::AddButtonWithIcon(
+			_logsLayout,
+			Spark::TrValue(
+				"Copy Console Logs",
+				"Скопировать логи консоли",
+				"Konsolen-Logs kopieren"),
+			st::settingsButtonLight,
+			{ &st::menuIconCopy });
+		copyBtn->setClickedCallback([this, logs] {
+			QGuiApplication::clipboard()->setText(logs);
+			showToast(Spark::Tr(
+				"Plugin logs copied to clipboard.",
+				"Логи плагина скопированы в буфер обмена.",
+				"Plugin-Logs in die Zwischenablage kopiert."));
+		});
+
+		const auto clearBtn = ::Settings::AddButtonWithIcon(
+			_logsLayout,
+			Spark::TrValue(
+				"Clear Logs",
+				"Очистить логи",
+				"Logs leeren"),
+			st::settingsButtonLight,
+			{ &st::menuIconDelete });
+		clearBtn->setClickedCallback([this] {
+			Plugins::PythonEngine::instance().clearConsoleLog(_meta.id);
+			refreshLogs();
+		});
+	} else {
+		_logsLayout->add(
+			object_ptr<::Ui::FlatLabel>(
+				_logsLayout,
+				Spark::TrValue(
+					"No console output or errors recorded yet.",
+					"Сообщений консоли или ошибок пока нет.",
+					"Noch keine Konsolenausgabe oder Fehler aufgezeichnet."),
+				st::boxDividerLabel),
+			st::boxRowPadding);
 	}
 	if (_logsLayout->width() > 0) {
 		_logsLayout->resizeToWidth(_logsLayout->width());
@@ -2718,6 +3391,152 @@ void ShowPluginMarketplaceBox(
 		Window::SessionController *controller,
 		QWidget *parent) {
 	ShowPluginMarketplaceBoxImpl(controller, parent, nullptr);
+}
+
+bool IsSupportedPluginFilePath(const QString &filePath) {
+	const auto lower = filePath.trimmed().toLower();
+	return lower.endsWith(QStringLiteral(".plugin"))
+		|| lower.endsWith(QStringLiteral(".elyx"))
+		|| lower.endsWith(QStringLiteral(".eaf"));
+}
+
+void InstallPluginFromLocalFile(
+		Window::SessionController *controller,
+		QWidget *fallbackParent,
+		const QString &sourceFilePath) {
+	if (SparkSettings::streamerMode()) {
+		return;
+	}
+	const QFileInfo srcInfo(sourceFilePath);
+	if (!srcInfo.exists() || !srcInfo.isFile() || !IsSupportedPluginFilePath(sourceFilePath)) {
+		if (controller) {
+			controller->showToast(Spark::Tr(
+				"Unsupported or missing Spark plugin file.",
+				"Неподдерживаемый или отсутствующий файл плагина Spark.",
+				"Nicht unterstützte oder fehlende Spark-Plugin-Datei."));
+		}
+		return;
+	}
+
+	const auto pluginsDir = SparkSettings::pluginsDir();
+	QDir().mkpath(pluginsDir);
+	const auto destPath = QDir(pluginsDir).filePath(srcInfo.fileName());
+	const bool sameFile = (srcInfo.absoluteFilePath().compare(
+		QFileInfo(destPath).absoluteFilePath(),
+		Qt::CaseInsensitive) == 0);
+	if (!sameFile) {
+		if (QFile::exists(destPath)) {
+			QFile::remove(destPath);
+		}
+		if (!QFile::copy(sourceFilePath, destPath)) {
+			if (controller) {
+				controller->showToast(Spark::Tr(
+					"Failed to copy plugin into Spark plugins directory.",
+					"Не удалось скопировать плагин в папку плагинов Spark.",
+					"Plugin konnte nicht in den Spark-Plugin-Ordner kopiert werden."));
+			}
+			return;
+		}
+	}
+
+	const AccountId accountId = controller
+		? static_cast<AccountId>(controller->session().userId().bare)
+		: ResolvePluginAccountId(fallbackParent, 0);
+	const auto weakCtrl = base::make_weak(controller);
+	const QPointer<QWidget> parentGuard(fallbackParent);
+
+	const auto showConfirm = [weakCtrl, parentGuard, accountId, destPath] {
+		auto &engine = Plugins::PythonEngine::instance();
+		const auto meta = engine.classify(destPath);
+		auto box = Box([=](not_null<::Ui::GenericBox*> box) {
+			box->setWidth(st::boxWideWidth);
+			box->setTitle(Spark::TrValue(
+				"Install Spark Plugin",
+				"Установка плагина Spark",
+				"Spark-Plugin installieren"));
+			const auto title = meta.name.isEmpty() ? QFileInfo(destPath).fileName() : meta.name;
+			const auto author = meta.author.isEmpty()
+				? Spark::Tr("Unknown", "Неизвестно", "Unbekannt")
+				: meta.author;
+			box->addRow(
+				object_ptr<::Ui::FlatLabel>(
+					box,
+					rpl::single(Spark::Tr(
+						"Saved \"%1\" (v%2) by %3 to your plugins folder.\n\nPython plugins run in-process with local permissions. Enable it now?",
+						"Плагин «%1» (v%2) от %3 сохранён в папку плагинов.\n\nPython-плагины выполняются в процессе с локальными правами. Включить сейчас?",
+						"„%1“ (v%2) von %3 wurde im Plugin-Ordner gespeichert.\n\nPython-Plugins laufen im Prozess mit lokalen Rechten. Jetzt aktivieren?")
+						.arg(title, meta.version, author)),
+					st::boxLabel),
+				st::boxRowPadding);
+			if (!meta.description.isEmpty()) {
+				box->addRow(
+					object_ptr<::Ui::FlatLabel>(
+						box,
+						rpl::single(meta.description.left(320)),
+						st::boxDividerLabel),
+					st::boxRowPadding);
+			}
+			if (meta.enabled()) {
+				box->addButton(
+					Spark::TrValue("Enable Now", "Включить", "Jetzt aktivieren"),
+					[box, weakCtrl, meta, accountId, title] {
+						SparkSettings::setPluginsEnabled(true);
+						auto &eng = Plugins::PythonEngine::instance();
+						const bool loaded = eng.isPluginLoaded(accountId, meta.id);
+						auto doneCb = [weakCtrl, title](bool ok) {
+							if (const auto c = weakCtrl.get()) {
+								c->showToast(ok
+									? Spark::Tr(
+										"Plugin enabled: %1",
+										"Плагин включён: %1",
+										"Plugin aktiviert: %1").arg(title)
+									: Spark::Tr(
+										"Plugin installed, but failed to load (check Plugin Dev Console).",
+										"Плагин установлен, но не удалось загрузить (проверьте консоль плагинов).",
+										"Plugin installiert, aber Laden fehlgeschlagen (Konsole prüfen)."));
+							}
+						};
+						if (loaded) {
+							eng.requestReload(meta, accountId, std::move(doneCb));
+						} else {
+							eng.requestLoad(meta, accountId, std::move(doneCb));
+						}
+						box->closeBox();
+					});
+			} else {
+				box->addRow(
+					object_ptr<::Ui::FlatLabel>(
+						box,
+						rpl::single(meta.rejectionReason),
+						st::boxDividerLabel),
+					st::boxRowPadding);
+			}
+			box->addLeftButton(
+				Spark::TrValue("Plugin Manager", "Менеджер", "Manager"),
+				[box, weakCtrl, parentGuard, accountId] {
+					box->closeBox();
+					QWidget *p = weakCtrl ? weakCtrl->widget().get() : parentGuard.data();
+					ShowPluginManager(p, accountId);
+				});
+			box->addButton(
+				Spark::TrValue("Close", "Закрыть", "Schließen"),
+				[box] { box->closeBox(); });
+		});
+		if (const auto c = weakCtrl.get()) {
+			c->show(std::move(box), ::Ui::LayerOption::KeepOther);
+		} else {
+			ShowBoxLayer(parentGuard.data(), std::move(box));
+		}
+	};
+
+	auto &engine = Plugins::PythonEngine::instance();
+	if (!engine.running()) {
+		engine.requestStart([showConfirm](bool) {
+			crl::on_main([showConfirm] { showConfirm(); });
+		});
+	} else {
+		showConfirm();
+	}
 }
 
 #else // SPARK_DESKTOP_BUILD

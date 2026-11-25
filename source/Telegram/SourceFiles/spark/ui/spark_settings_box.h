@@ -18,6 +18,14 @@ class SettingsButton;
 namespace Spark::Ui {
 
 [[nodiscard]] ::Settings::Type SparkSettingsId();
+[[nodiscard]] ::Settings::Type SparkPrivacySettingsId();
+[[nodiscard]] ::Settings::Type SparkAppearanceSettingsId();
+[[nodiscard]] ::Settings::Type SparkPremiumSettingsId();
+[[nodiscard]] ::Settings::Type SparkAiSettingsId();
+[[nodiscard]] ::Settings::Type SparkMediaSettingsId();
+[[nodiscard]] ::Settings::Type SparkPluginsSettingsId();
+[[nodiscard]] ::Settings::Type SparkCrmSettingsId();
+[[nodiscard]] ::Settings::Type SparkToolsSettingsId();
 void ShowSparkSettingsPreLogin(QWidget *parent);
 void AddSparkStarIcon(
 	not_null<::Ui::SettingsButton*> button,
