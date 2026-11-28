@@ -7,6 +7,7 @@
 #include "spark/features/spark_media_radar.h"
 #include "spark/spark_i18n.h"
 #include "spark/spark_settings.h"
+#include "spark/ui/spark_font_manager_box.h"
 
 #include "api/api_common.h"
 #include "api/api_sending.h"
@@ -1619,91 +1620,38 @@ void ShowAppearanceMaterialAndMonoBox(
 		::Ui::AddSubsectionTitle(
 			layout,
 			Spark::TrValue(
-				"Monospace Font",
-				"Моноширинный шрифт",
-				"Monospace-Schriftart"));
+				"Global UI & Monospace Fonts",
+				"Шрифты интерфейса и кода",
+				"UI- & Monospace-Schriftarten"));
 
-		const auto monoField = box->addRow(
-			object_ptr<::Ui::InputField>(
-				box,
-				st::defaultInputField,
-				::Ui::InputField::Mode::SingleLine,
-				Spark::TrValue(
-					"Font family (empty = system default)...",
-					"Семейство шрифтов (пусто = системный)...",
-					"Schriftfamilie (leer = Systemstandard)..."),
-				initialMono),
-			st::boxRowPadding);
-		box->setFocusCallback([=] {
-			monoField->setFocusFast();
-		});
-
-		::Settings::AddButtonWithIcon(
-			layout,
-			rpl::single(u"JetBrains Mono"_q),
-			st::settingsButtonNoIcon
-		)->setClickedCallback([=] {
-			monoField->setText(u"JetBrains Mono"_q);
-		});
-		::Settings::AddButtonWithIcon(
-			layout,
-			rpl::single(u"Cascadia Code"_q),
-			st::settingsButtonNoIcon
-		)->setClickedCallback([=] {
-			monoField->setText(u"Cascadia Code"_q);
-		});
-		::Settings::AddButtonWithIcon(
-			layout,
-			rpl::single(u"Consolas"_q),
-			st::settingsButtonNoIcon
-		)->setClickedCallback([=] {
-			monoField->setText(u"Consolas"_q);
-		});
-		::Settings::AddButtonWithIcon(
+		const auto openFontsBtn = ::Settings::AddButtonWithLabel(
 			layout,
 			Spark::TrValue(
-				"Reset to Default",
-				"Сбросить по умолчанию",
-				"Auf Standard zurücksetzen"),
+				"Open Font Manager & Cyrillic Catalog...",
+				"Открыть менеджер шрифтов и каталог...",
+				"Schriftarten-Manager & Katalog öffnen..."),
+			rpl::single(initialMono.isEmpty()
+				? Spark::Tr("System Default", "Системный", "Systemstandard")
+				: initialMono),
 			st::settingsButton,
-			{ &st::menuIconRestore }
-		)->setClickedCallback([=] {
-			monoField->setText(QString());
+			{ &st::menuIconCustomize });
+		openFontsBtn->setClickedCallback([controller, box] {
+			box->closeBox();
+			ShowFontManagerBox(controller);
 		});
 
 		::Ui::AddSkip(layout);
 		::Ui::AddDividerText(
 			layout,
 			Spark::TrValue(
-				"Custom monospace font substitution applies cleanly across "
-				"code blocks (restart recommended for cached font metrics).",
-				"Пользовательский моноширинный шрифт применяется ко всем блокам "
-				"кода (для кэша метрик шрифта рекомендуется перезапуск).",
-				"Die benutzerdefinierte Monospace-Schriftart gilt für alle "
-				"Codeblöcke (Neustart für zwischengespeicherte Schriftmetriken empfohlen)."));
+				"Choose system fonts with Cyrillic filtering, install static fonts from the catalog, or import local .ttf/.otf files.",
+				"Выбирайте системные шрифты с фильтром кириллицы, скачивайте шрифты из каталога или импортируйте .ttf/.otf.",
+				"Wähle Systemschriften mit Kyrillisch-Filter, lade Schriften aus dem Katalog oder importiere lokale .ttf/.otf-Dateien."));
 
 		box->addButton(
-			Spark::TrValue("Save", "Сохранить", "Speichern"),
+			Spark::TrValue("Done", "Готово", "Fertig"),
 			[=] {
 				MediaRadar::setWindowBackdropMaterial(materialGroup->current());
-				const auto family = monoField->getLastText().trimmed();
-				MediaRadar::setCustomMonoFontFamily(family);
-				box->showToast(family.isEmpty()
-					? Spark::Tr(
-						"Saved default appearance & monospace font.",
-						"Сохранены стандартный вид и моноширинный шрифт.",
-						"Standard-Darstellung & Monospace-Schrift gespeichert.")
-					: Spark::Tr(
-						"Saved '%1' (restart recommended for cached metrics).",
-						"Сохранено «%1» (для кэша метрик рекомендуется перезапуск).",
-						"„%1“ gespeichert (Neustart für zwischengespeicherte Metriken empfohlen).").arg(
-						family));
-				box->closeBox();
-			});
-
-		box->addButton(
-			Spark::TrValue("Cancel", "Отмена", "Abbrechen"),
-			[=] {
 				box->closeBox();
 			});
 	});

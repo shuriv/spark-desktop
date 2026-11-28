@@ -89,6 +89,9 @@ constexpr int kDefaultMaxTokens = 512;
 		QStringLiteral("<|im_end|>"),
 		QStringLiteral("<|endoftext|>"),
 		QStringLiteral("<|eot_id|>"),
+		QStringLiteral("<|eom_id|>"),
+		QStringLiteral("<end_of_turn>"),
+		QStringLiteral("<|end|>"),
 		QStringLiteral("</s>"),
 	};
 	int earliest = -1;
@@ -106,6 +109,9 @@ constexpr int kDefaultMaxTokens = 512;
 		QStringLiteral("<|im_end|>"),
 		QStringLiteral("<|endoftext|>"),
 		QStringLiteral("<|eot_id|>"),
+		QStringLiteral("<|eom_id|>"),
+		QStringLiteral("<end_of_turn>"),
+		QStringLiteral("<|end|>"),
 		QStringLiteral("</s>"),
 	};
 	int maxHold = 0;
@@ -473,7 +479,78 @@ QString LlamaEngine::runGenerate(
 	if (!vocab) {
 		return QString();
 	}
-	const QByteArray utf8 = effectivePrompt.toUtf8();
+	// Apply the loaded GGUF's embedded chat template (Gemma, Llama-3, Phi-4,
+	// DeepSeek, Qwen, Mistral, etc.) automatically instead of assuming ChatML.
+	const QString resolvedPrompt = [&]() -> QString {
+		const char *tmpl = llama_model_chat_template(model, nullptr);
+		if (!tmpl || tmpl[0] == '\0') {
+			return effectivePrompt;
+		}
+		// Extract (system, user) from ChatML wrapper when callers used buildChatPrompt(),
+		// or treat raw prompt as a single user turn with default system instruction.
+		QString sysText;
+		QString userText;
+		const QString sysStart = QStringLiteral("<|im_start|>system\n");
+		const QString userStart = QStringLiteral("<|im_start|>user\n");
+		const QString endTag = QStringLiteral("<|im_end|>");
+		const int sIdx = effectivePrompt.indexOf(sysStart);
+		const int uIdx = effectivePrompt.indexOf(userStart);
+		if (uIdx >= 0) {
+			if (sIdx >= 0 && sIdx < uIdx) {
+				const int sEnd = effectivePrompt.indexOf(endTag, sIdx + sysStart.size());
+				if (sEnd > sIdx) {
+					sysText = effectivePrompt.mid(
+						sIdx + sysStart.size(),
+						sEnd - (sIdx + sysStart.size())).trimmed();
+				}
+			}
+			const int uEnd = effectivePrompt.indexOf(endTag, uIdx + userStart.size());
+			if (uEnd > uIdx) {
+				userText = effectivePrompt.mid(
+					uIdx + userStart.size(),
+					uEnd - (uIdx + userStart.size())).trimmed();
+			} else {
+				userText = effectivePrompt.mid(uIdx + userStart.size()).trimmed();
+			}
+		} else {
+			sysText = QStringLiteral("You are a helpful, concise on-device assistant.");
+			userText = prompt;
+		}
+		if (userText.isEmpty()) {
+			return effectivePrompt;
+		}
+		const QByteArray sysUtf8 = sysText.toUtf8();
+		const QByteArray userUtf8 = userText.toUtf8();
+		std::vector<llama_chat_message> msgs;
+		if (!sysUtf8.isEmpty()) {
+			msgs.push_back(llama_chat_message{ "system", sysUtf8.constData() });
+		}
+		msgs.push_back(llama_chat_message{ "user", userUtf8.constData() });
+		std::vector<char> buf(static_cast<std::size_t>((sysUtf8.size() + userUtf8.size()) * 2 + 512));
+		int32_t needed = llama_chat_apply_template(
+			tmpl,
+			msgs.data(),
+			msgs.size(),
+			true,
+			buf.data(),
+			static_cast<int32_t>(buf.size()));
+		if (needed > static_cast<int32_t>(buf.size())) {
+			buf.resize(static_cast<std::size_t>(needed) + 16);
+			needed = llama_chat_apply_template(
+				tmpl,
+				msgs.data(),
+				msgs.size(),
+				true,
+				buf.data(),
+				static_cast<int32_t>(buf.size()));
+		}
+		if (needed > 0) {
+			return QString::fromUtf8(buf.data(), needed);
+		}
+		return effectivePrompt;
+	}();
+
+	const QByteArray utf8 = resolvedPrompt.toUtf8();
 
 	int count = llama_tokenize(
 		vocab, utf8.constData(), utf8.size(), nullptr, 0, true, true);

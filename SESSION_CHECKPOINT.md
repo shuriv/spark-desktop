@@ -1,6 +1,6 @@
 # Spark — живой checkpoint / seamless handoff
 
-Обновлено: 2026-11-26, Asia/Yekaterinburg. Координатор: `lead`.
+Обновлено: 2026-11-28, Asia/Yekaterinburg. Координатор: `lead`.
 
 ## Прямой запрос и неизменяемые правила
 
@@ -169,6 +169,39 @@ Native job **`pwsh-fc23cec7496845d6` completed/collected exit0**,19-object plan.
 - **Honest Boundaries & User Testing:**
   - Automation ran zero real Telegram logins and did not touch any production `tdata`. Live authenticated testing (interactive chat features, WASAPI loopback audio capture, local `A->` Whisper inline bubbles, per-chat wallpapers, inline `;` snippets, in-chat plugin install & Drag&Drop, Quote Cart, Dual-Language mode, Workspaces, Hotkey Remapper, Chat Insights) is ready for the user directly in `dist/Spark-alpha-20261126-spark3-release/Spark.exe`.
   - Cost-efficiency rule observed: zero swarms spawned during staging/verification/release.
+
+## SPARK 3.1 UI OVERHAUL, CRASH-SAFE WALLPAPERS, GLOBAL FONTS & EXPANDED AI CATALOG COMPLETED (2026-11-28)
+
+- **Design Spec:** [spark-ui-overhaul-wallpapers-fonts-ai.md](<docs/designs/spark-ui-overhaul-wallpapers-fonts-ai.md>) (approved by `shur1v`).
+- **Crash-Safe Live Wallpapers & Boot-Loop Elimination (`spark/theme/spark_wallpaper_engine.{h,cpp}`):**
+  - Removed `QMovie` and its 192 MiB `frameCache` completely (fixing the fatal non-recursive `std::mutex` deadlock on GIF selection).
+  - Routed `.gif`, `.webp`, `.apng`, `.mp4`, `.webm`, `.mkv` through off-thread FFmpeg `AnimatedWallpaperPlayer` (`<= 1080p`, `<= 24 fps`, `AV_PIX_FMT_PAL8` alpha support) with `BuildProcessedPixmap` moved outside `State().mutex` on both static and animated paths.
+  - Pre-decode validation (`validateCandidate`) before persisting to `settings.ini` (`25 MB` static / `50 MB` animated / `200 MB` video, `<= 8192x8192` static downscaled via `QImageReader::setScaledSize` + `setAllocationLimit(128)`, `<= 4096x4096` animated/video + frame-0 FFmpeg probe).
+  - Two-phase startup crash-sentinel (`Theme.WallpaperLoadPending` + `Theme.WallpaperQuarantine`) disabling offending wallpapers automatically after 1 crash with toast notification, covering both whole-app and per-chat (`spark_local_premium.cpp`) wallpapers.
+- **Restrained Layered UI Overhaul (`spark/theme/spark_surface_theme.{h,cpp}`, `spark/ui/spark_theme_studio_ui.{h,cpp}`):**
+  - 12 semantic color roles (`0..7` preserved + `FolderRailBg`, `ElevatedSurfaceBg`, `MutedSurfaceBg`, `SecondaryTextFg`) mapped to 52 `style::main_palette` targets via `setColor` (zero edits to `colors.palette`, `basic.style`, `stdafx.h`, `style_core_font.h`).
+  - 5 grouped glass opacity layers (`FolderRail`, `Sidebar`, `Header`, `Chat`, `Composer`); blocked wallpaper slicing behind detached `Qt::Popup` / `Qt::ToolTip`.
+  - Switchable rounded composer geometry (`FloatingPill` / `DockedBar` with `< 460px` narrow-width inset adaptation) wired in both `history/history_widget.cpp` and `history/view/controls/history_view_compose_controls.cpp`.
+  - Transparent `Ui::EmojiButton` (`ui/controls/emoji_button.cpp`, eliminating opaque square cutout), glass `Ui::PinnedBar` (`ui/chat/pinned_bar.cpp`), translucent rounded `UnreadBar` (`history/view/history_view_element.cpp`), `FolderRail` glass (`window/window_filters_menu.cpp`).
+  - Replaced `"Cyber Neon"` with `"Graphite Slate"` (6 restrained presets led by `"Discord Frost"`), removed `CyberNeon`/`GoldPrestige` from icon picker while preserving `Obsidian=4`/`StealthGray=5` ordinals & migrating legacy `2`/`3` -> `0`, decluttered default peer menu (`defaultPinnedPeerMenuActions()` -> empty), added WCAG AA (`>= 4.5:1`) contrast warning + always-visible `"Reset to Safe Theme"` (`Ctrl+Alt+Shift+R`), and `.sparktheme.json` v2 -> v3 migration.
+- **Monochrome Vector `QuickHudBar` & Rewritten Unified Inbox (`spark/ui/spark_quick_hud_bar.{h,cpp}`, `spark/features/spark_unified_inbox.{h,cpp}`, `spark/ui/spark_multiaccount_dev_box.cpp`):**
+  - Removed Streamer Blur button permanently from the bottom HUD (6 -> 5 cells) and replaced all Unicode color emojis with native monochrome `st::menuIcon*` (`menuIconStealth`, `menuIconNotifications`, `menuIconHourglass`, `menuIconChats`, `menuIconSoundOn`) with non-overlapping badge pills.
+  - Rewrote `ShowUnifiedUnreadInboxBox` into a custom-painted `62px` card canvas with deterministic account color chips, filter chips (`All Accounts`, per-account, `Mentions (@)`, `Include Muted`), search, account-switch toast, and clean empty state.
+- **Global Font Manager & Static Cyrillic Catalog (`spark/fonts/spark_font_manager.{h,cpp}`, `spark/fonts/spark_font_catalog.{h,cpp}`, `spark/ui/spark_font_manager_box.{h,cpp}`, `core/application.cpp`):**
+  - Early `<appDataDir>/fonts/` registration before `style::SetCustomFont()` & `style::internal::StartFonts()`, Windows 11 `Cascadia Mono` substitution fix, `QFontDatabase::Cyrillic` system filter, local `.ttf`/`.otf` import (`<= 16 MB`, magic verified), 11 curated static-weight Cyrillic TTF families (34 commit-pinned files with verified SHA-256 — zero variable fonts for Windows GDI safety), isolated Latin+Cyrillic+Code live preview, explicit `"Restart Now"` banner & `"Reset to Default"`.
+- **Expanded On-Demand AI Model Hub & GGUF Chat Templates (`spark/core/spark_asset_installer.{h,cpp}`, `spark/ai/spark_model_catalog.{h,cpp}`, `spark/ai/spark_llama_engine.cpp`, `spark/ui/spark_ai_hub_ocr.cpp`):**
+  - Shared process-lifetime resumable HTTPS `AssetInstaller` (survives modal close, HTTP `Range` resume, `QStorageInfo` disk check, streaming SHA-256, rejects `http://`/loopback/RFC1918).
+  - On-demand catalog (zero pre-downloading; 3 packaged defaults untouched): 11 LLMs (3 tiers), 5 Whisper models, 3 strictly 384-dim INT8 ONNX Embedding bundles (paired with `tokenizer.json` + re-index notice), Custom GGUF local file & HTTPS URL (`models-manifest.json`), `availGb` + DXGI VRAM fit badges.
+  - Updated `LlamaEngine` to apply loaded GGUF `llama_model_chat_template` via `llama_chat_apply_template` + expanded stop tokens (`<end_of_turn>`, `<|end|>`, `<|eot_id|>`, `<|eom_id|>`).
+- **Zero-Login Visual Self-Verification & Build Evidence:**
+  - `configure_spark_native.py` exit `0` (`LTO=OFF`, `cmake 3.31.6`, `ninja 1.13.2`, `.ninja_deps` `VALID`, `force_link: false`).
+  - Guarded incremental builds [guard-build-20261128T104220093545Z.log](<.buildenv/native-build/guard-build-20261128T104220093545Z.log>) & polish pass [guard-build-20261128T105406393670Z.log](<.buildenv/native-build/guard-build-20261128T105406393670Z.log>) exit `0` (`planned_objects: 0` after build, zero `/FORCE`, `LTO=OFF`).
+  - Staged [spark31-release candidate](<dist/Spark-alpha-20261128-spark31-release/Spark.exe>) (`287,321,088` bytes, SHA256 `d965e8dfaefe2dcf3ed53e35d043fa1be5c3015a606aa9bfe7567ca17b2a4291`), preserving all earlier candidates.
+  - [Runtime check](<.audit/spark31-release-runtime-verification.json>) PASS (`936` runtime files SHA256, `3` packaged models SHA256, portable Python imports `PASS`).
+  - Zero-login visual & crash-sentinel check ([verify_spark_visual.ps1](<scripts/verify_spark_visual.ps1>)) **VISUAL_DUMP_PASS**: 6 rendered PNGs visually inspected with vision (`01_theme_studio.png`, `02_font_manager.png`, `03_ai_model_hub.png`, `04_surface_gallery_floating.png`, `05_surface_gallery_docked.png`, `06_unified_inbox_preview.png`), corrupt `.gif` rejected cleanly (`corrupt_gif_rejected: true`), startup crash-sentinel rollback & `Theme.WallpaperQuarantine` verified end-to-end.
+  - Isolated GUI startup check (`.buildenv/gui-alpha-20261128-spark31-release`): `gui_startup_verified: true`, `window_visible: true`, `api_id_invalid_count: 0`, `real_login_performed: false`.
+  - `verify_catalog_manifests.py --probe`: `hf_ok=18/18`, `font_files_ok=34/34`, `fam_err=0`.
+  - `43/43` Python unit tests PASS (`test_wallpaper_and_catalog.py` added); `export_current_sources.py --verify`: `156` source files, `117` tracked changed files, `0` mismatches, `secrets_exported: false`.
 
 ## Следующие действия по порядку
 

@@ -466,11 +466,9 @@ void saveStreamerWhitelistLocked(NextGenState &s) {
 }
 
 [[nodiscard]] QStringList defaultPinnedPeerMenuActions() {
-	return QStringList{
-		QStringLiteral("split"),
-		QStringLiteral("snooze"),
-		QStringLiteral("ghost"),
-	};
+	// Keep the peer context menu uncluttered by default; all Spark actions live
+	// cleanly inside the single compact "Spark Tools ->" submenu unless pinned by user.
+	return {};
 }
 
 [[nodiscard]] QStringList normalizePeerMenuActions(const QStringList &actionIds) {

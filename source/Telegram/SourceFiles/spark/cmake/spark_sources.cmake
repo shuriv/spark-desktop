@@ -22,6 +22,11 @@ set(SPARK_CORE_HEADERS
   ${SPARK_SOURCE_ROOT}/spark/spark_host_adapter.h
   ${SPARK_SOURCE_ROOT}/spark/spark_runtime.h
   ${SPARK_SOURCE_ROOT}/spark/spark_async.h
+  ${SPARK_SOURCE_ROOT}/spark/core/spark_asset_installer.h
+  ${SPARK_SOURCE_ROOT}/spark/fonts/spark_font_manager.h
+  ${SPARK_SOURCE_ROOT}/spark/fonts/spark_font_catalog.h
+  ${SPARK_SOURCE_ROOT}/spark/theme/spark_wallpaper_engine.h
+  ${SPARK_SOURCE_ROOT}/spark/theme/spark_surface_theme.h
   ${SPARK_SOURCE_ROOT}/spark/storage/spark_schema.h
   ${SPARK_SOURCE_ROOT}/spark/storage/spark_database.h
   ${SPARK_SOURCE_ROOT}/spark/storage/spark_archive_crypto.h
@@ -31,6 +36,7 @@ set(SPARK_CORE_HEADERS
   ${SPARK_SOURCE_ROOT}/spark/features/spark_media_radar.h
   ${SPARK_SOURCE_ROOT}/spark/features/spark_nextgen.h
   ${SPARK_SOURCE_ROOT}/spark/features/spark_power_tools.h
+  ${SPARK_SOURCE_ROOT}/spark/features/spark_unified_inbox.h
   ${SPARK_SOURCE_ROOT}/spark/features/spark_url_sanitizer.h
   ${SPARK_SOURCE_ROOT}/spark/media/spark_media_studio.h
   ${SPARK_SOURCE_ROOT}/spark/plugins/spark_plugin_engine.h
@@ -38,19 +44,24 @@ set(SPARK_CORE_HEADERS
   ${SPARK_SOURCE_ROOT}/spark/plugins/spark_python_modules.h
   ${SPARK_SOURCE_ROOT}/spark/ai/spark_ai_engine.h
   ${SPARK_SOURCE_ROOT}/spark/ai/spark_llama_engine.h
+  ${SPARK_SOURCE_ROOT}/spark/ai/spark_model_catalog.h
   ${SPARK_SOURCE_ROOT}/spark/ai/spark_whisper_engine.h
   ${SPARK_SOURCE_ROOT}/spark/ai/spark_embedding_engine.h
   ${SPARK_SOURCE_ROOT}/spark/ai/spark_hybrid_search.h
   ${SPARK_SOURCE_ROOT}/spark/ui/command_palette_box.h
   ${SPARK_SOURCE_ROOT}/spark/ui/revisions_box.h
   ${SPARK_SOURCE_ROOT}/spark/ui/spark_batch3_ui.h
+  ${SPARK_SOURCE_ROOT}/spark/ui/spark_font_manager_box.h
   ${SPARK_SOURCE_ROOT}/spark/ui/spark_nextgen_ui.h
   ${SPARK_SOURCE_ROOT}/spark/ui/spark_power_boxes.h
+  ${SPARK_SOURCE_ROOT}/spark/ui/spark_quick_hud_bar.h
   ${SPARK_SOURCE_ROOT}/spark/ui/spark_settings_box.h
   ${SPARK_SOURCE_ROOT}/spark/ui/spark_theme_studio.h
+  ${SPARK_SOURCE_ROOT}/spark/ui/spark_theme_studio_ui.h
   ${SPARK_SOURCE_ROOT}/spark/ui/spark_v3_storage_insights.h
   ${SPARK_SOURCE_ROOT}/spark/ui/spark_v3_vault_cart.h
   ${SPARK_SOURCE_ROOT}/spark/ui/spark_v3_workspaces_dev.h
+  ${SPARK_SOURCE_ROOT}/spark/ui/spark_visual_gallery.h
   ${SPARK_SOURCE_ROOT}/spark/ui/plugin_settings_box.h
 )
 
@@ -60,6 +71,11 @@ set(SPARK_CORE_SOURCES
   ${SPARK_SOURCE_ROOT}/spark/spark_host.cpp
   ${SPARK_SOURCE_ROOT}/spark/spark_host_adapter.cpp
   ${SPARK_SOURCE_ROOT}/spark/spark_runtime.cpp
+  ${SPARK_SOURCE_ROOT}/spark/core/spark_asset_installer.cpp
+  ${SPARK_SOURCE_ROOT}/spark/fonts/spark_font_manager.cpp
+  ${SPARK_SOURCE_ROOT}/spark/fonts/spark_font_catalog.cpp
+  ${SPARK_SOURCE_ROOT}/spark/theme/spark_wallpaper_engine.cpp
+  ${SPARK_SOURCE_ROOT}/spark/theme/spark_surface_theme.cpp
   ${SPARK_SOURCE_ROOT}/spark/storage/spark_database.cpp
   ${SPARK_SOURCE_ROOT}/spark/storage/spark_archive_crypto.cpp
   ${SPARK_SOURCE_ROOT}/spark/features/anti_delete_controller.cpp
@@ -68,6 +84,7 @@ set(SPARK_CORE_SOURCES
   ${SPARK_SOURCE_ROOT}/spark/features/spark_media_radar.cpp
   ${SPARK_SOURCE_ROOT}/spark/features/spark_nextgen.cpp
   ${SPARK_SOURCE_ROOT}/spark/features/spark_power_tools.cpp
+  ${SPARK_SOURCE_ROOT}/spark/features/spark_unified_inbox.cpp
   ${SPARK_SOURCE_ROOT}/spark/features/spark_url_sanitizer.cpp
   ${SPARK_SOURCE_ROOT}/spark/media/spark_media_studio.cpp
   ${SPARK_SOURCE_ROOT}/spark/plugins/spark_plugin_engine.cpp
@@ -75,6 +92,7 @@ set(SPARK_CORE_SOURCES
   ${SPARK_SOURCE_ROOT}/spark/plugins/spark_python_modules.cpp
   ${SPARK_SOURCE_ROOT}/spark/ai/spark_ai_engine.cpp
   ${SPARK_SOURCE_ROOT}/spark/ai/spark_llama_engine.cpp
+  ${SPARK_SOURCE_ROOT}/spark/ai/spark_model_catalog.cpp
   ${SPARK_SOURCE_ROOT}/spark/ai/spark_whisper_engine.cpp
   ${SPARK_SOURCE_ROOT}/spark/ai/spark_embedding_engine.cpp
   ${SPARK_SOURCE_ROOT}/spark/ai/spark_hybrid_search.cpp
@@ -83,13 +101,17 @@ set(SPARK_CORE_SOURCES
   ${SPARK_SOURCE_ROOT}/spark/ui/spark_ai_hub_ocr.cpp
   ${SPARK_SOURCE_ROOT}/spark/ui/spark_batch3_ui.cpp
   ${SPARK_SOURCE_ROOT}/spark/ui/spark_crm_threads_box.cpp
+  ${SPARK_SOURCE_ROOT}/spark/ui/spark_font_manager_box.cpp
   ${SPARK_SOURCE_ROOT}/spark/ui/spark_multiaccount_dev_box.cpp
   ${SPARK_SOURCE_ROOT}/spark/ui/spark_power_boxes.cpp
+  ${SPARK_SOURCE_ROOT}/spark/ui/spark_quick_hud_bar.cpp
   ${SPARK_SOURCE_ROOT}/spark/ui/spark_settings_box.cpp
   ${SPARK_SOURCE_ROOT}/spark/ui/spark_theme_studio.cpp
+  ${SPARK_SOURCE_ROOT}/spark/ui/spark_theme_studio_ui.cpp
   ${SPARK_SOURCE_ROOT}/spark/ui/spark_v3_storage_insights.cpp
   ${SPARK_SOURCE_ROOT}/spark/ui/spark_v3_vault_cart.cpp
   ${SPARK_SOURCE_ROOT}/spark/ui/spark_v3_workspaces_dev.cpp
+  ${SPARK_SOURCE_ROOT}/spark/ui/spark_visual_gallery.cpp
   ${SPARK_SOURCE_ROOT}/spark/ui/plugin_settings_box.cpp
 )
 

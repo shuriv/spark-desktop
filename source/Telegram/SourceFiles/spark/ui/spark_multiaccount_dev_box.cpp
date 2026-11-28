@@ -6,6 +6,7 @@
 
 #include "spark/features/spark_nextgen.h"
 #include "spark/features/spark_power_tools.h"
+#include "spark/features/spark_unified_inbox.h"
 #include "spark/spark_i18n.h"
 #include "spark/spark_settings.h"
 #include "spark/ui/command_palette_box.h"
@@ -45,10 +46,13 @@
 #include "ui/chat/attach/attach_prepare.h"
 #include "ui/image/image.h"
 #include "ui/layers/generic_box.h"
+#include "ui/painter.h"
+#include "ui/rp_widget.h"
 #include "ui/text/text_entity.h"
 #include "ui/toast/toast.h"
 #include "ui/vertical_list.h"
 #include "ui/widgets/buttons.h"
+#include "ui/widgets/checkbox.h"
 #include "ui/widgets/fields/input_field.h"
 #include "ui/widgets/labels.h"
 #include "ui/widgets/menu/menu_action.h"
@@ -72,8 +76,12 @@
 #include <QtCore/QStringDecoder>
 #include <QtCore/QUrl>
 #include <QtGui/QClipboard>
+#include <QtGui/QFontMetrics>
 #include <QtGui/QGuiApplication>
 #include <QtGui/QImage>
+#include <QtGui/QMouseEvent>
+#include <QtGui/QPainter>
+#include <QtGui/QPainterPath>
 
 #include <algorithm>
 #include <cmath>
@@ -432,6 +440,293 @@ void SendItemCopyToSession(
 
 } // namespace
 
+namespace {
+
+class UnifiedInboxCanvas final : public ::Ui::RpWidget {
+public:
+	using ClickCallback = Fn<void(const Spark::UnifiedInbox::InboxEntry &)>;
+
+	UnifiedInboxCanvas(QWidget *parent, ClickCallback onClick)
+	: ::Ui::RpWidget(parent)
+	, _onClick(std::move(onClick)) {
+		setMouseTracking(true);
+		setCursor(style::cur_pointer);
+	}
+
+	void setEntries(QVector<Spark::UnifiedInbox::InboxEntry> entries, bool hadAnyBeforeFilter) {
+		_entries = std::move(entries);
+		_hadAnyBeforeFilter = hadAnyBeforeFilter;
+		_hovered = -1;
+		const int rowH = style::ConvertScale(62);
+		const int gap = style::ConvertScale(6);
+		const int totalH = _entries.isEmpty()
+			? style::ConvertScale(116)
+			: (_entries.size() * (rowH + gap) + style::ConvertScale(8));
+		setMinimumHeight(totalH);
+		resize(width(), totalH);
+		update();
+	}
+
+protected:
+	void paintEvent(QPaintEvent *) override {
+		QPainter p(this);
+		PainterHighQualityEnabler hq(p);
+
+		const int padX = style::ConvertScale(14);
+		const int cardW = std::max(style::ConvertScale(140), width() - padX * 2);
+
+		if (_entries.isEmpty()) {
+			const QRect emptyCard(padX, style::ConvertScale(10), cardW, style::ConvertScale(94));
+			p.setPen(QPen(st::shadowFg->c, 1.0));
+			p.setBrush(st::windowBgOver->c);
+			p.drawRoundedRect(emptyCard, style::ConvertScale(10), style::ConvertScale(10));
+
+			QFont titleF = font();
+			titleF.setPointSizeF(10.0);
+			titleF.setWeight(QFont::DemiBold);
+			p.setFont(titleF);
+			p.setPen(st::windowFg->c);
+			const auto title = _hadAnyBeforeFilter
+				? Spark::Tr("No matching unread chats", "Нет совпадений по фильтру", "Keine passenden Chats")
+				: Spark::Tr("All caught up", "Всё прочитано", "Alles gelesen");
+			p.drawText(
+				QRect(emptyCard.left() + 16, emptyCard.top() + 20, emptyCard.width() - 32, 24),
+				Qt::AlignCenter,
+				title);
+
+			QFont subF = font();
+			subF.setPointSizeF(8.8);
+			p.setFont(subF);
+			p.setPen(st::windowSubTextFg->c);
+			const auto sub = _hadAnyBeforeFilter
+				? Spark::Tr("Try clearing your search or selecting All Accounts.", "Очистите поиск или выберите «Все аккаунты».", "Suche leeren oder Alle Konten wählen.")
+				: Spark::Tr("Zero unread messages across your signed-in accounts.", "Нет непрочитанных сообщений ни в одном аккаунте.", "Keine ungelesenen Nachrichten in allen Konten.");
+			p.drawText(
+				QRect(emptyCard.left() + 16, emptyCard.top() + 48, emptyCard.width() - 32, 24),
+				Qt::AlignCenter,
+				sub);
+			return;
+		}
+
+		const int rowH = style::ConvertScale(62);
+		const int gap = style::ConvertScale(6);
+		const int radius = style::ConvertScale(10);
+		const int avatarD = style::ConvertScale(38);
+
+		QFont titleFont = font();
+		titleFont.setPointSizeF(9.6);
+		titleFont.setWeight(QFont::DemiBold);
+		const QFontMetrics titleFm(titleFont);
+
+		QFont previewFont = font();
+		previewFont.setPointSizeF(8.8);
+		const QFontMetrics previewFm(previewFont);
+
+		QFont chipFont = font();
+		chipFont.setPointSizeF(7.6);
+		chipFont.setWeight(QFont::DemiBold);
+		const QFontMetrics chipFm(chipFont);
+
+		for (int i = 0; i < _entries.size(); ++i) {
+			const auto &e = _entries[i];
+			const QRect card(padX, i * (rowH + gap) + style::ConvertScale(2), cardW, rowH);
+			const bool hovered = (i == _hovered);
+
+			QColor cardBg = hovered ? st::windowBgOver->c : st::windowBg->c;
+			if (!hovered) {
+				cardBg = cardBg.lighter(108);
+			}
+			QColor border = e.unreadMentions > 0
+				? st::windowActiveTextFg->c
+				: st::shadowFg->c;
+			border.setAlpha(e.unreadMentions > 0 ? 110 : (hovered ? 120 : 65));
+
+			p.setPen(QPen(border, 1.0));
+			p.setBrush(cardBg);
+			p.drawRoundedRect(QRectF(card).adjusted(0.5, 0.5, -0.5, -0.5), radius, radius);
+
+			// Left subtle account accent bar (3px)
+			QColor accentBar = e.accountChipColor;
+			accentBar.setAlpha(215);
+			p.setPen(Qt::NoPen);
+			p.setBrush(accentBar);
+			p.drawRoundedRect(
+				QRectF(card.left() + 3, card.top() + 10, 3.0, card.height() - 20),
+				1.5,
+				1.5);
+
+			// Circular initials avatar
+			const QRect avatarRect(
+				card.left() + style::ConvertScale(13),
+				card.top() + (card.height() - avatarD) / 2,
+				avatarD,
+				avatarD);
+			QColor avBg = e.accountChipColor;
+			avBg.setAlpha(55);
+			p.setBrush(avBg);
+			p.setPen(QPen(accentBar, 1.0));
+			p.drawEllipse(avatarRect);
+
+			p.setFont(titleFont);
+			p.setPen(st::windowFg->c);
+			p.drawText(avatarRect, Qt::AlignCenter, e.peerInitials);
+
+			// Text column bounds
+			const int textLeft = avatarRect.right() + style::ConvertScale(11);
+			const int rightPad = style::ConvertScale(12);
+			const int row1Y = card.top() + style::ConvertScale(9);
+			const int row1H = style::ConvertScale(21);
+			const int row2Y = card.top() + style::ConvertScale(32);
+			const int row2H = style::ConvertScale(20);
+
+			// Top-right timestamp
+			int row1Right = card.right() - rightPad;
+			if (!e.timeText.isEmpty()) {
+				const int timeW = chipFm.horizontalAdvance(e.timeText) + 4;
+				p.setFont(chipFont);
+				p.setPen(st::windowSubTextFg->c);
+				p.drawText(
+					QRect(row1Right - timeW, row1Y, timeW, row1H),
+					Qt::AlignRight | Qt::AlignVCenter,
+					e.timeText);
+				row1Right -= (timeW + style::ConvertScale(8));
+			}
+
+			// Account color chip next to chat title
+			const auto chipText = e.accountShortTag.isEmpty() ? e.accountName : e.accountShortTag;
+			const int chipW = std::min(
+				style::ConvertScale(96),
+				chipFm.horizontalAdvance(chipText) + style::ConvertScale(12));
+			const int titleMaxW = std::max(
+				style::ConvertScale(60),
+				row1Right - textLeft - chipW - style::ConvertScale(8));
+
+			p.setFont(titleFont);
+			p.setPen(st::windowFg->c);
+			const auto elidedTitle = titleFm.elidedText(e.peerTitle, Qt::ElideRight, titleMaxW);
+			const int actualTitleW = titleFm.horizontalAdvance(elidedTitle);
+			p.drawText(
+				QRect(textLeft, row1Y, actualTitleW + 2, row1H),
+				Qt::AlignLeft | Qt::AlignVCenter,
+				elidedTitle);
+
+			const QRect chipRect(
+				textLeft + actualTitleW + style::ConvertScale(7),
+				row1Y + style::ConvertScale(2),
+				chipW,
+				style::ConvertScale(17));
+			QColor chipBg = e.accountChipColor;
+			chipBg.setAlpha(42);
+			p.setPen(QPen(accentBar, 1.0));
+			p.setBrush(chipBg);
+			p.drawRoundedRect(chipRect, style::ConvertScale(8), style::ConvertScale(8));
+			p.setFont(chipFont);
+			p.setPen(st::windowFg->c);
+			p.drawText(
+				chipRect.adjusted(4, 0, -4, 0),
+				Qt::AlignCenter,
+				chipFm.elidedText(chipText, Qt::ElideRight, std::max(10, chipW - 8)));
+
+			// Bottom-right unread + mention badges
+			int row2Right = card.right() - rightPad;
+			const auto drawBadgePill = [&](const QString &label, const QColor &bg, const QColor &fg) {
+				const int bw = std::max(
+					style::ConvertScale(22),
+					chipFm.horizontalAdvance(label) + style::ConvertScale(12));
+				const QRect br(row2Right - bw, row2Y + style::ConvertScale(1), bw, style::ConvertScale(18));
+				p.setPen(Qt::NoPen);
+				p.setBrush(bg);
+				p.drawRoundedRect(br, style::ConvertScale(9), style::ConvertScale(9));
+				p.setFont(chipFont);
+				p.setPen(fg);
+				p.drawText(br, Qt::AlignCenter, label);
+				row2Right -= (bw + style::ConvertScale(5));
+			};
+
+			if (e.unreadCount > 0) {
+				QColor bg = e.muted ? st::windowBgOver->c : st::windowBgActive->c;
+				QColor fg = e.muted ? st::windowSubTextFg->c : st::windowFgActive->c;
+				drawBadgePill(
+					e.unreadCount > 999 ? u"999+"_q : QString::number(e.unreadCount),
+					bg,
+					fg);
+			}
+			if (e.unreadMentions > 0) {
+				drawBadgePill(
+					u"@%1"_q.arg(e.unreadMentions),
+					st::windowActiveTextFg->c,
+					st::windowFgActive->c);
+			}
+
+			// Bottom-left preview snippet
+			const int previewW = std::max(style::ConvertScale(40), row2Right - textLeft - style::ConvertScale(6));
+			p.setFont(previewFont);
+			p.setPen(st::windowSubTextFg->c);
+			const auto previewText = e.previewText.isEmpty()
+				? Spark::Tr("Unread messages", "Непрочитанные сообщения", "Ungelesene Nachrichten")
+				: e.previewText;
+			p.drawText(
+				QRect(textLeft, row2Y, previewW, row2H),
+				Qt::AlignLeft | Qt::AlignVCenter,
+				previewFm.elidedText(previewText, Qt::ElideRight, previewW));
+		}
+	}
+
+	void mouseMoveEvent(QMouseEvent *e) override {
+		const int idx = indexAt(e->pos());
+		if (idx != _hovered) {
+			_hovered = idx;
+			setCursor(idx >= 0 ? style::cur_pointer : style::cur_default);
+			update();
+		}
+	}
+
+	void leaveEventHook(QEvent *) override {
+		if (_hovered != -1) {
+			_hovered = -1;
+			setCursor(style::cur_default);
+			update();
+		}
+	}
+
+	void mouseReleaseEvent(QMouseEvent *e) override {
+		if (e->button() != Qt::LeftButton) {
+			return;
+		}
+		const int idx = indexAt(e->pos());
+		if (idx >= 0 && idx < _entries.size() && _onClick) {
+			_onClick(_entries[idx]);
+		}
+	}
+
+private:
+	[[nodiscard]] int indexAt(QPoint pt) const {
+		if (_entries.isEmpty()) {
+			return -1;
+		}
+		const int rowH = style::ConvertScale(62);
+		const int gap = style::ConvertScale(6);
+		const int stride = rowH + gap;
+		const int relY = pt.y() - style::ConvertScale(2);
+		if (relY < 0) {
+			return -1;
+		}
+		const int idx = relY / stride;
+		const int inRow = relY % stride;
+		if (idx >= 0 && idx < _entries.size() && inRow <= rowH) {
+			return idx;
+		}
+		return -1;
+	}
+
+	QVector<Spark::UnifiedInbox::InboxEntry> _entries;
+	bool _hadAnyBeforeFilter = false;
+	int _hovered = -1;
+	ClickCallback _onClick;
+};
+
+} // namespace
+
 void ShowUnifiedUnreadInboxBox(Window::SessionController *controller) {
 	if (!Core::IsAppLaunched()) {
 		return;
@@ -446,139 +741,41 @@ void ShowUnifiedUnreadInboxBox(Window::SessionController *controller) {
 		return;
 	}
 
-	struct UnreadInboxEntry {
-		base::weak_ptr<Main::Account> accountWeak;
-		::PeerId peerId;
-		QString accountName;
-		QString peerTitle;
-		QString preview;
-		QString searchHaystack;
-		int unreadMessages = 0;
-		int unreadMarks = 0;
-		int unreadMentions = 0;
-		int unreadReactions = 0;
-		bool mutedOnly = false;
-		qint64 timestamp = 0;
-	};
-
-	std::vector<UnreadInboxEntry> items;
-	int activeAccountCount = 0;
-	for (const auto &entry : Core::App().domain().accounts()) {
-		if (!entry.account || !entry.account->sessionExists()) {
-			continue;
-		}
-		++activeAccountCount;
-		auto &session = entry.account->session();
-		const auto accountName = AccountDisplayLabel(&session);
-		const auto accountWeak = base::make_weak(entry.account.get());
-		const auto indexed = session.data().chatsList()->indexed();
-		for (const auto &row : indexed->all()) {
-			const auto history = row->history();
-			if (!history || !history->peer) {
-				continue;
-			}
-			const auto unread = history->chatListUnreadState();
-			int unreadMessages = unread.messages + unread.messagesMuted;
-			if (unreadMessages <= 0
-				&& history->unreadCountKnown()
-				&& history->unreadCount() > 0) {
-				unreadMessages = history->unreadCount();
-			}
-			const int unreadMarks = unread.marks + unread.marksMuted;
-			const int unreadMentions = unread.mentions;
-			const int unreadReactions = unread.reactions + unread.reactionsMuted;
-			if (unreadMessages <= 0
-				&& unreadMarks <= 0
-				&& unreadMentions <= 0
-				&& unreadReactions <= 0) {
-				continue;
-			}
-			const auto lastMsg = history->chatListMessage();
-			const auto ts = lastMsg
-				? static_cast<qint64>(lastMsg->date())
-				: static_cast<qint64>(history->chatListTimeId());
-			auto preview = lastMsg
-				? lastMsg->notificationText().text.simplified()
-				: QString();
-			if (preview.size() > 110) {
-				preview = preview.left(107) + u"..."_q;
-			}
-			const auto peerName = history->peer->name();
-			const auto peerUname = history->peer->username();
-			const auto haystack = u"%1 %2 %3 %4"_q.arg(
-				peerName,
-				peerUname,
-				accountName,
-				preview).toLower();
-			items.push_back({
-				.accountWeak = accountWeak,
-				.peerId = history->peer->id,
-				.accountName = accountName,
-				.peerTitle = peerName,
-				.preview = preview,
-				.searchHaystack = haystack,
-				.unreadMessages = unreadMessages,
-				.unreadMarks = unreadMarks,
-				.unreadMentions = unreadMentions,
-				.unreadReactions = unreadReactions,
-				.mutedOnly = (unread.messages == 0
-					&& unread.marks == 0
-					&& unread.mentions == 0
-					&& unread.reactions == 0),
-				.timestamp = ts,
-			});
-		}
-	}
-
-	std::sort(
-		items.begin(),
-		items.end(),
-		[](const UnreadInboxEntry &a, const UnreadInboxEntry &b) {
-			const bool aMention = (a.unreadMentions > 0);
-			const bool bMention = (b.unreadMentions > 0);
-			if (aMention != bMention) {
-				return aMention > bMention;
-			}
-			const bool aReact = (a.unreadReactions > 0);
-			const bool bReact = (b.unreadReactions > 0);
-			if (aReact != bReact) {
-				return aReact > bReact;
-			}
-			if (a.timestamp != b.timestamp) {
-				return a.timestamp > b.timestamp;
-			}
-			return a.unreadMessages > b.unreadMessages;
-		});
-
-	const int totalUnreadChats = static_cast<int>(items.size());
-	if (items.size() > kMaxInboxRows) {
-		items.resize(kMaxInboxRows);
-	}
+	const AccountId activeAccountId = controller
+		? static_cast<AccountId>(controller->session().userId().bare)
+		: AccountId(0);
 
 	ShowBoxOrGlobal(
 		controller,
-		Box([items = std::move(items), totalUnreadChats, activeAccountCount](
-				not_null<::Ui::GenericBox*> box) {
-			box->setWidth(st::boxWideWidth);
+		Box([controller, activeAccountId](not_null<::Ui::GenericBox*> box) {
+			box->setWidth(style::ConvertScale(480));
 			box->setTitle(Spark::TrValue(
-				"Unified Multi-Account Unread Inbox",
-				"Общий инбокс непрочитанного",
-				"Vereinter Multi-Konto-Posteingang"));
+				"Unified Multi-Account Inbox",
+				"Общий инбокс аккаунтов",
+				"Multi-Konto-Posteingang"));
+
+			struct State {
+				Spark::UnifiedInbox::Snapshot snapshot;
+				AccountId filterAccountId = 0; // 0 = All Accounts
+				bool mentionsOnly = false;
+				bool includeMuted = false;
+				QString searchNeedle;
+				UnifiedInboxCanvas *canvas = nullptr;
+				::Ui::FlatLabel *summaryLabel = nullptr;
+				::Ui::VerticalLayout *chipsHost = nullptr;
+			};
+			const auto state = box->lifetime().make_state<State>();
+			state->snapshot = Spark::UnifiedInbox::collectSnapshots(
+				activeAccountId,
+				state->includeMuted,
+				kMaxInboxRows);
 
 			const auto container = box->verticalLayout();
 
-			const auto summary = container->add(
-				object_ptr<::Ui::FlatLabel>(
-					container,
-					Spark::Tr(
-						"%1 unread chats across %2 active accounts",
-						"%1 непрочитанных чатов в %2 активных аккаунтах",
-						"%1 ungelesene Chats in %2 aktiven Konten")
-						.arg(totalUnreadChats)
-						.arg(activeAccountCount),
-					st::defaultFlatLabel),
+			state->summaryLabel = container->add(
+				object_ptr<::Ui::FlatLabel>(container, QString(), st::boxDividerLabel),
 				st::boxRowPadding);
-			summary->setTextColorOverride(st::windowSubTextFg->c);
+			state->summaryLabel->setTextColorOverride(st::windowSubTextFg->c);
 			::Ui::AddSkip(container, st::boxLittleSkip);
 
 			const auto filterField = container->add(
@@ -586,160 +783,174 @@ void ShowUnifiedUnreadInboxBox(Window::SessionController *controller) {
 					container,
 					st::defaultInputField,
 					Spark::TrValue(
-						"Filter by chat, @username, account, or message...",
-						"Фильтр по чату, @username, аккаунту или тексту...",
-						"Nach Chat, @username, Konto oder Text filtern..."),
+						"Search chat, account, or message preview...",
+						"Поиск по чату, аккаунту или сообщению...",
+						"Chat, Konto oder Nachricht suchen..."),
 					QString()),
 				st::boxRowPadding);
+
+			const auto mentionsCheck = container->add(
+				object_ptr<::Ui::Checkbox>(
+					container,
+					Spark::Tr("Mentions only (@)", "Только упоминания (@)", "Nur Erwähnungen (@)"),
+					false,
+					st::defaultCheckbox),
+				st::boxRowPadding);
+			const auto mutedCheck = container->add(
+				object_ptr<::Ui::Checkbox>(
+					container,
+					Spark::Tr("Include muted chats", "Включать заглушённые чаты", "Stummgeschaltete Chats anzeigen"),
+					false,
+					st::defaultCheckbox),
+				st::boxRowPadding);
+
+			state->chipsHost = container->add(object_ptr<::Ui::VerticalLayout>(container));
 			::Ui::AddSkip(container, st::boxLittleSkip);
 
-			struct RowBinding {
-				::Ui::SlideWrap<::Ui::VerticalLayout> *wrap = nullptr;
-				::Ui::VerticalLayout *inner = nullptr;
-				QString haystack;
+			const auto onEntryClicked = [box, controller, activeAccountId](
+					const Spark::UnifiedInbox::InboxEntry &entry) {
+				box->closeBox();
+				if (!Core::IsAppLaunched()) {
+					return;
+				}
+				Main::Account *targetAccount = nullptr;
+				for (const auto &accEntry : Core::App().domain().accounts()) {
+					if (accEntry.account
+						&& accEntry.account->sessionExists()
+						&& static_cast<AccountId>(accEntry.account->session().userId().bare) == entry.accountId) {
+						targetAccount = accEntry.account.get();
+						break;
+					}
+				}
+				if (!targetAccount) {
+					return;
+				}
+				const bool switchingAccount = (activeAccountId != 0 && entry.accountId != activeAccountId);
+				Core::App().domain().activate(not_null(targetAccount));
+				auto window = Core::App().separateWindowFor(not_null(targetAccount));
+				if (!window) {
+					window = Core::App().activeWindow();
+				}
+				if (!window) {
+					return;
+				}
+				if (const auto sc = window->sessionController()
+					; sc && &sc->session().account() == targetAccount) {
+					sc->showPeerHistory(
+						::PeerId(static_cast<uint64>(entry.peerId)),
+						::Window::SectionShow::Way::ClearStack,
+						ShowAtUnreadMsgId);
+					window->activate();
+					if (switchingAccount) {
+						sc->showToast(Spark::Tr(
+							"Switched to %1 -> %2",
+							"Переключено на %1 -> %2",
+							"Gewechselt zu %1 -> %2").arg(entry.accountShortTag, entry.peerTitle));
+					}
+				}
 			};
-			const auto rows = container->lifetime().make_state<
-				std::vector<RowBinding>
-			>();
 
-			auto emptyInner = object_ptr<::Ui::VerticalLayout>(container);
-			auto emptyInnerPtr = emptyInner.data();
-			::Ui::AddSkip(emptyInnerPtr);
-			emptyInnerPtr->add(
-				object_ptr<::Ui::FlatLabel>(
-					emptyInnerPtr,
-					items.empty()
-						? Spark::TrValue(
-							"All caught up! No unread chats across any account.",
-							"Всё прочитано! Непрочитанных чатов нет ни в одном аккаунте.",
-							"Alles gelesen! Keine ungelesenen Chats in allen Konten.")
-						: Spark::TrValue(
-							"No unread chats match this filter.",
-							"Нет непрочитанных чатов по этому фильтру.",
-							"Keine ungelesenen Chats entsprechen diesem Filter."),
-					st::boxLabel),
-				st::boxRowPadding);
-			const auto emptyWrap = container->add(
-				object_ptr<::Ui::SlideWrap<::Ui::VerticalLayout>>(
-					container,
-					std::move(emptyInner)));
-			emptyWrap->toggle(items.empty(), anim::type::instant);
-			emptyInnerPtr->setVisible(items.empty());
+			state->canvas = container->add(
+				object_ptr<UnifiedInboxCanvas>(container, onEntryClicked));
 
-			for (const auto &entry : items) {
-				auto rowInner = object_ptr<::Ui::VerticalLayout>(container);
-				auto rowPtr = rowInner.data();
-
-				QStringList badges;
-				if (entry.unreadMentions > 0) {
-					badges.push_back(u"@%1"_q.arg(entry.unreadMentions));
+			const auto refreshView = std::make_shared<Fn<void()>>();
+			*refreshView = [box, container, state] {
+				const auto needle = state->searchNeedle.trimmed().toLower();
+				QVector<Spark::UnifiedInbox::InboxEntry> filtered;
+				filtered.reserve(state->snapshot.entries.size());
+				for (const auto &e : state->snapshot.entries) {
+					if (state->filterAccountId != 0 && e.accountId != state->filterAccountId) {
+						continue;
+					}
+					if (state->mentionsOnly && e.unreadMentions <= 0) {
+						continue;
+					}
+					if (!needle.isEmpty()) {
+						const bool match = e.peerTitle.toLower().contains(needle)
+							|| e.accountName.toLower().contains(needle)
+							|| e.previewText.toLower().contains(needle);
+						if (!match) {
+							continue;
+						}
+					}
+					filtered.push_back(e);
 				}
-				if (entry.unreadReactions > 0) {
-					badges.push_back(u"\u2665%1"_q.arg(entry.unreadReactions));
+
+				state->summaryLabel->setText(Spark::Tr(
+					"%1 unread chats shown · %2 accounts",
+					"Показано %1 непрочитанных чатов · %2 аккаунта(ов)",
+					"%1 ungelesene Chats · %2 Konten")
+					.arg(filtered.size())
+					.arg(state->snapshot.accounts.size()));
+				state->canvas->setEntries(
+					std::move(filtered),
+					!state->snapshot.entries.isEmpty());
+				if (box->width() > 0) {
+					container->resizeToWidth(box->width());
 				}
-				if (entry.unreadMessages > 0) {
-					badges.push_back(QString::number(entry.unreadMessages));
-				} else if (entry.unreadMarks > 0) {
-					badges.push_back(Spark::Tr("unread", "непроч.", "ungelesen"));
+			};
+
+			const auto rebuildAccountChips = [container, state, refreshView] {
+				while (state->chipsHost->count() > 0) {
+					delete state->chipsHost->widgetAt(0);
 				}
-				const auto badgeText = badges.join(u" · "_q);
-				const auto timeText = (entry.timestamp > 0)
-					? QDateTime::fromSecsSinceEpoch(entry.timestamp)
-						.toLocalTime()
-						.toString(u"dd.MM HH:mm"_q)
-					: QString();
-
-				const auto titleText = u"%1  [%2]"_q.arg(
-					entry.peerTitle,
-					badgeText);
-				const auto rightLabel = timeText.isEmpty()
-					? entry.accountName
-					: u"%1 · %2"_q.arg(entry.accountName, timeText);
-
-				const auto btn = ::Settings::AddButtonWithLabel(
-					rowPtr,
-					rpl::single(titleText),
-					rpl::single(rightLabel),
-					st::settingsButton,
-					{
-						entry.unreadMentions > 0
-							? &st::menuIconUsername
-							: entry.mutedOnly
-							? &st::menuIconMute
-							: &st::menuIconChats,
-					});
-
-				if (!entry.preview.isEmpty()) {
-					const auto sub = rowPtr->add(
-						object_ptr<::Ui::FlatLabel>(
-							rowPtr,
-							entry.preview,
-							st::defaultFlatLabel),
+				if (state->snapshot.accounts.size() <= 1) {
+					return;
+				}
+				const auto accGroup = std::make_shared<::Ui::RadioenumGroup<AccountId>>(
+					state->filterAccountId);
+				state->chipsHost->add(
+					object_ptr<::Ui::Radioenum<AccountId>>(
+						state->chipsHost,
+						accGroup,
+						AccountId(0),
+						Spark::Tr(
+							"All Accounts (%1 unread)",
+							"Все аккаунты (%1 непроч.)",
+							"Alle Konten (%1 ungelesen)").arg(state->snapshot.entries.size()),
+						st::defaultCheckbox),
+					st::boxRowPadding);
+				for (const auto &acc : state->snapshot.accounts) {
+					state->chipsHost->add(
+						object_ptr<::Ui::Radioenum<AccountId>>(
+							state->chipsHost,
+							accGroup,
+							acc.accountId,
+							QStringLiteral("%1 (%2)").arg(acc.displayName).arg(acc.unreadChats),
+							st::defaultCheckbox),
 						st::boxRowPadding);
-					sub->setTextColorOverride(st::windowSubTextFg->c);
-					::Ui::AddSkip(rowPtr, st::boxLittleSkip);
 				}
-
-				const auto accountWeak = entry.accountWeak;
-				const auto targetPeerId = entry.peerId;
-				btn->setClickedCallback([box, accountWeak, targetPeerId] {
-					box->closeBox();
-					const auto accountStrong = accountWeak.get();
-					if (!accountStrong) {
-						return;
-					}
-					Core::App().domain().activate(accountStrong);
-					auto window = Core::App().separateWindowFor(not_null(accountStrong));
-					if (!window) {
-						window = Core::App().activeWindow();
-					}
-					if (!window) {
-						return;
-					}
-					if (const auto sc = window->sessionController()
-						; sc && &sc->session().account() == accountStrong) {
-						sc->showPeerHistory(
-							targetPeerId,
-							::Window::SectionShow::Way::ClearStack,
-							ShowAtUnreadMsgId);
-						window->activate();
-					}
+				accGroup->setChangedCallback([state, refreshView](AccountId nextId) {
+					state->filterAccountId = nextId;
+					(*refreshView)();
 				});
-
-				auto wrap = container->add(
-					object_ptr<::Ui::SlideWrap<::Ui::VerticalLayout>>(
-						container,
-						std::move(rowInner)));
-				rows->push_back({
-					.wrap = wrap,
-					.inner = rowPtr,
-					.haystack = entry.searchHaystack,
-				});
-			}
+			};
 
 			filterField->changes(
-			) | rpl::on_next([=] {
-				const auto needle = filterField->getLastText().trimmed().toLower();
-				bool anyVisible = false;
-				for (const auto &row : *rows) {
-					const bool matched = needle.isEmpty()
-						|| row.haystack.contains(needle);
-					if (row.inner) {
-						row.inner->setVisible(matched);
-					}
-					if (row.wrap) {
-						row.wrap->toggle(matched, anim::type::instant);
-					}
-					if (matched) {
-						anyVisible = true;
-					}
-				}
-				emptyInnerPtr->setVisible(!anyVisible);
-				emptyWrap->toggle(!anyVisible, anim::type::instant);
-				if (container->width() > 0) {
-					container->resizeToWidth(container->width());
-				}
+			) | rpl::on_next([state, filterField, refreshView] {
+				state->searchNeedle = filterField->getLastText();
+				(*refreshView)();
 			}, filterField->lifetime());
+
+			mentionsCheck->checkedChanges(
+			) | rpl::on_next([state, refreshView](bool checked) {
+				state->mentionsOnly = checked;
+				(*refreshView)();
+			}, box->lifetime());
+
+			mutedCheck->checkedChanges(
+			) | rpl::on_next([state, activeAccountId, rebuildAccountChips, refreshView](bool checked) {
+				state->includeMuted = checked;
+				state->snapshot = Spark::UnifiedInbox::collectSnapshots(
+					activeAccountId,
+					state->includeMuted,
+					kMaxInboxRows);
+				rebuildAccountChips();
+				(*refreshView)();
+			}, box->lifetime());
+
+			rebuildAccountChips();
+			(*refreshView)();
 
 			box->addButton(
 				Spark::TrValue("Close", "Закрыть", "Schließen"),

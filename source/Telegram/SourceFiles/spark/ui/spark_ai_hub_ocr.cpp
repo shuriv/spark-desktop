@@ -4,7 +4,9 @@
 
 #include "spark/ai/spark_embedding_engine.h"
 #include "spark/ai/spark_llama_engine.h"
+#include "spark/ai/spark_model_catalog.h"
 #include "spark/ai/spark_whisper_engine.h"
+#include "spark/core/spark_asset_installer.h"
 #include "spark/spark_i18n.h"
 #include "spark/spark_settings.h"
 #include "spark/spark_types.h"
@@ -86,6 +88,7 @@
 #include "base/weak_ptr.h"
 #include "boxes/abstract_box.h"
 #include "core/application.h"
+#include "core/file_utilities.h"
 #include "data/data_folder.h"
 #include "data/data_groups.h"
 #include "data/data_peer.h"
@@ -105,6 +108,7 @@
 #include "ui/toast/toast.h"
 #include "ui/vertical_list.h"
 #include "ui/widgets/buttons.h"
+#include "ui/widgets/checkbox.h"
 #include "ui/widgets/fields/input_field.h"
 #include "ui/widgets/labels.h"
 #include "ui/wrap/slide_wrap.h"
@@ -410,26 +414,7 @@ void ShowSparkBox(
 }
 
 [[nodiscard]] QString WritableModelsDir() {
-	const auto dir = SparkSettings::appDataDir() + QStringLiteral("/models");
-	QDir().mkpath(dir);
-	return dir;
-}
-
-[[nodiscard]] QString PackagedModelsDir() {
-	return QCoreApplication::applicationDirPath()
-		+ QStringLiteral("/spark_runtime/models");
-}
-
-[[nodiscard]] QString ResolveExistingProfilePath(const QString &fileName) {
-	const auto packaged = PackagedModelsDir() + QLatin1Char('/') + fileName;
-	if (QFileInfo::exists(packaged) && QFileInfo(packaged).isFile()) {
-		return packaged;
-	}
-	const auto userPath = WritableModelsDir() + QLatin1Char('/') + fileName;
-	if (QFileInfo::exists(userPath) && QFileInfo(userPath).isFile()) {
-		return userPath;
-	}
-	return {};
+	return ModelCatalog::writableModelsDir();
 }
 
 [[nodiscard]] bool PathsReferToSameFile(const QString &a, const QString &b) {
@@ -499,95 +484,28 @@ struct SystemRamInfo {
 	return info;
 }
 
-enum class HubModelKind {
-	Llm,
-	Whisper,
-};
-
-struct HubModelProfile {
-	QString id;
-	QString displayName;
-	QString fileName;
-	QString url;
-	QString sizeLabel;
-	double minRamGb = 0.0;
-	bool isDefault = false;
-	HubModelKind kind = HubModelKind::Llm;
-};
-
-[[nodiscard]] std::vector<HubModelProfile> BuildModelProfiles() {
-	return {
-		{
-			QStringLiteral("qwen25-0.5b"),
-			QStringLiteral("Qwen2.5-0.5B-Instruct (Q4_K_M)"),
-			QStringLiteral("Qwen2.5-0.5B-Instruct-Q4_K_M.gguf"),
-			QString(),
-			QStringLiteral("~398 MB"),
-			0.0,
-			true,
-			HubModelKind::Llm,
-		},
-		{
-			QStringLiteral("gemma3-1b"),
-			QStringLiteral("Gemma-3-1B-IT (Q4_K_M)"),
-			QStringLiteral("google_gemma-3-1b-it-Q4_K_M.gguf"),
-			QStringLiteral("https://huggingface.co/bartowski/google_gemma-3-1b-it-GGUF/resolve/main/google_gemma-3-1b-it-Q4_K_M.gguf"),
-			QStringLiteral("~806 MB"),
-			4.0,
-			false,
-			HubModelKind::Llm,
-		},
-		{
-			QStringLiteral("qwen25-1.5b"),
-			QStringLiteral("Qwen2.5-1.5B-Instruct (Q4_K_M)"),
-			QStringLiteral("qwen2.5-1.5b-instruct-q4_k_m.gguf"),
-			QStringLiteral("https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF/resolve/main/qwen2.5-1.5b-instruct-q4_k_m.gguf"),
-			QStringLiteral("~1.12 GB"),
-			6.0,
-			false,
-			HubModelKind::Llm,
-		},
-		{
-			QStringLiteral("qwen3-1.7b"),
-			QStringLiteral("Qwen3-1.7B (Q4_K_M)"),
-			QStringLiteral("Qwen3-1.7B-Q4_K_M.gguf"),
-			QStringLiteral("https://huggingface.co/Qwen/Qwen3-1.7B-GGUF/resolve/main/Qwen3-1.7B-Q4_K_M.gguf"),
-			QStringLiteral("~1.28 GB"),
-			6.0,
-			false,
-			HubModelKind::Llm,
-		},
-		{
-			QStringLiteral("qwen25-3b"),
-			QStringLiteral("Qwen2.5-3B-Instruct (Q4_K_M)"),
-			QStringLiteral("qwen2.5-3b-instruct-q4_k_m.gguf"),
-			QStringLiteral("https://huggingface.co/Qwen/Qwen2.5-3B-Instruct-GGUF/resolve/main/qwen2.5-3b-instruct-q4_k_m.gguf"),
-			QStringLiteral("~2.10 GB"),
-			8.0,
-			false,
-			HubModelKind::Llm,
-		},
-		{
-			QStringLiteral("whisper-small"),
-			QStringLiteral("Whisper Small Multilingual (ggml-small.bin)"),
-			QStringLiteral("ggml-small.bin"),
-			QStringLiteral("https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small.bin"),
-			QStringLiteral("~488 MB"),
-			0.0,
-			false,
-			HubModelKind::Whisper,
-		},
-		{
-			QStringLiteral("whisper-large-v3-turbo"),
-			QStringLiteral("Whisper Large-v3-Turbo Q5_0 (ggml-large-v3-turbo-q5_0.bin)"),
-			QStringLiteral("ggml-large-v3-turbo-q5_0.bin"),
-			QStringLiteral("https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo-q5_0.bin"),
-			QStringLiteral("~574 MB"),
-			4.0,
-			false,
-			HubModelKind::Whisper,
-		},
-	};
+[[nodiscard]] QString HardwareFitBadge(
+		const AiModelCatalogEntry &entry,
+		const SystemRamInfo &ram) {
+	if (!ram.valid || entry.minRamGb <= 0.0) {
+		return QString();
+	}
+	if (ram.hasGpu && entry.minVramGb > 0.0 && ram.gpuVramGb >= entry.minVramGb) {
+		return Spark::Tr("GPU Fit ✓", "Подходит для GPU ✓", "GPU passt ✓");
+	}
+	if (ram.availGb >= entry.minRamGb) {
+		return Spark::Tr("Fits RAM ✓", "Хватает ОЗУ ✓", "RAM passt ✓");
+	}
+	if (ram.totalGb >= entry.minRamGb) {
+		return Spark::Tr(
+			"Tight (%1 GB free)",
+			"Впритык (%1 ГБ своб.)",
+			"Knapp (%1 GB frei)").arg(QString::number(ram.availGb, 'f', 1));
+	}
+	return Spark::Tr(
+		"Needs >= %1 GB RAM",
+		"Нужно >= %1 ГБ ОЗУ",
+		"Benötigt >= %1 GB RAM").arg(QString::number(entry.minRamGb, 'f', 0));
 }
 
 [[nodiscard]] QString NormalizeDigestText(const QString &raw) {
@@ -1333,55 +1251,31 @@ void ShowImageOcrResultBox(
 	ShowSparkBox(controller, fallbackParent, std::move(box));
 }
 
-// #11 Built-in AI Model Hub & Hardware Speed Benchmark
+// #11 Built-in AI Model Hub & Hardware Speed Benchmark (Expanded On-Demand Catalog)
 void ShowAiModelHubBox(
 		Window::SessionController *controller,
 		QWidget *fallbackParent) {
 	auto box = Box([=](not_null<::Ui::GenericBox*> box) {
-		struct ProfileWidgets {
-			HubModelProfile profile;
-			rpl::variable<QString> statusText;
-			::Ui::SlideWrap<::Ui::VerticalLayout> *downloadWrap = nullptr;
-			::Ui::SlideWrap<::Ui::VerticalLayout> *cancelWrap = nullptr;
-			::Ui::SlideWrap<::Ui::VerticalLayout> *activateWrap = nullptr;
-			::Ui::SlideWrap<::Ui::VerticalLayout> *deleteWrap = nullptr;
-			QPointer<QNetworkReply> activeReply;
-			std::shared_ptr<QFile> partFile;
-			QString partPath;
-			QString targetPath;
-			bool downloading = false;
-			bool cancelRequested = false;
-			qint64 bytesReceived = 0;
-			qint64 bytesTotal = 0;
+		enum class HubSection {
+			ChatLlm = 0,
+			VoiceWhisper = 1,
+			SmartSearch = 2,
+			CustomGguf = 3,
 		};
 
 		struct HubState {
-			QNetworkAccessManager network;
 			SystemRamInfo ram = QuerySystemRam();
-			QString modelsDir = WritableModelsDir();
-			std::vector<std::unique_ptr<ProfileWidgets>> rows;
+			QString modelsDir = ModelCatalog::writableModelsDir();
+			HubSection activeSection = HubSection::ChatLlm;
 			rpl::variable<QString> benchmarkStatus;
 			bool benchmarkRunning = false;
+			::Ui::VerticalLayout *catalogHost = nullptr;
+			std::map<QString, std::pair<QString, QString>> pendingCustomDownloads; // transferId -> {displayName, url}
 			std::shared_ptr<std::atomic<bool>> destroyed =
 				std::make_shared<std::atomic<bool>>(false);
 
 			~HubState() {
 				destroyed->store(true, std::memory_order_release);
-				for (auto &row : rows) {
-					if (row && row->activeReply) {
-						row->cancelRequested = true;
-						row->activeReply->abort();
-						row->activeReply->deleteLater();
-						row->activeReply = nullptr;
-					}
-					if (row && row->partFile) {
-						row->partFile->close();
-						row->partFile.reset();
-						if (!row->partPath.isEmpty()) {
-							QFile::remove(row->partPath);
-						}
-					}
-				}
 			}
 		};
 
@@ -1392,10 +1286,10 @@ void ShowAiModelHubBox(
 			"Bereit — oben klicken, um die lokale Token-Geschwindigkeit zu messen.");
 
 		box->setTitle(Spark::TrValue(
-			"AI Model Hub & Benchmark",
-			"Центр ИИ-моделей и бенчмарк",
-			"KI-Modell-Hub & Benchmark"));
-		box->setWidth(st::boxWideWidth);
+			"AI Model Hub & Catalog",
+			"Центр ИИ-моделей",
+			"KI-Modell-Hub & Katalog"));
+		box->setWidth(style::ConvertScale(480));
 
 		const auto layout = box->verticalLayout();
 
@@ -1444,9 +1338,9 @@ void ShowAiModelHubBox(
 			object_ptr<::Ui::FlatLabel>(
 				box,
 				rpl::single(Spark::Tr(
-					"Models folder: %1",
-					"Папка моделей: %1",
-					"Modellordner: %1").arg(state->modelsDir)),
+					"Models folder: %1 (downloads resume safely in background)",
+					"Папка моделей: %1 (загрузки продолжаются в фоне при закрытии окна)",
+					"Modellordner: %1 (Downloads laufen im Hintergrund weiter)").arg(state->modelsDir)),
 				st::boxDividerLabel),
 			st::boxRowPadding);
 		dirLabel->setSelectable(true);
@@ -1468,111 +1362,479 @@ void ShowAiModelHubBox(
 				st::boxDividerLabel),
 			st::boxRowPadding);
 
-		const auto refreshRows = [=] {
+		::Ui::AddSkip(layout);
+		::Ui::AddDivider(layout);
+		::Ui::AddSkip(layout);
+		::Ui::AddSubsectionTitle(
+			layout,
+			Spark::TrValue(
+				"Model Category",
+				"Категория моделей",
+				"Modellkategorie"));
+
+		const auto sectionGroup = std::make_shared<::Ui::RadioenumGroup<HubSection>>(
+			HubSection::ChatLlm);
+		box->addRow(
+			object_ptr<::Ui::Radioenum<HubSection>>(
+				box,
+				sectionGroup,
+				HubSection::ChatLlm,
+				Spark::Tr(
+					"Chat & Summaries (11 LLMs · 0.5B–7B)",
+					"Чат и сводки (11 моделей LLM · 0.5B–7B)",
+					"Chat & Zusammenfassungen (11 LLMs)"),
+				st::defaultCheckbox),
+			st::boxRowPadding);
+		box->addRow(
+			object_ptr<::Ui::Radioenum<HubSection>>(
+				box,
+				sectionGroup,
+				HubSection::VoiceWhisper,
+				Spark::Tr(
+					"Voice-to-Text (5 Whisper models)",
+					"Расшифровка голоса (5 моделей Whisper)",
+					"Sprache-zu-Text (5 Whisper-Modelle)"),
+				st::defaultCheckbox),
+			st::boxRowPadding);
+		box->addRow(
+			object_ptr<::Ui::Radioenum<HubSection>>(
+				box,
+				sectionGroup,
+				HubSection::SmartSearch,
+				Spark::Tr(
+					"Smart Search (384-dim ONNX Embeddings)",
+					"Умный поиск (384-dim ONNX эмбеддинги)",
+					"Smarte Suche (384-Dim ONNX Embeddings)"),
+				st::defaultCheckbox),
+			st::boxRowPadding);
+		box->addRow(
+			object_ptr<::Ui::Radioenum<HubSection>>(
+				box,
+				sectionGroup,
+				HubSection::CustomGguf,
+				Spark::Tr(
+					"Custom GGUF (Local File / HTTPS URL)",
+					"Своя GGUF-модель (файл / HTTPS)",
+					"Eigenes GGUF (Datei / HTTPS-URL)"),
+				st::defaultCheckbox),
+			st::boxRowPadding);
+
+		::Ui::AddSkip(layout);
+		state->catalogHost = layout->add(object_ptr<::Ui::VerticalLayout>(layout));
+
+		const auto rebuildCatalog = std::make_shared<Fn<void()>>();
+
+		const auto activateModelPath = [boxWeak = base::make_weak(box.get()), state, rebuildCatalog](
+				AiModelCategory cat,
+				const QString &path,
+				const QString &displayName) {
+			if (cat == AiModelCategory::Llm) {
+				SparkSettings::setLlmModelPath(path);
+			} else if (cat == AiModelCategory::Whisper) {
+				SparkSettings::setWhisperModelPath(path);
+			} else if (cat == AiModelCategory::Embedding) {
+				SparkSettings::setEmbeddingModelPath(path);
+			}
+			(*rebuildCatalog)();
+			const auto destroyed = state->destroyed;
+			crl::async([boxWeak, destroyed, rebuildCatalog, cat, path, displayName] {
+				if (destroyed->load(std::memory_order_acquire)) {
+					return;
+				}
+				bool ok = false;
+				if (cat == AiModelCategory::Llm) {
+					LlamaEngine::instance().unload();
+					ok = LlamaEngine::instance().loadModel(path);
+				} else if (cat == AiModelCategory::Whisper) {
+					WhisperEngine::instance().unload();
+					ok = WhisperEngine::instance().loadModel(path);
+				} else if (cat == AiModelCategory::Embedding) {
+					EmbeddingEngine::instance().unload();
+					ok = EmbeddingEngine::instance().loadModel(path);
+				}
+				crl::on_main(boxWeak, [boxWeak, destroyed, rebuildCatalog, cat, ok, displayName] {
+					const auto strongBox = boxWeak.get();
+					if (!strongBox || destroyed->load(std::memory_order_acquire)) {
+						return;
+					}
+					(*rebuildCatalog)();
+					if (cat == AiModelCategory::Embedding) {
+						strongBox->showToast(Spark::Tr(
+							"Activated %1. Note: Switching embedding models requires rebuilding your local search index for consistent vector scores.",
+							"Активирована %1. Примечание: при смене модели эмбеддингов рекомендуется переиндексировать локальный поиск.",
+							"%1 aktiviert. Hinweis: Nach dem Wechsel des Embedding-Modells bitte Suchindex neu aufbauen.")
+							.arg(displayName));
+					} else {
+						strongBox->showToast(ok
+							? Spark::Tr(
+								"Activated model: %1",
+								"Активирована модель: %1",
+								"Modell aktiviert: %1").arg(displayName)
+							: Spark::Tr(
+								"Saved model path: %1",
+								"Путь к модели сохранён: %1",
+								"Modellpfad gespeichert: %1").arg(displayName));
+					}
+				});
+			});
+		};
+
+		*rebuildCatalog = [box, boxWeak = base::make_weak(box.get()), layout, state, activateModelPath, rebuildCatalog] {
+			auto *host = state->catalogHost;
+			while (host && host->count() > 0) {
+				delete host->widgetAt(0);
+			}
+
 			const auto activeLlm = SparkSettings::llmModelPath();
 			const auto activeWhisper = SparkSettings::whisperModelPath();
+			const auto activeEmb = SparkSettings::embeddingModelPath();
 			const bool llmLoaded = LlamaEngine::instance().ready();
 			const bool whisperLoaded = WhisperEngine::instance().ready();
+			const bool embLoaded = EmbeddingEngine::instance().ready();
 
-			for (auto &rowPtr : state->rows) {
-				auto &r = *rowPtr;
-				const auto existingPath = ResolveExistingProfilePath(r.profile.fileName);
-				const bool onDisk = !existingPath.isEmpty();
-				const auto &activePath = (r.profile.kind == HubModelKind::Llm)
-					? activeLlm
-					: activeWhisper;
-				const bool isActive = onDisk && PathsReferToSameFile(existingPath, activePath);
-				const bool isEngineReady = (r.profile.kind == HubModelKind::Llm)
-					? llmLoaded
-					: whisperLoaded;
+			if (state->activeSection == HubSection::CustomGguf) {
+				::Ui::AddSubsectionTitle(
+					host,
+					Spark::TrValue(
+						"Add Custom Local or Remote GGUF Model",
+						"Добавить свою GGUF-модель (файл или HTTPS)",
+						"Eigenes lokales oder HTTPS-GGUF-Modell hinzufügen"));
 
-				QString statusLine;
-				if (r.downloading) {
-					const double recMb = static_cast<double>(r.bytesReceived)
-						/ (1024.0 * 1024.0);
-					if (r.bytesTotal > 0) {
-						const double totMb = static_cast<double>(r.bytesTotal)
-							/ (1024.0 * 1024.0);
-						const int pct = static_cast<int>(
-							(r.bytesReceived * 100LL) / r.bytesTotal);
-						statusLine = Spark::Tr(
-							"%1 · Downloading: %2 / %3 MB (%4%)",
-							"%1 · Загрузка: %2 / %3 МБ (%4%)",
-							"%1 · Lädt herunter: %2 / %3 MB (%4%)")
-							.arg(r.profile.sizeLabel)
+				const auto importFileBtn = ::Settings::AddButtonWithIcon(
+					host,
+					Spark::TrValue(
+						"Import Local .gguf File from Disk...",
+						"Выбрать локальный файл .gguf с диска...",
+						"Lokale .gguf-Datei auswählen..."),
+					st::settingsButton,
+					{ &st::menuIconFile });
+				importFileBtn->setClickedCallback([boxWeak, rebuildCatalog] {
+					::FileDialog::GetOpenPath(
+						Core::App().getFileDialogParent(),
+						Spark::Tr("Select GGUF Model", "Выберите модель GGUF", "GGUF-Modell wählen"),
+						QStringLiteral("GGUF Models (*.gguf);;All Files (*.*)"),
+						[boxWeak, rebuildCatalog](::FileDialog::OpenResult &&res) {
+							if (res.paths.isEmpty() || res.paths.front().isEmpty()) {
+								return;
+							}
+							QString err;
+							const bool ok = ModelCatalog::importLocalCustomGguf(res.paths.front(), &err);
+							if (const auto b = boxWeak.get()) {
+								b->showToast(ok
+									? Spark::Tr("Imported GGUF model.", "GGUF-модель добавлена.", "GGUF-Modell importiert.")
+									: err);
+							}
+							(*rebuildCatalog)();
+						});
+				});
+
+				::Ui::AddSkip(host, st::boxLittleSkip);
+				const auto urlField = host->add(
+					object_ptr<::Ui::InputField>(
+						host,
+						st::defaultInputField,
+						::Ui::InputField::Mode::SingleLine,
+						Spark::TrValue(
+							"Direct HTTPS URL to .gguf file...",
+							"Прямая HTTPS-ссылка на файл .gguf...",
+							"Direkte HTTPS-URL zur .gguf-Datei..."),
+						QString()),
+					st::boxRowPadding);
+				const auto downloadUrlBtn = ::Settings::AddButtonWithIcon(
+					host,
+					Spark::TrValue(
+						"Download Custom GGUF via HTTPS (Resumable)",
+						"Скачать GGUF по HTTPS (с докачкой)",
+						"Eigenes GGUF per HTTPS herunterladen"),
+					st::settingsButton,
+					{ &st::menuIconDownload });
+				downloadUrlBtn->setClickedCallback([boxWeak, state, urlField, rebuildCatalog] {
+					const auto url = urlField->getLastText().trimmed();
+					QString transferId;
+					QString err;
+					if (!ModelCatalog::enqueueCustomGgufUrl(url, QString(), &transferId, &err)) {
+						if (const auto b = boxWeak.get()) {
+							b->showToast(err);
+						}
+						return;
+					}
+					const auto name = AssetInstaller::sanitizeFileName(QFileInfo(QUrl(url).path()).fileName());
+					state->pendingCustomDownloads[transferId] = { name, url };
+					if (const auto b = boxWeak.get()) {
+						b->showToast(Spark::Tr(
+							"Started downloading %1 in background.",
+							"Начата фоновая загрузка %1.",
+							"Hintergrund-Download von %1 gestartet.").arg(name));
+					}
+					(*rebuildCatalog)();
+				});
+
+				// Active custom transfers
+				for (const auto &[tid, meta] : state->pendingCustomDownloads) {
+					const auto ts = AssetInstaller::instance().state(tid);
+					if (!ts || (ts->status != AssetTransferStatus::Queued
+						&& ts->status != AssetTransferStatus::Downloading
+						&& ts->status != AssetTransferStatus::Verifying)) {
+						continue;
+					}
+					const double recMb = static_cast<double>(ts->bytesReceived) / (1024.0 * 1024.0);
+					const QString progress = (ts->bytesTotal > 0)
+						? QStringLiteral("%1 / %2 MB (%3%)")
 							.arg(QString::number(recMb, 'f', 1))
-							.arg(QString::number(totMb, 'f', 1))
-							.arg(pct);
-					} else {
-						statusLine = Spark::Tr(
-							"%1 · Downloading: %2 MB…",
-							"%1 · Загрузка: %2 МБ…",
-							"%1 · Lädt herunter: %2 MB…")
-							.arg(r.profile.sizeLabel)
-							.arg(QString::number(recMb, 'f', 1));
-					}
-				} else if (isActive) {
-					statusLine = isEngineReady
-						? Spark::Tr(
-							"%1 · Active & Loaded ✓",
-							"%1 · Активна и загружена ✓",
-							"%1 · Aktiv & geladen ✓").arg(r.profile.sizeLabel)
-						: Spark::Tr(
-							"%1 · Active (On disk ✓)",
-							"%1 · Активна (На диске ✓)",
-							"%1 · Aktiv (Auf Datenträger ✓)").arg(r.profile.sizeLabel);
-				} else if (onDisk) {
-					statusLine = Spark::Tr(
-						"%1 · Downloaded (Ready to activate)",
-						"%1 · Скачана (Готова к активации)",
-						"%1 · Heruntergeladen (Bereit zum Aktivieren)")
-						.arg(r.profile.sizeLabel);
+							.arg(QString::number(static_cast<double>(ts->bytesTotal) / (1024.0 * 1024.0), 'f', 1))
+							.arg(static_cast<int>((ts->bytesReceived * 100LL) / ts->bytesTotal))
+						: QStringLiteral("%1 MB...").arg(QString::number(recMb, 'f', 1));
+					const auto cancelBtn = ::Settings::AddButtonWithLabel(
+						host,
+						rpl::single(meta.first),
+						rpl::single(Spark::Tr("Cancel · %1", "Отмена · %1", "Abbrechen · %1").arg(progress)),
+						st::settingsButtonLight,
+						{ &st::menuIconCancel });
+					cancelBtn->setClickedCallback([tid, rebuildCatalog] {
+						AssetInstaller::instance().cancel(tid);
+						(*rebuildCatalog)();
+					});
+				}
+
+				::Ui::AddSkip(host);
+				const auto customs = ModelCatalog::customGgufEntries();
+				if (customs.isEmpty()) {
+					host->add(
+						object_ptr<::Ui::FlatLabel>(
+							host,
+							Spark::TrValue(
+								"No custom GGUF models registered yet.",
+								"Пользовательских GGUF-моделей пока нет.",
+								"Noch keine eigenen GGUF-Modelle registriert."),
+							st::boxDividerLabel),
+						st::boxRowPadding);
 				} else {
-					statusLine = Spark::Tr(
-						"%1 · Not downloaded",
-						"%1 · Не скачана",
-						"%1 · Nicht heruntergeladen").arg(r.profile.sizeLabel);
-				}
-
-				if (r.profile.minRamGb > 0.0
-					&& state->ram.valid
-					&& state->ram.totalGb < r.profile.minRamGb) {
-					statusLine += QLatin1Char('\n') + Spark::Tr(
-						"⚠ Warning: Recommended >= %1 GB RAM (you have %2 GB).",
-						"⚠ Внимание: рекомендуется >= %1 ГБ ОЗУ (у вас %2 ГБ).",
-						"⚠ Warnung: Empfohlen >= %1 GB RAM (vorhanden: %2 GB).")
-						.arg(QString::number(r.profile.minRamGb, 'f', 0))
-						.arg(QString::number(state->ram.totalGb, 'f', 1));
-				}
-
-				r.statusText = statusLine;
-
-				if (!r.profile.isDefault) {
-					if (r.downloadWrap) {
-						r.downloadWrap->toggle(
-							!r.downloading && !onDisk,
-							anim::type::instant);
-					}
-					if (r.cancelWrap) {
-						r.cancelWrap->toggle(r.downloading, anim::type::instant);
-					}
-					if (r.activateWrap) {
-						r.activateWrap->toggle(
-							!r.downloading && onDisk && !isActive,
-							anim::type::instant);
-					}
-					if (r.deleteWrap) {
-						const auto packagedPath = PackagedModelsDir() + QLatin1Char('/') + r.profile.fileName;
-						const bool isPackaged = PathsReferToSameFile(existingPath, packagedPath);
-						r.deleteWrap->toggle(
-							!r.downloading && onDisk && !isPackaged,
-							anim::type::instant);
+					for (const auto &c : customs) {
+						const bool isActive = PathsReferToSameFile(c.filePath, activeLlm);
+						const double mb = static_cast<double>(c.bytes) / (1024.0 * 1024.0);
+						const auto sz = (mb >= 1024.0)
+							? QStringLiteral("%1 GB").arg(QString::number(mb / 1024.0, 'f', 2))
+							: QStringLiteral("%1 MB").arg(QString::number(mb, 'f', 0));
+						const auto btn = ::Settings::AddButtonWithLabel(
+							host,
+							rpl::single(c.displayName),
+							rpl::single(isActive
+								? Spark::Tr("Active · %1 ✓", "Активна · %1 ✓", "Aktiv · %1 ✓").arg(sz)
+								: Spark::Tr("Activate · %1", "Активировать · %1", "Aktivieren · %1").arg(sz)),
+							st::settingsButton,
+							{ &st::menuIconMarkRead });
+						btn->setClickedCallback([c, activateModelPath] {
+							activateModelPath(AiModelCategory::Llm, c.filePath, c.displayName);
+						});
+						const auto remBtn = ::Settings::AddButtonWithIcon(
+							host,
+							Spark::TrValue(
+								"Remove Custom GGUF Entry",
+								"Удалить запись GGUF",
+								"Eigenen GGUF-Eintrag entfernen"),
+							st::settingsButtonLight,
+							{ &st::menuIconDelete });
+						remBtn->setClickedCallback([boxWeak, c, rebuildCatalog] {
+							if (PathsReferToSameFile(c.filePath, SparkSettings::llmModelPath())) {
+								LlamaEngine::instance().unload();
+								SparkSettings::setLlmModelPath(SparkSettings::defaultLlmModelPath());
+							}
+							QString err;
+							ModelCatalog::removeCustomGguf(c.id, true, &err);
+							if (const auto b = boxWeak.get(); b && !err.isEmpty()) {
+								b->showToast(err);
+							}
+							(*rebuildCatalog)();
+						});
 					}
 				}
+			} else {
+				const AiModelCategory wantCat = (state->activeSection == HubSection::ChatLlm)
+					? AiModelCategory::Llm
+					: (state->activeSection == HubSection::VoiceWhisper)
+					? AiModelCategory::Whisper
+					: AiModelCategory::Embedding;
+
+				if (wantCat == AiModelCategory::Embedding) {
+					const auto note = host->add(
+						object_ptr<::Ui::FlatLabel>(
+							host,
+							Spark::TrValue(
+								"All curated embedding models output strictly 384-dim vectors and download paired ONNX + tokenizer.json bundles. Switching models requires rebuilding the semantic index.",
+								"Все модели эмбеддингов строго 384-мерные и скачиваются парой ONNX + tokenizer.json. После смены модели потребуется переиндексация поиска.",
+								"Alle Embedding-Modelle liefern strikt 384-Dim-Vektoren (ONNX + tokenizer.json). Nach einem Wechsel muss der Suchindex neu aufgebaut werden."),
+							st::boxDividerLabel),
+						st::boxRowPadding);
+					note->setTextColorOverride(st::windowSubTextFg->c);
+					::Ui::AddSkip(host, st::boxLittleSkip);
+				}
+
+				const auto tierHeading = [](AiModelTier tier) -> QString {
+					switch (tier) {
+					case AiModelTier::PackagedDefault:
+						return Spark::Tr("Built-in Default", "Встроенная по умолчанию", "Integrierter Standard");
+					case AiModelTier::Compact:
+						return Spark::Tr("Compact Tier (Fast / Low RAM)", "Компактные (быстрые / мало ОЗУ)", "Kompakt-Stufe (Schnell / wenig RAM)");
+					case AiModelTier::Balanced:
+						return Spark::Tr("Balanced Tier (Everyday Quality)", "Сбалансированные (качество + скорость)", "Ausgewogene Stufe");
+					case AiModelTier::HighQuality:
+						return Spark::Tr("High-Quality Tier (7B / Large)", "Максимальное качество (7B / Large)", "Hochleistungs-Stufe");
+					default:
+						return {};
+					}
+				};
+
+				AiModelTier lastTier = AiModelTier::Custom;
+				for (const auto &entry : ModelCatalog::curatedEntries()) {
+					if (entry.category != wantCat) {
+						continue;
+					}
+					if (entry.tier != lastTier) {
+						lastTier = entry.tier;
+						::Ui::AddSubsectionTitle(host, rpl::single(tierHeading(entry.tier)));
+					}
+
+					const auto installedPath = ModelCatalog::resolveInstalledPrimaryPath(entry);
+					const bool onDisk = !installedPath.isEmpty();
+					const auto &activePath = (entry.category == AiModelCategory::Llm)
+						? activeLlm
+						: (entry.category == AiModelCategory::Whisper)
+						? activeWhisper
+						: activeEmb;
+					const bool isActive = onDisk && PathsReferToSameFile(installedPath, activePath);
+					const bool engineReady = (entry.category == AiModelCategory::Llm)
+						? llmLoaded
+						: (entry.category == AiModelCategory::Whisper)
+						? whisperLoaded
+						: embLoaded;
+
+					const auto transferId = ModelCatalog::transferIdFor(entry.id);
+					const auto ts = AssetInstaller::instance().state(transferId);
+					const bool isDownloading = ts.has_value()
+						&& (ts->status == AssetTransferStatus::Queued
+							|| ts->status == AssetTransferStatus::Downloading
+							|| ts->status == AssetTransferStatus::Verifying);
+
+					QString rightLabel;
+					if (isDownloading) {
+						if (ts->status == AssetTransferStatus::Verifying) {
+							rightLabel = Spark::Tr("Verifying SHA-256...", "Проверка SHA-256...", "Prüfe SHA-256...");
+						} else if (ts->bytesTotal > 0) {
+							const int pct = static_cast<int>((ts->bytesReceived * 100LL) / ts->bytesTotal);
+							rightLabel = Spark::Tr("Cancel · %1%", "Отмена · %1%", "Abbrechen · %1%").arg(pct);
+						} else {
+							rightLabel = Spark::Tr("Queued...", "В очереди...", "Warteschlange...");
+						}
+					} else if (isActive) {
+						rightLabel = engineReady
+							? Spark::Tr("Active & Loaded ✓", "Активна и загружена ✓", "Aktiv & geladen ✓")
+							: Spark::Tr("Active ✓", "Активна ✓", "Aktiv ✓");
+					} else if (onDisk) {
+						rightLabel = Spark::Tr("Installed · Activate", "Скачана · Включить", "Installiert · Aktivieren");
+					} else {
+						rightLabel = Spark::Tr("Download · %1", "Скачать · %1", "Laden · %1").arg(entry.sizeLabel());
+					}
+
+					const auto btn = ::Settings::AddButtonWithLabel(
+						host,
+						rpl::single(entry.displayName),
+						rpl::single(rightLabel),
+						st::settingsButton,
+						{
+							isDownloading
+								? &st::menuIconCancel
+								: isActive || onDisk
+								? &st::menuIconMarkRead
+								: &st::menuIconDownload,
+						});
+
+					const auto desc = Spark::Tr(
+						entry.summaryEn.toUtf8().constData(),
+						entry.summaryRu.toUtf8().constData(),
+						entry.summaryDe.toUtf8().constData());
+					const auto fit = HardwareFitBadge(entry, state->ram);
+					QString metaLine = QStringLiteral("%1 · %2").arg(entry.sizeLabel(), desc);
+					if (!fit.isEmpty()) {
+						metaLine = QStringLiteral("[%1] %2").arg(fit, metaLine);
+					}
+					if (isDownloading && ts->bytesTotal > 0) {
+						metaLine += QStringLiteral(" (%1 / %2 MB)")
+							.arg(QString::number(static_cast<double>(ts->bytesReceived) / (1024.0 * 1024.0), 'f', 1))
+							.arg(QString::number(static_cast<double>(ts->bytesTotal) / (1024.0 * 1024.0), 'f', 1));
+					}
+					const auto sub = host->add(
+						object_ptr<::Ui::FlatLabel>(host, metaLine, st::boxDividerLabel),
+						st::boxRowPadding);
+					sub->setTextColorOverride(st::windowSubTextFg->c);
+
+					btn->setClickedCallback([boxWeak, entry, installedPath, onDisk, isDownloading, transferId, activateModelPath, rebuildCatalog] {
+						if (isDownloading) {
+							AssetInstaller::instance().cancel(transferId);
+							(*rebuildCatalog)();
+							return;
+						}
+						if (onDisk) {
+							activateModelPath(entry.category, installedPath, entry.displayName);
+							return;
+						}
+						QString err;
+						if (!ModelCatalog::enqueueInstall(entry, &err)) {
+							if (const auto b = boxWeak.get()) {
+								b->showToast(err);
+							}
+						}
+						(*rebuildCatalog)();
+					});
+
+					if (onDisk && !entry.isPackagedDefault && !isDownloading) {
+						const auto delBtn = ::Settings::AddButtonWithIcon(
+							host,
+							Spark::TrValue(
+								"Delete Downloaded Model",
+								"Удалить скачанную модель",
+								"Heruntergeladenes Modell löschen"),
+							st::settingsButtonLight,
+							{ &st::menuIconDelete });
+						delBtn->setClickedCallback([boxWeak, entry, installedPath, rebuildCatalog] {
+							if (entry.category == AiModelCategory::Llm
+								&& PathsReferToSameFile(installedPath, SparkSettings::llmModelPath())) {
+								LlamaEngine::instance().unload();
+								SparkSettings::setLlmModelPath(SparkSettings::defaultLlmModelPath());
+							} else if (entry.category == AiModelCategory::Whisper
+								&& PathsReferToSameFile(installedPath, SparkSettings::whisperModelPath())) {
+								WhisperEngine::instance().unload();
+								SparkSettings::setWhisperModelPath(SparkSettings::defaultWhisperModelPath());
+							} else if (entry.category == AiModelCategory::Embedding
+								&& PathsReferToSameFile(installedPath, SparkSettings::embeddingModelPath())) {
+								EmbeddingEngine::instance().unload();
+								SparkSettings::setEmbeddingModelPath(SparkSettings::defaultEmbeddingModelPath());
+							}
+							qint64 freed = 0;
+							QString err;
+							const bool ok = ModelCatalog::deleteInstalled(entry, &freed, &err);
+							if (const auto b = boxWeak.get()) {
+								b->showToast(ok
+									? Spark::Tr(
+										"Deleted %1 (%2 MB freed).",
+										"Удалена модель %1 (освобождено %2 МБ).",
+										"%1 gelöscht (%2 MB freigegeben).")
+										.arg(entry.displayName)
+										.arg(QString::number(static_cast<double>(freed) / (1024.0 * 1024.0), 'f', 1))
+									: err);
+							}
+							(*rebuildCatalog)();
+						});
+					}
+					::Ui::AddSkip(host, st::boxLittleSkip);
+				}
+			}
+
+			if (const auto b = boxWeak.get(); b && b->width() > 0) {
+				layout->resizeToWidth(b->width());
 			}
 		};
 
-		benchBtn->setClickedCallback([boxWeak = base::make_weak(box.get()), benchBtn, state, refreshRows] {
+		benchBtn->setClickedCallback([boxWeak = base::make_weak(box.get()), benchBtn, state, rebuildCatalog] {
 			if (state->benchmarkRunning) {
 				return;
 			}
@@ -1585,7 +1847,7 @@ void ShowAiModelHubBox(
 
 			const auto modelPath = SparkSettings::llmModelPath();
 			const auto destroyed = state->destroyed;
-			crl::async([boxWeak, benchBtn, state, destroyed, refreshRows, modelPath] {
+			crl::async([boxWeak, benchBtn, state, destroyed, rebuildCatalog, modelPath] {
 				if (destroyed->load(std::memory_order_acquire)) {
 					return;
 				}
@@ -1638,7 +1900,7 @@ void ShowAiModelHubBox(
 						benchBtn,
 						state,
 						destroyed,
-						refreshRows,
+						rebuildCatalog,
 						tokenCount,
 						elapsedMs,
 						tokPerSec,
@@ -1656,358 +1918,54 @@ void ShowAiModelHubBox(
 						.arg(tokenCount)
 						.arg(elapsedMs)
 						.arg(modelName);
-					refreshRows();
+					(*rebuildCatalog)();
 				});
 			});
 		});
 
-		::Ui::AddSkip(layout);
-		::Ui::AddDivider(layout);
-		::Ui::AddSkip(layout);
-		::Ui::AddSubsectionTitle(
-			layout,
-			Spark::TrValue(
-				"Curated Offline Models",
-				"Доступные офлайн-модели",
-				"Verfügbare Offline-Modelle"));
+		sectionGroup->setChangedCallback([state, rebuildCatalog](HubSection next) {
+			state->activeSection = next;
+			(*rebuildCatalog)();
+		});
 
-		const auto activateModelPath = [=](
-				HubModelKind kind,
-				const QString &path,
-				const QString &displayName) {
-			if (kind == HubModelKind::Llm) {
-				SparkSettings::setLlmModelPath(path);
-			} else {
-				SparkSettings::setWhisperModelPath(path);
+		AssetInstaller::instance().stateChanges(
+		) | rpl::on_next([boxWeak = base::make_weak(box.get()), state, rebuildCatalog](
+				const AssetTransferState &ts) {
+			if (!ts.id.startsWith(QStringLiteral("model:"))
+				&& !ts.id.startsWith(QStringLiteral("custom-gguf:"))) {
+				return;
 			}
-			refreshRows();
-			const auto destroyed = state->destroyed;
-			crl::async([boxWeak = base::make_weak(box.get()), destroyed, refreshRows, kind, path, displayName] {
-				if (destroyed->load(std::memory_order_acquire)) {
-					return;
+			if (ts.status == AssetTransferStatus::Completed) {
+				if (ts.id.startsWith(QStringLiteral("custom-gguf:"))) {
+					const auto it = state->pendingCustomDownloads.find(ts.id);
+					if (it != state->pendingCustomDownloads.end()) {
+						const auto customTarget = ModelCatalog::writableModelsDir()
+							+ QStringLiteral("/custom/") + it->second.first;
+						ModelCatalog::registerCompletedCustomGguf(
+							it->second.first,
+							customTarget,
+							it->second.second);
+						state->pendingCustomDownloads.erase(it);
+					}
 				}
-				bool ok = false;
-				if (kind == HubModelKind::Llm) {
-					LlamaEngine::instance().unload();
-					ok = LlamaEngine::instance().loadModel(path);
-				} else {
-					WhisperEngine::instance().unload();
-					ok = WhisperEngine::instance().loadModel(path);
+				if (const auto b = boxWeak.get()) {
+					b->showToast(Spark::Tr(
+						"Downloaded & verified %1 (SHA-256 OK).",
+						"Модель %1 скачана и проверена (SHA-256 OK).",
+						"%1 heruntergeladen & verifiziert (SHA-256 OK).").arg(ts.displayName));
 				}
-				crl::on_main(boxWeak, [boxWeak, destroyed, refreshRows, ok, displayName] {
-					const auto strongBox = boxWeak.get();
-					if (!strongBox || destroyed->load(std::memory_order_acquire)) {
-						return;
-					}
-					refreshRows();
-					strongBox->showToast(ok
-						? Spark::Tr(
-							"Activated model: %1",
-							"Активирована модель: %1",
-							"Modell aktiviert: %1").arg(displayName)
-						: Spark::Tr(
-							"Saved model path: %1",
-							"Путь к модели сохранён: %1",
-							"Modellpfad gespeichert: %1").arg(displayName));
-				});
-			});
-		};
-
-		const auto profiles = BuildModelProfiles();
-		for (const auto &prof : profiles) {
-			auto rowPtr = std::make_unique<ProfileWidgets>();
-			rowPtr->profile = prof;
-			auto *row = rowPtr.get();
-			state->rows.push_back(std::move(rowPtr));
-
-			const auto titleLabel = box->addRow(
-				object_ptr<::Ui::FlatLabel>(
-					box,
-					rpl::single(prof.displayName),
-					st::settingsExperimentalTitle),
-				st::settingsExperimentalTitlePadding);
-			titleLabel->setSelectable(true);
-
-			const auto statusLabel = box->addRow(
-				object_ptr<::Ui::FlatLabel>(
-					box,
-					row->statusText.value(),
-					st::boxDividerLabel),
-				st::boxRowPadding);
-			statusLabel->setSelectable(true);
-
-			if (prof.isDefault) {
-				const auto useDefBtn = ::Settings::AddButtonWithIcon(
-					layout,
-					Spark::TrValue(
-						"Use Default (Packaged Qwen2.5-0.5B)",
-						"По умолчанию (встроенная Qwen2.5-0.5B)",
-						"Standard verwenden (integriertes Qwen2.5-0.5B)"),
-					st::settingsButton,
-					{ &st::menuIconRestore });
-				useDefBtn->setClickedCallback([=] {
-					const auto defPath = SparkSettings::defaultLlmModelPath();
-					activateModelPath(HubModelKind::Llm, defPath, row->profile.displayName);
-				});
-			} else {
-				// Download button wrap
-				auto dlInner = object_ptr<::Ui::VerticalLayout>(layout);
-				auto dlBtn = ::Settings::AddButtonWithIcon(
-					dlInner.data(),
-					Spark::TrValue(
-						"Download Model",
-						"Скачать модель",
-						"Modell herunterladen"),
-					st::settingsButton,
-					{ &st::menuIconDownload });
-				row->downloadWrap = layout->add(
-					object_ptr<::Ui::SlideWrap<::Ui::VerticalLayout>>(
-						layout,
-						std::move(dlInner)));
-
-				// Cancel button wrap
-				auto cancelInner = object_ptr<::Ui::VerticalLayout>(layout);
-				auto cancelBtn = ::Settings::AddButtonWithIcon(
-					cancelInner.data(),
-					Spark::TrValue(
-						"Cancel Download",
-						"Отменить загрузку",
-						"Download abbrechen"),
-					st::settingsButtonLight,
-					{ &st::menuIconCancel });
-				row->cancelWrap = layout->add(
-					object_ptr<::Ui::SlideWrap<::Ui::VerticalLayout>>(
-						layout,
-						std::move(cancelInner)));
-
-				// Activate button wrap
-				auto actInner = object_ptr<::Ui::VerticalLayout>(layout);
-				auto actBtn = ::Settings::AddButtonWithIcon(
-					actInner.data(),
-					Spark::TrValue(
-						"Activate Model",
-						"Активировать модель",
-						"Modell aktivieren"),
-					st::settingsButton,
-					{ &st::menuIconMarkRead });
-				row->activateWrap = layout->add(
-					object_ptr<::Ui::SlideWrap<::Ui::VerticalLayout>>(
-						layout,
-						std::move(actInner)));
-
-				// Delete button wrap
-				auto delInner = object_ptr<::Ui::VerticalLayout>(layout);
-				auto delBtn = ::Settings::AddButtonWithIcon(
-					delInner.data(),
-					Spark::TrValue(
-						"Delete Downloaded Model",
-						"Удалить скачанную модель",
-						"Heruntergeladenes Modell löschen"),
-					st::settingsButtonLight,
-					{ &st::menuIconDelete });
-				row->deleteWrap = layout->add(
-					object_ptr<::Ui::SlideWrap<::Ui::VerticalLayout>>(
-						layout,
-						std::move(delInner)));
-				delBtn->setClickedCallback([boxWeak = base::make_weak(box.get()), row, refreshRows] {
-					const auto path = ResolveExistingProfilePath(row->profile.fileName);
-					const auto packagedPath = PackagedModelsDir() + QLatin1Char('/') + row->profile.fileName;
-					if (path.isEmpty() || PathsReferToSameFile(path, packagedPath)) {
-						return;
-					}
-					const qint64 bytes = QFileInfo(path).size();
-					if (row->profile.kind == HubModelKind::Llm
-						&& PathsReferToSameFile(path, SparkSettings::llmModelPath())) {
-						LlamaEngine::instance().unload();
-						SparkSettings::setLlmModelPath(SparkSettings::defaultLlmModelPath());
-					} else if (row->profile.kind == HubModelKind::Whisper
-						&& PathsReferToSameFile(path, SparkSettings::whisperModelPath())) {
-						WhisperEngine::instance().unload();
-						SparkSettings::setWhisperModelPath(SparkSettings::defaultWhisperModelPath());
-					}
-					const bool removed = QFile::remove(path);
-					refreshRows();
-					if (const auto b = boxWeak.get()) {
-						if (removed) {
-							const double mb = static_cast<double>(bytes) / (1024.0 * 1024.0);
-							b->showToast(Spark::Tr(
-								"Deleted %1 (%2 MB freed).",
-								"Удалена модель %1 (освобождено %2 МБ).",
-								"%1 gelöscht (%2 MB freigegeben).")
-								.arg(row->profile.displayName)
-								.arg(QString::number(mb, 'f', 1)));
-						} else {
-							b->showToast(Spark::Tr(
-								"Could not delete model file (still in use).",
-								"Не удалось удалить файл модели (занят).",
-								"Modelldatei konnte nicht gelöscht werden."));
-						}
-					}
-				});
-
-				dlBtn->setClickedCallback([box, boxWeak = base::make_weak(box.get()), state, row, refreshRows] {
-					if (row->downloading || state->destroyed->load(std::memory_order_acquire)) {
-						return;
-					}
-					const auto targetDir = WritableModelsDir();
-					row->targetPath = targetDir + QLatin1Char('/') + row->profile.fileName;
-					row->partPath = row->targetPath + QStringLiteral(".part");
-					QFile::remove(row->partPath);
-
-					auto file = std::make_shared<QFile>(row->partPath);
-					if (!file->open(QIODevice::WriteOnly | QIODevice::Truncate)) {
-						if (const auto b = boxWeak.get()) {
-							b->showToast(Spark::Tr(
-								"Failed to open destination file for writing.",
-								"Не удалось открыть файл для записи.",
-								"Zieldatei konnte nicht zum Schreiben geöffnet werden."));
-						}
-						return;
-					}
-
-					row->partFile = file;
-					row->downloading = true;
-					row->cancelRequested = false;
-					row->bytesReceived = 0;
-					row->bytesTotal = 0;
-
-					QNetworkRequest request(QUrl(row->profile.url));
-					request.setAttribute(
-						QNetworkRequest::RedirectPolicyAttribute,
-						QNetworkRequest::NoLessSafeRedirectPolicy);
-					request.setHeader(
-						QNetworkRequest::UserAgentHeader,
-						QStringLiteral("SparkDesktop/2.0"));
-
-					QNetworkReply *reply = state->network.get(request);
-					row->activeReply = reply;
-					refreshRows();
-
-					QObject::connect(reply, &QNetworkReply::readyRead, box, [state, row, reply] {
-						if (state->destroyed->load(std::memory_order_acquire)
-							|| row->cancelRequested
-							|| !row->partFile) {
-							return;
-						}
-						const int httpStatus = reply->attribute(
-							QNetworkRequest::HttpStatusCodeAttribute).toInt();
-						if (httpStatus >= 300) {
-							return;
-						}
-						const QByteArray chunk = reply->readAll();
-						if (!chunk.isEmpty()) {
-							row->partFile->write(chunk);
-						}
-					});
-
-					QObject::connect(
-						reply,
-						&QNetworkReply::downloadProgress,
-						box,
-						[state, row, refreshRows](qint64 received, qint64 total) {
-							if (state->destroyed->load(std::memory_order_acquire)
-								|| row->cancelRequested) {
-								return;
-							}
-							row->bytesReceived = received;
-							row->bytesTotal = total;
-							refreshRows();
-						});
-
-					QObject::connect(
-						reply,
-						&QNetworkReply::finished,
-						box,
-						[boxWeak, state, row, reply, refreshRows] {
-							if (state->destroyed->load(std::memory_order_acquire)) {
-								reply->deleteLater();
-								return;
-							}
-							const auto netErr = reply->error();
-							const auto errStr = reply->errorString();
-							const int httpStatus = reply->attribute(
-								QNetworkRequest::HttpStatusCodeAttribute).toInt();
-
-							if (row->partFile) {
-								if (netErr == QNetworkReply::NoError && httpStatus == 200) {
-									const QByteArray tail = reply->readAll();
-									if (!tail.isEmpty()) {
-										row->partFile->write(tail);
-									}
-								}
-								row->partFile->flush();
-								row->partFile->close();
-								row->partFile.reset();
-							}
-
-							row->downloading = false;
-							row->activeReply = nullptr;
-							reply->deleteLater();
-
-							const bool ok = !row->cancelRequested
-								&& netErr == QNetworkReply::NoError
-								&& httpStatus == 200
-								&& QFileInfo(row->partPath).size() > 0;
-
-							if (ok) {
-								if (QFile::exists(row->targetPath)) {
-									QFile::remove(row->targetPath);
-								}
-								if (!QFile::rename(row->partPath, row->targetPath)) {
-									QFile::remove(row->partPath);
-									if (const auto b = boxWeak.get()) {
-										b->showToast(Spark::Tr(
-											"Download finished but failed to save model file.",
-											"Загрузка завершена, но не удалось сохранить файл модели.",
-											"Download abgeschlossen, aber Modelldatei konnte nicht gespeichert werden."));
-									}
-								} else if (const auto b = boxWeak.get()) {
-									b->showToast(Spark::Tr(
-										"Downloaded %1 successfully.",
-										"Модель %1 успешно скачана.",
-										"%1 erfolgreich heruntergeladen.")
-										.arg(row->profile.displayName));
-								}
-							} else {
-								QFile::remove(row->partPath);
-								if (!row->cancelRequested) {
-									if (const auto b = boxWeak.get()) {
-										b->showToast(Spark::Tr(
-											"Download failed (HTTP %1): %2",
-											"Ошибка загрузки (HTTP %1): %2",
-											"Download fehlgeschlagen (HTTP %1): %2")
-											.arg(httpStatus)
-											.arg(errStr));
-									}
-								}
-							}
-							refreshRows();
-						});
-				});
-
-				cancelBtn->setClickedCallback([row, refreshRows] {
-					if (!row->downloading) {
-						return;
-					}
-					row->cancelRequested = true;
-					if (row->activeReply) {
-						row->activeReply->abort();
-					}
-					refreshRows();
-				});
-
-				actBtn->setClickedCallback([row, activateModelPath] {
-					const auto path = ResolveExistingProfilePath(row->profile.fileName);
-					if (!path.isEmpty()) {
-						activateModelPath(row->profile.kind, path, row->profile.displayName);
-					}
-				});
+			} else if (ts.status == AssetTransferStatus::Failed) {
+				if (const auto b = boxWeak.get()) {
+					b->showToast(Spark::Tr(
+						"Download failed for %1: %2",
+						"Ошибка загрузки %1: %2",
+						"Download fehlgeschlagen (%1): %2").arg(ts.displayName, ts.errorMessage));
+				}
 			}
+			(*rebuildCatalog)();
+		}, box->lifetime());
 
-			::Ui::AddSkip(layout);
-		}
-
-		refreshRows();
+		(*rebuildCatalog)();
 
 		box->addButton(
 			Spark::TrValue("Close", "Закрыть", "Schließen"),

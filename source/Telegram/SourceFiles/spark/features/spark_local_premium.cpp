@@ -5,6 +5,7 @@
 #include "spark/features/spark_power_tools.h"
 #include "spark/spark_i18n.h"
 #include "spark/spark_settings.h"
+#include "spark/theme/spark_wallpaper_engine.h"
 
 #include <QtCore/QDateTime>
 #include <QtCore/QFileInfo>
@@ -175,7 +176,18 @@ void ensureExtrasLoadedLocked(SettingsStore &s) {
 		s.store.value(QStringLiteral("LocalPrem.AppIconPreset"), 0).toInt(),
 		static_cast<int>(AppIconPreset::Default),
 		static_cast<int>(AppIconPreset::StealthGray));
-	s.iconPreset = static_cast<AppIconPreset>(rawPreset);
+	// Migrate retired cringe icon presets (CyberNeon=2, GoldPrestige=3) to Default
+	// while preserving Obsidian=4 and StealthGray=5 integer ordinals.
+	if (rawPreset == static_cast<int>(AppIconPreset::CyberNeon)
+		|| rawPreset == static_cast<int>(AppIconPreset::GoldPrestige)) {
+		s.iconPreset = AppIconPreset::Default;
+		s.store.setValue(
+			QStringLiteral("LocalPrem.AppIconPreset"),
+			static_cast<int>(AppIconPreset::Default));
+		s.store.sync();
+	} else {
+		s.iconPreset = static_cast<AppIconPreset>(rawPreset);
+	}
 	s.cachedIconImage = renderPresetIcon(s.iconPreset);
 	s.autoStatusEnabled = s.store.value(
 		QStringLiteral("LocalPrem.AutoStatusByApp"),
@@ -381,16 +393,23 @@ void LocalPremium::setChatWallpaper(
 		clearChatWallpaper(accountId, peerId);
 		return;
 	}
+	const auto candidatePath = wallpaper.path.trimmed();
+	const auto check = WallpaperEngine::validateCandidate(candidatePath);
+	if (!check.ok) {
+		return;
+	}
+	WallpaperEngine::armExternalWallpaperSentinel(candidatePath);
 	{
 		auto &s = settingsStore();
 		const std::lock_guard<std::mutex> lock(s.mutex);
 		ensureExtrasLoadedLocked(s);
 		LocalChatWallpaper clean = wallpaper;
-		clean.path = clean.path.trimmed();
+		clean.path = candidatePath;
 		clean.dimPercent = std::clamp(clean.dimPercent, 0, 90);
 		s.chatWallpapers[PeerKey{ accountId, peerId }] = std::move(clean);
 		saveChatWallpapersLocked(s);
 	}
+	WallpaperEngine::disarmExternalWallpaperSentinel();
 	SparkSettings::publish(QStringLiteral("LocalPremium.ChatWallpaper"));
 	publishChanged();
 #if defined(SPARK_DESKTOP_BUILD)

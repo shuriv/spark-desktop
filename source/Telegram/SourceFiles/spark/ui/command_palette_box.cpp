@@ -14,10 +14,12 @@
 #include "spark/ui/plugin_settings_box.h"
 #include "spark/ui/revisions_box.h"
 #include "spark/ui/spark_batch3_ui.h"
+#include "spark/ui/spark_font_manager_box.h"
 #include "spark/ui/spark_nextgen_ui.h"
 #include "spark/ui/spark_power_boxes.h"
 #include "spark/ui/spark_settings_box.h"
 #include "spark/ui/spark_theme_studio.h"
+#include "spark/theme/spark_surface_theme.h"
 #include "spark/ui/spark_v3_storage_insights.h"
 #include "spark/ui/spark_v3_vault_cart.h"
 #include "spark/ui/spark_v3_workspaces_dev.h"
@@ -317,6 +319,9 @@ enum class PaletteQuickActionKind {
 	SoundsAndFocus,
 	PluginDevConsole,
 	SetupWizard,
+	FontManager,
+	ResetSafeTheme,
+	ToggleComposerStyle,
 };
 
 struct PaletteQuickAction {
@@ -341,6 +346,42 @@ constexpr PaletteQuickAction kPaletteQuickActions[] = {
 			"theme", "themes", "color", "colors", "palette", "wallpaper",
 			"background", "studio", "тема", "темы", "цвет", "цвета", "обои",
 			"фон", "студия", "design", "farbe", "farben", "hintergrund",
+		},
+	},
+	{
+		PaletteQuickActionKind::FontManager,
+		"action:font_manager",
+		"Font Manager & Cyrillic Catalog",
+		"Менеджер шрифтов и каталог кириллицы",
+		"Schriftarten-Manager & Katalog",
+		"",
+		{
+			"font", "fonts", "typeface", "cyrillic", "ttf", "otf", "mono",
+			"шрифт", "шрифты", "кириллиц", "каталог", "schrift", "schriftart",
+		},
+	},
+	{
+		PaletteQuickActionKind::ResetSafeTheme,
+		"action:reset_safe_theme",
+		"Reset to Safe Theme (Emergency Restore)",
+		"Сбросить тему к безопасной (восстановление)",
+		"Auf sicheres Design zurücksetzen",
+		"Ctrl+Alt+Shift+R",
+		{
+			"reset", "safe", "theme", "contrast", "unreadable", "restore",
+			"сброс", "безопасн", "тема", "контраст", "восстанов", "zurücksetzen",
+		},
+	},
+	{
+		PaletteQuickActionKind::ToggleComposerStyle,
+		"action:toggle_composer_style",
+		"Toggle Composer Style (Floating Pill / Docked Bar)",
+		"Переключить стиль чат-бара (Скруглённый / Классический)",
+		"Eingabefeld-Stil umschalten (Abgerundet / Angedockt)",
+		"",
+		{
+			"composer", "pill", "docked", "rounded", "input", "chat bar",
+			"композер", "чатбар", "скруглен", "поле ввода", "eingabe",
 		},
 	},
 	{
@@ -2401,6 +2442,20 @@ void registerSparkHotkeys(QWidget *mainWindow) {
 			MediaStudio::ShowSystemAudioRecorderBox(sc, active.peer(), 0);
 		}
 	});
+	bindFn(QStringLiteral("reset_safe_theme"), QStringLiteral("Ctrl+Alt+Shift+R"), [winPtr] {
+		SurfaceTheme::resetToSafeTheme();
+		if (const auto sc = ResolveSessionController(winPtr)) {
+			sc->showToast(Spark::Tr(
+				"Restored safe readable theme.",
+				"Восстановлена безопасная читаемая тема.",
+				"Sicheres lesbares Design wiederhergestellt."));
+		} else if (const auto w = ResolveWindowController(winPtr)) {
+			w->showToast(Spark::Tr(
+				"Restored safe readable theme.",
+				"Восстановлена безопасная читаемая тема.",
+				"Sicheres lesbares Design wiederhergestellt."));
+		}
+	});
 	EnsurePluginHotReloadWatcher();
 #endif
 }
@@ -2994,6 +3049,35 @@ void CommandPaletteBox::applyHits(
 			if (kind == PaletteQuickActionKind::ThemeStudio) {
 				closeBox();
 				ShowThemeStudioBox(controller, parentWindow);
+				return;
+			}
+			if (kind == PaletteQuickActionKind::FontManager) {
+				closeBox();
+				ShowFontManagerBox(controller, parentWindow);
+				return;
+			}
+			if (kind == PaletteQuickActionKind::ResetSafeTheme) {
+				closeBox();
+				SurfaceTheme::resetToSafeTheme();
+				if (controller) {
+					controller->showToast(Spark::Tr(
+						"Restored safe readable theme.",
+						"Восстановлена безопасная читаемая тема.",
+						"Sicheres lesbares Design wiederhergestellt."));
+				}
+				return;
+			}
+			if (kind == PaletteQuickActionKind::ToggleComposerStyle) {
+				closeBox();
+				const auto next = (SurfaceTheme::composerStyle() == ComposerStyle::FloatingPill)
+					? ComposerStyle::DockedBar
+					: ComposerStyle::FloatingPill;
+				SurfaceTheme::setComposerStyle(next);
+				if (controller) {
+					controller->showToast(next == ComposerStyle::FloatingPill
+						? Spark::Tr("Composer style: Floating Pill", "Стиль чат-бара: Скруглённый", "Eingabefeld: Abgerundet")
+						: Spark::Tr("Composer style: Docked Bar", "Стиль чат-бара: Классический", "Eingabefeld: Angedockt"));
+				}
 				return;
 			}
 			if (kind == PaletteQuickActionKind::PluginMarketplace) {

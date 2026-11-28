@@ -13,9 +13,11 @@
 #include "spark/ui/command_palette_box.h"
 #include "spark/ui/plugin_settings_box.h"
 #include "spark/ui/spark_batch3_ui.h"
+#include "spark/ui/spark_font_manager_box.h"
 #include "spark/ui/spark_nextgen_ui.h"
 #include "spark/ui/spark_power_boxes.h"
 #include "spark/ui/spark_theme_studio.h"
+#include "spark/theme/spark_surface_theme.h"
 #include "spark/ui/spark_v3_storage_insights.h"
 #include "spark/ui/spark_v3_vault_cart.h"
 #include "spark/ui/spark_v3_workspaces_dev.h"
@@ -1429,6 +1431,47 @@ void BuildSparkSettingsContent(
 	}
 
 	{
+		const auto rowBox = makeRowBox(
+			u"font fonts typeface cyrillic ttf otf mono catalog шрифт шрифты кириллица каталог"_q);
+		const auto btn = ::Settings::AddButtonWithIcon(
+			rowBox,
+			Spark::TrValue(
+				"Font Manager & Cyrillic Catalog...",
+				"Менеджер шрифтов и каталог кириллицы...",
+				"Schriftarten-Manager & Kyrillisch-Katalog..."),
+			st::settingsButton,
+			{ &st::menuIconCustomize });
+		bindRowButton(btn);
+		btn->setClickedCallback([=] {
+			ShowFontManagerBox(weakController.get(), weakContainer.get());
+		});
+	}
+
+	{
+		const auto rowBox = makeRowBox(
+			u"reset safe theme contrast restore unreadable сбросить тему безопасная контраст"_q);
+		const auto btn = ::Settings::AddButtonWithIcon(
+			rowBox,
+			Spark::TrValue(
+				"Reset to Safe Theme (Ctrl+Alt+Shift+R)",
+				"Сбросить тему к безопасной (Ctrl+Alt+Shift+R)",
+				"Auf sicheres Design zurücksetzen (Strg+Alt+Umschalt+R)"),
+			st::settingsButtonLight,
+			{ &st::menuIconRestore });
+		bindRowButton(btn);
+		btn->setClickedCallback([=] {
+			SurfaceTheme::resetToSafeTheme();
+			ShowSparkToast(
+				weakController.get(),
+				weakContainer.get(),
+				Spark::Tr(
+					"Restored safe readable theme.",
+					"Восстановлена безопасная читаемая тема.",
+					"Sicheres lesbares Design wiederhergestellt."));
+		});
+	}
+
+	{
 		const auto rowBox = makeRowBox(u"bubble corner radius скругление углов reset"_q);
 		rowBox->add(
 			object_ptr<::Ui::FlatLabel>(
@@ -1926,8 +1969,6 @@ void BuildSparkSettingsContent(
 					const auto presets = std::vector<AppIconPreset>{
 						AppIconPreset::Default,
 						AppIconPreset::ClassicSpark,
-						AppIconPreset::CyberNeon,
-						AppIconPreset::GoldPrestige,
 						AppIconPreset::Obsidian,
 						AppIconPreset::StealthGray,
 					};
@@ -3066,7 +3107,7 @@ void BuildSparkSettingsContent(
 
 	{
 		const auto rowBox = makeRowBox(
-			u"ai model hub benchmark download qwen whisper tok/s бенчмарк модели"_q);
+			u"ai model hub benchmark download qwen gemma llama phi deepseek whisper onnx embedding gguf tok/s бенчмарк модели нейросети"_q);
 		const auto btn = ::Settings::AddButtonWithIcon(
 			rowBox,
 			Spark::TrValue(
