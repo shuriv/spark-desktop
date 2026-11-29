@@ -229,6 +229,16 @@ Native job **`pwsh-fc23cec7496845d6` completed/collected exit0**,19-object plan.
   - Zero-login visual & crash-sentinel audit ([verify_spark_visual.ps1](<scripts/verify_spark_visual.ps1>), `.audit/spark32-visual-dump/`) **VISUAL_DUMP_PASS**: all **8 rendered PNGs** visually inspected via vision (`01_theme_studio.png`, `02_font_manager.png`, `03_ai_model_hub.png`, `04_surface_gallery_floating.png`, `05_surface_gallery_docked.png`, `06_unified_inbox_preview.png`, `07_folder_rail_docked_and_brand.png`, `08_oled_modal_inputs_slider.png`), `modal_wallpaper_blocked: true`, `corrupt_gif_rejected: true`, `discord_frost_contrast_ratio: 12.42`, crash-sentinel rollback & quarantine PASS.
   - Updated `export_current_sources.py` to also export `Telegram/lib_ui` submodule diff (`patches/lib-ui.patch` + `lib_ui_revision` in `upstream.lock.json`). `export_current_sources.py --verify`: `157` source files, `121` tracked changed files, `0` mismatches, `secrets_exported: false`; `43/43` unit tests PASS; `generate_spark_icons.py --verify` PASS (`0` mismatches).
 
+## GITHUB RELEASES ARCHIVE & WORKSPACE CLEANUP (2026-11-29)
+
+- **12 Clean GitHub Releases Published on `shuriv/spark-desktop`:**
+  - Published `v0.0.1-alpha` through `v3.1.0-alpha` (`Pre-release`) and `v3.2.0-alpha` (`Latest`, including `spark-default-models-pack.zip` for the 3 pinned offline AI models + `SHA256SUMS-*.txt` per release), each paired with its exact 40-char commit SHA on `alpha-integration` and full Russian release notes.
+  - Every archive was packaged strictly from verified `candidate-manifest.json` entries — **zero `tdata/`, `log.txt`, `settings.ini`, `spark_storage.db*`, or `.buildenv/private` files** were included.
+- **~48.6 GB Freed Locally (`100.1 GB` → `49.90 GB`):**
+  - Removed 14 superseded `dist/` builds, 3 empty failed-staging dirs, and legacy root `dist/Spark.exe` (`11.61 GB` freed) after GitHub Releases verification; preserved the live running [Spark 3.2 release](<dist/Spark-alpha-20261129-spark32-release/Spark.exe>) and its active `tdata/` untouched.
+  - Removed `36.25 GB` of verified unused junk (`CMakeCache=False`, `build.ninja=False`): `.buildenv/Libraries/win64/qt_6.11.2` (`30.59 GB` raw Qt source tree — Spark links only `Qt-6.11.2`), `.buildenv/cargo-test-target` (`1.69 GB`), `.buildenv/cargo-target` (`1.45 GB`), `.buildenv/native-runtime` (`1.28 GB`), untracked `spark_desktop_prod/` (`571 MB`), `.buildenv/native-build/zs-*`, `.buildenv/native-validation`, `.buildenv/native-probe`, 28 old `gui-*`/`uia-*` temp profiles, and stale audit dumps.
+  - Post-cleanup verification PASS: `spark_build_guard.py` (`deps_status: VALID`, `planned_objects: 0`, `blockers: []`, fast ~30s incremental builds preserved), `export_current_sources.py --verify` (`0` mismatches, `secrets_exported: false`).
+
 ## Следующие действия по порядку
 
 1. Запушить этот current checkpoint, модельный PASS и точные backend corrections (пометить: staged app пока pre-fix).
