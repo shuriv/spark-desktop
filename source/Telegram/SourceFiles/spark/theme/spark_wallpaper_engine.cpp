@@ -44,6 +44,8 @@
 #include "ffmpeg/ffmpeg_utility.h"
 #include "mainwindow.h"
 #include "ui/image/image_prepare.h"
+#include "ui/layers/box_content.h"
+#include "ui/layers/layer_widget.h"
 #include "ui/toast/toast.h"
 #include "window/window_controller.h"
 
@@ -232,14 +234,39 @@ constexpr int kHealthyTickClearMs = 3000;
 	return pixmap;
 }
 
+void RepaintOpaqueWallpaperSurfaces(QWidget *root) {
+	if (!root || !root->isVisible()) {
+		return;
+	}
+	// Never wake modal overlays/Settings dialogs on video frames; they render opaque ElevatedSurfaceBg.
+	if (!root->property("sparkDockedSidebar").toBool()
+		&& (root->property("sparkModalLayer").toBool()
+			|| dynamic_cast<::Ui::LayerStackWidget*>(root) != nullptr
+			|| dynamic_cast<::Ui::BoxContent*>(root) != nullptr
+			|| dynamic_cast<::Ui::LayerWidget*>(root) != nullptr)) {
+		return;
+	}
+	root->update();
+	for (QObject *childObj : root->children()) {
+		if (auto *child = qobject_cast<QWidget*>(childObj)) {
+			if (child->isVisible() && !child->isWindow()) {
+				RepaintOpaqueWallpaperSurfaces(child);
+			}
+		}
+	}
+}
+
 void UpdateAllWindows() {
 	if (!IsMainGuiThread() || !Core::IsAppLaunched()) {
 		return;
 	}
 	Core::App().enumerateWindows([](not_null<Window::Controller*> window) {
 		const auto widget = window->widget();
+		if (!widget || !widget->isVisible() || widget->isMinimized()) {
+			return;
+		}
 		if (const auto body = widget->bodyWidget()) {
-			body->update();
+			RepaintOpaqueWallpaperSurfaces(body);
 		}
 		widget->update();
 	});

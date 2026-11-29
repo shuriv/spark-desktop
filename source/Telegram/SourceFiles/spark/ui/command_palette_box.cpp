@@ -82,6 +82,7 @@
 #include "ui/vertical_list.h"
 #include "ui/widgets/buttons.h"
 #include "ui/widgets/fields/input_field.h"
+#include "spark/ui/spark_ui_helpers.h"
 #include "ui/widgets/labels.h"
 #include "ui/widgets/popup_menu.h"
 #include "ui/wrap/slide_wrap.h"
@@ -1825,7 +1826,7 @@ void ShowAskSparkAiBox(
 		const auto promptInput = box->addRow(
 			object_ptr<::Ui::InputField>(
 				box,
-				st::defaultInputField,
+				Spark::Ui::RoundedInputFieldStyle(),
 				::Ui::InputField::Mode::MultiLine,
 				Spark::TrValue(
 					"Ask anything or describe what to write...",
@@ -2707,7 +2708,7 @@ void CommandPaletteBox::prepare() {
 	const auto input = layout->add(
 		object_ptr<::Ui::InputField>(
 			this,
-			st::defaultInputField,
+			Spark::Ui::RoundedInputFieldStyle(),
 			Spark::TrValue(
 				"Search chats & messages · > actions · @ chats · # bookmarks · = math · ? AI",
 				"Поиск · > действия · @ чаты · # закладки · = расчёт · ? ИИ",

@@ -22,6 +22,7 @@
 #include "ui/widgets/buttons.h"
 #include "ui/widgets/checkbox.h"
 #include "ui/widgets/fields/input_field.h"
+#include "spark/ui/spark_ui_helpers.h"
 #include "ui/widgets/labels.h"
 #include "ui/wrap/slide_wrap.h"
 #include "ui/wrap/vertical_layout.h"
@@ -254,7 +255,7 @@ void ShowFontManagerBox(
 		const auto searchField = box->addRow(
 			object_ptr<::Ui::InputField>(
 				box,
-				st::defaultInputField,
+				Spark::Ui::RoundedInputFieldStyle(),
 				::Ui::InputField::Mode::SingleLine,
 				Spark::TrValue(
 					"Filter fonts by name...",

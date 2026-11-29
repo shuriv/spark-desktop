@@ -35,6 +35,7 @@
 #include "ui/widgets/buttons.h"
 #include "ui/widgets/checkbox.h"
 #include "ui/widgets/fields/input_field.h"
+#include "spark/ui/spark_ui_helpers.h"
 #include "ui/widgets/labels.h"
 #include "ui/widgets/popup_menu.h"
 #include "ui/wrap/vertical_layout.h"
@@ -1175,7 +1176,7 @@ void ShowPluginMarketplaceBoxImpl(
 		state->searchField = box->addRow(
 			object_ptr<::Ui::InputField>(
 				box,
-				st::defaultInputField,
+				Spark::Ui::RoundedInputFieldStyle(),
 				::Ui::InputField::Mode::SingleLine,
 				Spark::TrValue(
 					"Search plugins by name, author, tag…",
@@ -3118,7 +3119,7 @@ void PluginSettingsBox::render(const QJsonObject &response) {
 				const auto field = _settingsLayout->add(
 					object_ptr<::Ui::InputField>(
 						_settingsLayout,
-						st::defaultInputField,
+						Spark::Ui::RoundedInputFieldStyle(),
 						multiline
 							? ::Ui::InputField::Mode::MultiLine
 							: ::Ui::InputField::Mode::SingleLine,

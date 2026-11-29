@@ -9,18 +9,34 @@
 #include "spark/ui/spark_font_manager_box.h"
 #include "spark/ui/spark_nextgen_ui.h"
 #include "spark/ui/spark_quick_hud_bar.h"
+#include "spark/ui/spark_settings_box.h"
 #include "spark/ui/spark_theme_studio.h"
+#include "spark/ui/spark_ui_helpers.h"
 
 #include "core/application.h"
+#include "settings/settings_common.h"
 #include "ui/controls/emoji_button.h"
+#include "ui/layers/generic_box.h"
 #include "ui/painter.h"
 #include "ui/rp_widget.h"
+#include "ui/vertical_list.h"
+#include "ui/widgets/buttons.h"
+#include "ui/widgets/continuous_sliders.h"
+#include "ui/widgets/fields/input_field.h"
+#include "ui/widgets/labels.h"
+#include "ui/widgets/side_bar_button.h"
+#include "ui/wrap/vertical_layout.h"
 #include "window/main_window.h"
 #include "window/window_controller.h"
 #include "styles/style_chat.h"
 #include "styles/style_chat_helpers.h"
+#include "styles/style_layers.h"
 #include "styles/style_menu_icons.h"
+#include "styles/style_settings.h"
 #include "styles/style_widgets.h"
+#include "styles/style_window.h"
+
+#include <QtSvg/QSvgRenderer>
 
 #include <QtCore/QCoreApplication>
 #include <QtCore/QDir>
@@ -495,6 +511,190 @@ private:
 	UnifiedInbox::Snapshot _snapshot;
 };
 
+class FolderRailAndBrandAuditWidget final : public ::Ui::RpWidget {
+public:
+	FolderRailAndBrandAuditWidget()
+	: ::Ui::RpWidget(nullptr) {
+		setFixedSize(980, 520);
+
+		const auto makeRailBtn = [&](const QString &label, const style::icon &ic, int y, bool active) {
+			auto *btn = new ::Ui::SideBarButton(
+				this,
+				TextWithEntities{ label },
+				st::windowFiltersButton);
+			btn->setIconOverride(&ic, &ic);
+			btn->setActive(active);
+			btn->setProperty("sparkGlassRail", true);
+			btn->setAttribute(Qt::WA_OpaquePaintEvent, false);
+			btn->setGeometry(0, y, st::windowFiltersWidth, 62);
+			btn->show();
+			return btn;
+		};
+		auto *allBtn = makeRailBtn(QStringLiteral("All chats"), st::menuIconChats, 64, true);
+		allBtn->setBadge(QStringLiteral("465"), false);
+		auto *f1 = makeRailBtn(QStringLiteral("Dev"), st::menuIconGroups, 128, false);
+		f1->setBadge(QStringLiteral("4"), false);
+		auto *f2 = makeRailBtn(QStringLiteral("Channels"), st::menuIconChannel, 192, false);
+		f2->setBadge(QStringLiteral("14"), true);
+		makeRailBtn(QStringLiteral("Edit"), st::menuIconCustomize, 256, false);
+
+		// Real SettingsButton with unified AddSparkStarIcon
+		const auto sparkRow = ::Settings::AddButtonWithIcon(
+			new ::Ui::VerticalLayout(this),
+			rpl::single(QStringLiteral("Spark Settings (Unified Mark)")),
+			st::mainMenuButton,
+			{});
+		AddSparkStarIcon(sparkRow, true);
+		sparkRow->parentWidget()->setGeometry(340, 290, 320, 48);
+		sparkRow->parentWidget()->show();
+	}
+
+protected:
+	void paintEvent(QPaintEvent *) override {
+		QPainter p(this);
+		PainterHighQualityEnabler hq(p);
+
+		// Full wallpaper behind the left real Folder Rail + Docked Full Sidebar demo
+		const QRect railRect(0, 0, st::windowFiltersWidth, height());
+		if (!Spark::ThemeStudio::paintBehindWidget(
+				p,
+				this,
+				railRect,
+				st::windowFiltersButton.textBg->c,
+				true,
+				ThemeSurfaceKind::FolderRail)) {
+			p.fillRect(railRect, st::windowFiltersButton.textBg);
+		}
+		// Top hamburger icon inside transparent rail
+		st::menuIconManage.paint(
+			p,
+			(st::windowFiltersWidth - st::menuIconManage.width()) / 2,
+			20,
+			width(),
+			st::sideBarIconFg->c);
+
+		// Docked Full Sidebar Column beside Folder Rail (zero overlap!)
+		const int dockX = st::windowFiltersWidth;
+		const int dockW = 244;
+		const QRect dockRect(dockX, 0, dockW, height());
+		p.fillRect(dockRect, st::mainMenuBg);
+		p.fillRect(dockX + dockW, 0, 1, height(), st::shadowFg);
+		QFont titleF = font();
+		titleF.setPointSizeF(10.5);
+		titleF.setWeight(QFont::DemiBold);
+		p.setFont(titleF);
+		p.setPen(st::windowBoldFg);
+		p.drawText(QRect(dockX + 18, 22, dockW - 36, 24), Qt::AlignLeft | Qt::AlignVCenter, QStringLiteral("Docked Full Sidebar"));
+		QFont subF = font();
+		subF.setPointSizeF(9.0);
+		p.setFont(subF);
+		p.setPen(st::windowSubTextFg);
+		p.drawText(QRect(dockX + 18, 48, dockW - 36, 20), Qt::AlignLeft | Qt::AlignVCenter, QStringLiteral("Uniform mainMenuBg == windowBg"));
+
+		const char *rows[] = { "My Profile", "New Group", "Saved Messages", "Spark Settings", "Mention Radar", "All Accounts Inbox", "Settings", "Ghost Mode", "Night Mode" };
+		for (int i = 0; i < 9; ++i) {
+			const QRect rr(dockX, 84 + i * 38, dockW, 38);
+			p.fillRect(rr, (i == 3) ? st::windowBgOver : st::windowBg);
+			p.setPen(st::windowFg);
+			p.drawText(rr.adjusted(20, 0, -16, 0), Qt::AlignVCenter | Qt::AlignLeft, QString::fromUtf8(rows[i]));
+		}
+		p.setPen(st::windowSubTextFg);
+		p.drawText(QRect(dockX + 18, height() - 42, dockW - 36, 24), Qt::AlignLeft | Qt::AlignVCenter, QStringLiteral("Spark 7.4.1 · Full Mode"));
+
+		// Right pane: Unified Brand Mark showcase (Window/Taskbar/Tray + Monochrome Tray SVG)
+		const QRect rightPane(dockX + dockW + 1, 0, width() - (dockX + dockW + 1), height());
+		p.fillRect(rightPane, st::boxBg);
+
+		p.setFont(titleF);
+		p.setPen(st::windowBoldFg);
+		p.drawText(QRect(340, 24, 600, 26), Qt::AlignLeft | Qt::AlignVCenter, QStringLiteral("Unified Spark Brand Icons (Taskbar, Tray, ICO & Settings)"));
+		p.setFont(subF);
+		p.setPen(st::windowSubTextFg);
+		p.drawText(QRect(340, 52, 600, 20), Qt::AlignLeft | Qt::AlignVCenter, QStringLiteral("Single orbital-star mark on obsidian squircle + matching monochrome tray SVG"));
+
+		const QIcon appIcon = Window::CreateIcon(nullptr, false);
+		const int sizes[] = { 16, 24, 32, 48, 96 };
+		int x = 340;
+		for (int sz : sizes) {
+			const QPixmap pm = appIcon.pixmap(sz, sz);
+			p.drawPixmap(x, 100 + (96 - sz) / 2, pm);
+			p.setPen(st::windowSubTextFg);
+			p.drawText(QRect(x - 6, 206, sz + 12, 18), Qt::AlignCenter, QString::number(sz));
+			x += sz + 24;
+		}
+
+		// Render monochrome tray SVG (dark & light taskbar variants)
+		QFile svgFile(u":/gui/icons/tray/monochrome.svg"_q);
+		if (svgFile.open(QIODevice::ReadOnly)) {
+			const QByteArray svgData = svgFile.readAll();
+			QSvgRenderer renderer(svgData);
+			const QRect darkTray(760, 118, 56, 56);
+			p.setBrush(QColor(18, 20, 24));
+			p.setPen(QPen(QColor(255, 255, 255, 36), 1.0));
+			p.drawRoundedRect(darkTray, 10, 10);
+			renderer.render(&p, QRectF(darkTray.adjusted(14, 14, -14, -14)));
+			p.setPen(st::windowSubTextFg);
+			p.drawText(QRect(746, 182, 84, 36), Qt::AlignCenter, QStringLiteral("Tray SVG\n(Dark)"));
+		}
+
+		// FloatingPill + Active Reply Bar + Raised AI Tooltip geometry preview
+		const QRect compStage(340, 356, 610, 146);
+		if (!Spark::ThemeStudio::paintBehindWidget(
+				p,
+				this,
+				compStage,
+				st::windowBg->c,
+				true,
+				ThemeSurfaceKind::Chat)) {
+			p.fillRect(compStage, st::windowBg);
+		}
+		// Pill with Reply bar + 4px top pad + 6px bottom float gap + hairline separator
+		const QRect pillR(compStage.left() + 10, compStage.bottom() - 98, compStage.width() - 20, 92);
+		QPainterPath pillPath;
+		pillPath.addRoundedRect(QRectF(pillR), 14.0, 14.0);
+		p.save();
+		p.setClipPath(pillPath, Qt::IntersectClip);
+		if (!Spark::ThemeStudio::paintBehindWidget(
+				p,
+				this,
+				pillR,
+				st::historyReplyBg->c,
+				true,
+				ThemeSurfaceKind::Composer)) {
+			p.fillPath(pillPath, st::historyReplyBg);
+		}
+		p.restore();
+		p.setPen(QPen(QColor(255, 255, 255, 52), 1.0));
+		p.setBrush(Qt::NoBrush);
+		p.drawRoundedRect(QRectF(pillR).adjusted(0.5, 0.5, -0.5, -0.5), 14.0, 14.0);
+
+		// Hairline divider between reply row and field row
+		const int divY = pillR.top() + 46;
+		p.fillRect(pillR.left() + 12, divY, pillR.width() - 24, 1, QColor(255, 255, 255, 36));
+		// Reply header properly inset inside pill (zero clipping!)
+		p.setPen(st::windowActiveTextFg);
+		p.setFont(titleF);
+		p.drawText(QRect(pillR.left() + 42, pillR.top() + 6, 360, 18), Qt::AlignLeft | Qt::AlignVCenter, QStringLiteral("Reply to Kirill"));
+		p.setPen(st::windowFg);
+		p.setFont(subF);
+		p.drawText(QRect(pillR.left() + 42, pillR.top() + 24, 420, 18), Qt::AlignLeft | Qt::AlignVCenter, QStringLiteral("https://youtu.be/example-preview-url"));
+		// Cancel X properly inset inside right pill edge
+		p.setPen(st::windowSubTextFg);
+		p.drawText(QRect(pillR.right() - 32, pillR.top() + 10, 22, 24), Qt::AlignCenter, QStringLiteral("×"));
+		// Composer input row
+		p.setPen(st::windowFg);
+		p.drawText(QRect(pillR.left() + 42, divY + 12, 340, 22), Qt::AlignLeft | Qt::AlignVCenter, QStringLiteral("Write a message..."));
+
+		// Raised AI tooltip positioned ABOVE pillR (zero overlap with reply bar, zero clipping!)
+		const QRect tipR(pillR.right() - 266, pillR.top() - 44, 246, 36);
+		p.setBrush(QColor(15, 18, 24, 244));
+		p.setPen(QPen(QColor(255, 255, 255, 42), 1.0));
+		p.drawRoundedRect(tipR, 8, 8);
+		p.setPen(QColor(242, 244, 248));
+		p.drawText(tipR.adjusted(10, 0, -10, 0), Qt::AlignVCenter | Qt::AlignLeft, QStringLiteral("Rewrite or translate using AI."));
+	}
+};
+
 } // namespace
 
 QString VisualDumpDirFromArgs() {
@@ -606,6 +806,11 @@ void ScheduleVisualDumpMode(const QString &outputDir) {
 			inbox.ensurePolished();
 			recordCapture(QStringLiteral("06_unified_inbox_preview.png"), inbox.grab());
 		}
+		{
+			FolderRailAndBrandAuditWidget brandAudit;
+			brandAudit.ensurePolished();
+			recordCapture(QStringLiteral("07_folder_rail_docked_and_brand.png"), brandAudit.grab());
+		}
 
 		// 4. Layer A: Real pre-login dialogs inside primary window (sequential via short timers)
 		auto *mainWin = Core::App().activeWindow()
@@ -647,26 +852,116 @@ void ScheduleVisualDumpMode(const QString &outputDir) {
 
 		// Step A1: Theme Studio
 		ShowThemeStudioBox(nullptr, mainWin);
-		QTimer::singleShot(450, [mainWin, grabMain, finishAll] {
+		QTimer::singleShot(450, [mainWin, state, grabMain, finishAll] {
 			grabMain(QStringLiteral("01_theme_studio.png"));
 			if (auto *win = Core::App().activeWindow()) {
 				win->hideLayer(anim::type::instant);
 			}
 			// Step A2: Font Manager
 			ShowFontManagerBox(nullptr, mainWin);
-			QTimer::singleShot(450, [mainWin, grabMain, finishAll] {
+			QTimer::singleShot(450, [mainWin, state, grabMain, finishAll] {
 				grabMain(QStringLiteral("02_font_manager.png"));
 				if (auto *win = Core::App().activeWindow()) {
 					win->hideLayer(anim::type::instant);
 				}
 				// Step A3: AI Model Hub
 				ShowAiModelHubBox(nullptr, mainWin);
-				QTimer::singleShot(450, [grabMain, finishAll] {
+				QTimer::singleShot(450, [mainWin, state, grabMain, finishAll] {
 					grabMain(QStringLiteral("03_ai_model_hub.png"));
 					if (auto *win = Core::App().activeWindow()) {
 						win->hideLayer(anim::type::instant);
 					}
-					finishAll();
+					// Step A4: OLED Midnight modal isolation + uniform colors + rounded inputs + slider audit
+					std::array<std::optional<QColor>, SurfaceTheme::kRoleCount> oledMidnight = {
+						QColor(0x06, 0x07, 0x0A), // SidebarBg
+						QColor(0x14, 0x22, 0x30), // SidebarActiveBg
+						QColor(0x0A, 0x0B, 0x0E), // HeaderBg
+						QColor(0x10, 0x13, 0x18), // ComposerBg
+						QColor(0x13, 0x16, 0x1D), // IncomingBubbleBg
+						QColor(0x0E, 0x30, 0x48), // OutgoingBubbleBg
+						QColor(0x38, 0xBD, 0xF8), // AccentColor
+						QColor(0xF1, 0xF5, 0xF9), // PrimaryTextFg
+						QColor(0x00, 0x00, 0x00), // FolderRailBg
+						QColor(0x0C, 0x0E, 0x14), // ElevatedSurfaceBg
+						QColor(0x16, 0x1A, 0x22), // MutedSurfaceBg
+						QColor(0x94, 0xA3, 0xB8), // SecondaryTextFg
+					};
+					SurfaceTheme::applyPaletteBatch(oledMidnight, true);
+					if (auto *win = Core::App().activeWindow()) {
+						win->show(Box([state](not_null<::Ui::GenericBox*> box) {
+							box->setTitle(rpl::single(QStringLiteral("OLED Modal · Inputs & Scale Slider Audit")));
+							box->setWidth(st::boxWideWidth);
+							const auto c = box->verticalLayout();
+							::Ui::AddSubsectionTitle(c, rpl::single(QStringLiteral("Uniform Surface & Spark Mark")));
+							const auto sparkBtn = ::Settings::AddButtonWithIcon(
+								c,
+								rpl::single(QStringLiteral("Spark Settings")),
+								st::settingsButton,
+								{});
+							AddSparkStarIcon(sparkBtn, false);
+							::Settings::AddButtonWithIcon(
+								c,
+								rpl::single(QStringLiteral("Enable Mention & Keyword Radar")),
+								st::settingsButton,
+								{ &st::menuIconNotifications })->toggleOn(rpl::single(true));
+							::Settings::AddButtonWithIcon(
+								c,
+								rpl::single(QStringLiteral("Track @Mentions & Replies")),
+								st::settingsButton,
+								{ &st::menuIconChats })->toggleOn(rpl::single(true));
+							::Ui::AddSkip(c);
+							::Ui::AddSubsectionTitle(c, rpl::single(QStringLiteral("Rounded Input Fields")));
+							const auto f1 = c->add(
+								object_ptr<::Ui::InputField>(
+									c,
+									RoundedInputFieldStyle(),
+									::Ui::InputField::Mode::SingleLine,
+									rpl::single(QStringLiteral("Keyword or QRegularExpression pattern..."))),
+								st::boxRowPadding);
+							Q_UNUSED(f1);
+							::Ui::AddSkip(c);
+							const auto f2 = c->add(
+								object_ptr<::Ui::InputField>(
+									c,
+									RoundedInputFieldStyle(),
+									::Ui::InputField::Mode::SingleLine,
+									rpl::single(QStringLiteral("Search radar hits..."))),
+								st::boxRowPadding);
+							f2->setFocusFast();
+							::Ui::AddSkip(c);
+							::Ui::AddSubsectionTitle(c, rpl::single(QStringLiteral("Default interface scale (Zero Wallpaper Hole)")));
+							auto swl = ::Settings::MakeSliderWithLabel(
+								c,
+								st::settingsScale,
+								st::settingsScaleLabel,
+								st::normalFont->spacew * 2,
+								st::settingsScaleLabel.style.font->width("300%"),
+								true);
+							swl.slider->setValue(0.25);
+							swl.label->setText(QStringLiteral("100%"));
+							c->add(std::move(swl.widget), st::settingsBigScalePadding);
+							box->addButton(rpl::single(QStringLiteral("Close")), [=] { box->closeBox(); });
+
+							// Probe paintBehindWidget inside a real GenericBox modal: MUST return false!
+							QImage probeImg(32, 32, QImage::Format_ARGB32_Premultiplied);
+							QPainter probeP(&probeImg);
+							const bool blocked = !SurfaceTheme::paintBehindWidget(
+								probeP,
+								c.get(),
+								QRect(0, 0, 32, 32),
+								st::boxBg->c,
+								true);
+							probeP.end();
+							state->first.insert(QStringLiteral("modal_wallpaper_blocked"), blocked);
+						}));
+					}
+					QTimer::singleShot(450, [grabMain, finishAll] {
+						grabMain(QStringLiteral("08_oled_modal_inputs_slider.png"));
+						if (auto *win = Core::App().activeWindow()) {
+							win->hideLayer(anim::type::instant);
+						}
+						finishAll();
+					});
 				});
 			});
 		});

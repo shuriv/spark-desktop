@@ -1,6 +1,6 @@
 # Spark — живой checkpoint / seamless handoff
 
-Обновлено: 2026-11-28, Asia/Yekaterinburg. Координатор: `lead`.
+Обновлено: 2026-11-29, Asia/Yekaterinburg. Координатор: `lead`.
 
 ## Прямой запрос и неизменяемые правила
 
@@ -202,6 +202,32 @@ Native job **`pwsh-fc23cec7496845d6` completed/collected exit0**,19-object plan.
   - Isolated GUI startup check (`.buildenv/gui-alpha-20261128-spark31-release`): `gui_startup_verified: true`, `window_visible: true`, `api_id_invalid_count: 0`, `real_login_performed: false`.
   - `verify_catalog_manifests.py --probe`: `hf_ok=18/18`, `font_files_ok=34/34`, `fam_err=0`.
   - `43/43` Python unit tests PASS (`test_wallpaper_and_catalog.py` added); `export_current_sources.py --verify`: `156` source files, `117` tracked changed files, `0` mismatches, `secrets_exported: false`.
+
+## SPARK 3.2 VISUAL & UX POLISH PASS + PERSISTENT DOCKED SIDEBAR COMPLETED
+
+- **Unified Spark Branding & Windows Tray (`scripts/generate_spark_icons.py`, `tray.cpp`, `platform/win/tray_win.cpp`, `window/main_window.cpp`, `spark/ui/spark_settings_box.cpp`):**
+  - Replaced 4 divergent icon variants (blue rounded square + plain star in tray/small ICO, 2-star sparkle in `AddSparkStarIcon`, plain star SVG, orbital star PNG) with **one unified Spark orbital-star mark on a dark obsidian squircle** (`#10141D` + `#364862` rim) matching `ЛОГОТИП/Сияющий логотип «Спарк».png` across all ICO sizes (`16..256`), taskbar/window icons, tray icon, monochrome tray SVGs (`tray_monochrome*.svg`), and `AddSparkStarIcon` (`MainMenu` & `Settings`).
+  - Localized Windows tray context menu & balloon notice (`Open Spark`, `Minimize Spark to Tray`, `Quit Spark`, `"Spark is still running in the tray..."`) via `Spark::Tr`/`Spark::TrValue` so cloud Telegram language packs never revert tray labels back to `"Telegram"`.
+- **Palette Coherence, Video Wallpaper Sync & Modal Isolation (`spark/theme/spark_surface_theme.cpp`, `spark/theme/spark_wallpaper_engine.cpp`, `dialogs/ui/dialogs_layout.cpp`, `dialogs/dialogs_inner_widget.cpp`):**
+  - Expanded `PaletteTargets()` from `52` -> `87` verified `colors.palette` keys; unified `windowBg`, `windowBgOver`, `windowBgRipple`, `boxBg`, `boxSearchBg`, `mainMenuBg`, `mainMenuCoverBg`, `mainMenuCloudBg`, and `menuBg` onto `ElevatedSurfaceBg` (eliminating black-on-blue zebra striping in Settings, `MainMenu`, and Spark modals).
+  - Guarded `SurfaceTheme::paintBehindWidget()` against `Ui::LayerStackWidget`, `Ui::BoxContent`, and `Ui::LayerWidget` ancestors (exempting `sparkDockedSidebar`) so modals and Settings sliders (`Default interface scale`) never punch wallpaper holes.
+  - Upgraded `UpdateAllWindows()` in `spark_wallpaper_engine.cpp` & `spark_surface_theme.cpp` to recursively schedule `update()` on visible non-modal child widgets under `bodyWidget()` so `Qt::WA_OpaquePaintEvent` panes repaint synchronously on every video wallpaper frame (fixing video frame desync/tearing).
+  - Updated `dialogs_layout.cpp` & `dialogs_inner_widget.cpp` so hovered/active chat rows and collapsed folder rows over wallpapers draw translucent rounded pills instead of opaque `dialogsBgOver` slabs, and skipped opaque trailing `fillGuard`.
+- **Unified Rounded Input Fields (`spark/ui/spark_ui_helpers.h` + 11 Spark UI modal files):**
+  - Added `Spark::Ui::RoundedInputFieldStyle()` (`10px` radius, `filterInputInactiveBg`/`filterInputActiveBg`, `1px` `inputBorderFg` -> `windowBgActive` focus ring, balanced `12px`/`9px` padding, inline placeholder) and upgraded all 28 `Ui::InputField` instances across Mention Radar, Drip Queue, Font Manager, AI Hub, CRM/Threads, Command Palette, Plugins, Vault, Workspaces, and Settings.
+- **Transparent & Configurable Left Folder Rail (`Telegram/lib_ui/ui/widgets/side_bar_button.cpp`, `window/window_filters_menu.cpp`, `spark/ui/spark_theme_studio_ui.cpp`):**
+  - Added `sparkGlassRail` property support in `SideBarButton::paintEvent` (disabling solid `fillRect` + `WA_OpaquePaintEvent` when wallpaper is active, drawing sleek rounded translucent active/hover pills over `_outer`'s continuous `FolderRail` glass) and surfaced `"Folder Rail (Left Bar)"` expanded by default in Theme Studio.
+- **MainMenu Cleanup + Persistent Docked Full Sidebar Mode (`spark/features/spark_nextgen.{h,cpp}`, `window/window_main_menu.{h,cpp}`, `mainwindow.cpp`, `spark/ui/spark_settings_box.cpp`):**
+  - Removed `"Streamer Sidebar Blur"` quick toggle from `MainMenu`.
+  - Added persisted `NextGen.FullSidebarMode` setting (`Spark Settings -> Appearance -> Left Sidebar Mode`: **Compact (Slide-over)** / **Full (Always Open)**). In Full mode on wide windows (`>= 940px`), `MainWindow` docks `Window::MainMenu(docked=true)` beside `FiltersMenu` with a `1px` shadow and shifts `_main` right so nothing overlaps; auto-collapses gracefully on narrow windows and toggles cleanly on `☰` click.
+- **FloatingPill Composer, Reply Bar & Raised AI Tooltip (`history/history_widget.cpp`, `history/view/controls/history_view_compose_ai_tooltip.cpp`):**
+  - Reserved `14px` vertical breathing room in `updateHistoryGeometry()` (`6px` floating bottom gap, `4px` outer top gap, `4px` inner top pad above reply), inset reply icons/thumbnails/text and `_fieldBarCancel` (`×`) by `sparkInsetX`, added a subtle `1px` hairline divider between Reply and input row, and positioned/raised `_aiTooltipManager` above `backy` so neither the Reply preview nor the AI tooltip is ever clipped.
+- **Build, Candidate, Vision Audit & Export Evidence:**
+  - Guarded MSVC 14.44 build ([guard-build-20261129T111613840075Z.log](<.buildenv/native-build/guard-build-20261129T111613840075Z.log>)) exit `0` (`LTO=OFF`, zero `/FORCE`, `.ninja_deps` `VALID`); subsequent `inspect_native_incremental.py --settle-lang` shows `planned_objects: 0`.
+  - Staged [spark32-release candidate](<dist/Spark-alpha-20261129-spark32-release/Spark.exe>) (`287,384,064` bytes, SHA256 `4ecb32f28e7ce023dfe3f9c2f086b186b88dd3438739f6d7761abaa40a4b1a75`), preserving all earlier `dist/` candidates.
+  - Runtime verification PASS: `936` runtime files verified, `3` models SHA256 verified, portable Python imports `PASS`.
+  - Zero-login visual & crash-sentinel audit ([verify_spark_visual.ps1](<scripts/verify_spark_visual.ps1>), `.audit/spark32-visual-dump/`) **VISUAL_DUMP_PASS**: all **8 rendered PNGs** visually inspected via vision (`01_theme_studio.png`, `02_font_manager.png`, `03_ai_model_hub.png`, `04_surface_gallery_floating.png`, `05_surface_gallery_docked.png`, `06_unified_inbox_preview.png`, `07_folder_rail_docked_and_brand.png`, `08_oled_modal_inputs_slider.png`), `modal_wallpaper_blocked: true`, `corrupt_gif_rejected: true`, `discord_frost_contrast_ratio: 12.42`, crash-sentinel rollback & quarantine PASS.
+  - Updated `export_current_sources.py` to also export `Telegram/lib_ui` submodule diff (`patches/lib-ui.patch` + `lib_ui_revision` in `upstream.lock.json`). `export_current_sources.py --verify`: `157` source files, `121` tracked changed files, `0` mismatches, `secrets_exported: false`; `43/43` unit tests PASS; `generate_spark_icons.py --verify` PASS (`0` mismatches).
 
 ## Следующие действия по порядку
 

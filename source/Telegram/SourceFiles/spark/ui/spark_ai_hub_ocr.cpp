@@ -110,6 +110,7 @@
 #include "ui/widgets/buttons.h"
 #include "ui/widgets/checkbox.h"
 #include "ui/widgets/fields/input_field.h"
+#include "spark/ui/spark_ui_helpers.h"
 #include "ui/widgets/labels.h"
 #include "ui/wrap/slide_wrap.h"
 #include "ui/wrap/vertical_layout.h"
@@ -981,7 +982,7 @@ void ShowImageOcrResultBox(
 		const auto textField = box->addRow(
 			object_ptr<::Ui::InputField>(
 				box,
-				st::defaultInputField,
+				Spark::Ui::RoundedInputFieldStyle(),
 				::Ui::InputField::Mode::MultiLine,
 				Spark::TrValue(
 					"Extracted text will appear here…",
@@ -1011,7 +1012,7 @@ void ShowImageOcrResultBox(
 		const auto translatedField = translateLayout->add(
 			object_ptr<::Ui::InputField>(
 				translateLayout,
-				st::defaultInputField,
+				Spark::Ui::RoundedInputFieldStyle(),
 				::Ui::InputField::Mode::MultiLine,
 				Spark::TrValue(
 					"Local AI translation…",
@@ -1532,7 +1533,7 @@ void ShowAiModelHubBox(
 				const auto urlField = host->add(
 					object_ptr<::Ui::InputField>(
 						host,
-						st::defaultInputField,
+						Spark::Ui::RoundedInputFieldStyle(),
 						::Ui::InputField::Mode::SingleLine,
 						Spark::TrValue(
 							"Direct HTTPS URL to .gguf file...",
@@ -2045,7 +2046,7 @@ void ShowMorningBriefingBox(Window::SessionController *controller) {
 		const auto outputField = box->addRow(
 			object_ptr<::Ui::InputField>(
 				box,
-				st::defaultInputField,
+				Spark::Ui::RoundedInputFieldStyle(),
 				::Ui::InputField::Mode::MultiLine,
 				Spark::TrValue(
 					"Building unread briefing…",

@@ -32,6 +32,7 @@
 #include "ui/widgets/buttons.h"
 #include "ui/widgets/checkbox.h"
 #include "ui/widgets/fields/input_field.h"
+#include "spark/ui/spark_ui_helpers.h"
 #include "ui/widgets/labels.h"
 #include "ui/widgets/popup_menu.h"
 #include "ui/wrap/vertical_layout.h"
@@ -174,7 +175,7 @@ void ShowCustomCrmTagBox(
 		const auto labelField = box->addRow(
 			object_ptr<::Ui::InputField>(
 				box,
-				st::defaultInputField,
+				Spark::Ui::RoundedInputFieldStyle(),
 				::Ui::InputField::Mode::SingleLine,
 				Spark::TrValue(
 					"Tag label (e.g. Partner, Lead, Family)...",
@@ -641,7 +642,7 @@ void ShowSnippetsManagerBox(Window::SessionController *controller) {
 		const auto triggerField = box->addRow(
 			object_ptr<::Ui::InputField>(
 				box,
-				st::defaultInputField,
+				Spark::Ui::RoundedInputFieldStyle(),
 				::Ui::InputField::Mode::SingleLine,
 				Spark::TrValue(
 					"Trigger (e.g. ;addr or ;sig)...",
@@ -652,7 +653,7 @@ void ShowSnippetsManagerBox(Window::SessionController *controller) {
 		const auto bodyField = box->addRow(
 			object_ptr<::Ui::InputField>(
 				box,
-				st::defaultInputField,
+				Spark::Ui::RoundedInputFieldStyle(),
 				::Ui::InputField::Mode::MultiLine,
 				Spark::TrValue(
 					"Expanded body (supports {peer_name}, {my_name}, {date}, "

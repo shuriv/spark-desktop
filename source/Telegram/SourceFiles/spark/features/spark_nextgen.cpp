@@ -100,6 +100,7 @@ constexpr auto kEventConfirmPublicGroup = "NextGen.ConfirmPublicGroup";
 constexpr auto kEventLocalIpc = "NextGen.LocalIpc";
 constexpr auto kEventQuickHud = "NextGen.QuickHud";
 constexpr auto kEventDrawerQuickToggles = "NextGen.DrawerQuickToggles";
+constexpr auto kEventFullSidebarMode = "NextGen.FullSidebarMode";
 constexpr auto kEventPeerMenuPins = "NextGen.PeerMenuPins";
 constexpr auto kEventStreamerWhitelist = "NextGen.StreamerWhitelist";
 constexpr auto kEventStreamerBlurChatMedia = "NextGen.StreamerBlurChatMedia";
@@ -130,6 +131,7 @@ constexpr auto kKeyConfirmPublicGroup = "NextGen.ConfirmPublicGroupSend";
 constexpr auto kKeyLocalIpcEnabled = "NextGen.LocalIpcEnabled";
 constexpr auto kKeyQuickHud = "NextGen.ShowQuickHudStrip";
 constexpr auto kKeyDrawerQuickToggles = "NextGen.ShowDrawerQuickToggles";
+constexpr auto kKeyFullSidebarMode = "NextGen.FullSidebarMode";
 constexpr auto kKeySnoozeHideInList = "NextGen.HideSnoozedInChatList";
 constexpr auto kKeyStreamerBlurChatMedia = "NextGen.StreamerBlurChatMedia";
 
@@ -157,6 +159,7 @@ std::atomic<bool> gConfirmPublicGroupSend{ false };
 std::atomic<bool> gLocalIpcEnabled{ false };
 std::atomic<bool> gShowQuickHudStrip{ true };
 std::atomic<bool> gShowDrawerQuickToggles{ true };
+std::atomic<bool> gFullSidebarMode{ false };
 std::atomic<bool> gHideSnoozedInChatList{ true };
 
 std::atomic<qint64> gLastProcessPollMs{ 0 };
@@ -1260,6 +1263,9 @@ void ensureInitialized() {
 		gShowDrawerQuickToggles.store(
 			s.store.value(QString::fromUtf8(kKeyDrawerQuickToggles), true).toBool(),
 			std::memory_order_release);
+		gFullSidebarMode.store(
+			s.store.value(QString::fromUtf8(kKeyFullSidebarMode), false).toBool(),
+			std::memory_order_release);
 		gHideSnoozedInChatList.store(
 			s.store.value(QString::fromUtf8(kKeySnoozeHideInList), true).toBool(),
 			std::memory_order_release);
@@ -2322,6 +2328,20 @@ void setShowDrawerQuickToggles(bool enabled) {
 		kKeyDrawerQuickToggles,
 		enabled,
 		kEventDrawerQuickToggles);
+}
+
+bool fullSidebarMode() {
+	ensureInitialized();
+	return gFullSidebarMode.load(std::memory_order_acquire);
+}
+
+void setFullSidebarMode(bool enabled) {
+	ensureInitialized();
+	gFullSidebarMode.store(enabled, std::memory_order_release);
+	writeSettingValue(
+		kKeyFullSidebarMode,
+		enabled,
+		kEventFullSidebarMode);
 }
 
 QStringList pinnedPeerMenuActions() {

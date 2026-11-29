@@ -4835,7 +4835,7 @@ index a912e38..f2c85fb 100644
  		this,
  		UpdateFlag()
 diff --git a/Telegram/SourceFiles/dialogs/dialogs_inner_widget.cpp b/Telegram/SourceFiles/dialogs/dialogs_inner_widget.cpp
-index 935f0eb..7da14ed 100644
+index 935f0eb..681a9a7 100644
 --- a/Telegram/SourceFiles/dialogs/dialogs_inner_widget.cpp
 +++ b/Telegram/SourceFiles/dialogs/dialogs_inner_widget.cpp
 @@ -83,6 +83,12 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
@@ -5068,7 +5068,18 @@ index 935f0eb..7da14ed 100644
  	auto dialogsClip = r;
  	const auto ms = crl::now();
  	const auto childListShown = _childListShown.current();
-@@ -1125,6 +1278,7 @@ void InnerWidget::paintEvent(QPaintEvent *e) {
+@@ -1073,7 +1226,9 @@ void InnerWidget::paintEvent(QPaintEvent *e) {
+ 	};
+ 	const auto fillGuard = gsl::finally([&] {
+ 		// We translate painter down, but it'll be cropped below rect.
+-		p.fillRect(rect(), context.currentBg);
++		if (!hasWallpaper) {
++			p.fillRect(rect(), context.currentBg);
++		}
+ 	});
+ 	const auto paintRow = [&](
+ 			not_null<Row*> row,
+@@ -1125,6 +1280,7 @@ void InnerWidget::paintEvent(QPaintEvent *e) {
  			? (row->key() == _chatPreviewRow.key)
  			: selected;
  		const auto cacheAllowed = _rowsScrollCache.scrolling()
@@ -5076,7 +5087,7 @@ index 935f0eb..7da14ed 100644
  			&& (!videoUserpic || !context.narrow)
  			&& !active
  			&& !cacheSelected
-@@ -1133,6 +1287,42 @@ void InnerWidget::paintEvent(QPaintEvent *e) {
+@@ -1133,6 +1289,42 @@ void InnerWidget::paintEvent(QPaintEvent *e) {
  			&& !expanding
  			&& !childListShown.shown
  			&& (fullWidth > 0);
@@ -5119,7 +5130,7 @@ index 935f0eb..7da14ed 100644
  		if (cacheAllowed && _rowsScrollCache.hasFresh(cacheKey, cacheSize)) {
  			context.topicsExpanded = 0.;
  			context.active = false;
-@@ -1146,6 +1336,7 @@ void InnerWidget::paintEvent(QPaintEvent *e) {
+@@ -1146,6 +1338,7 @@ void InnerWidget::paintEvent(QPaintEvent *e) {
  				cacheRatio,
  				[](QImage &) {});
  			paintCachedRowOverlays(p, row, cacheKey, context);
@@ -5127,7 +5138,7 @@ index 935f0eb..7da14ed 100644
  			return;
  		}
  
-@@ -1261,6 +1452,7 @@ void InnerWidget::paintEvent(QPaintEvent *e) {
+@@ -1261,6 +1454,7 @@ void InnerWidget::paintEvent(QPaintEvent *e) {
  		} else {
  			Ui::RowPainter::Paint(p, row, videoUserpic, context);
  		}
@@ -5135,7 +5146,7 @@ index 935f0eb..7da14ed 100644
  		if (context.quickActionContext) {
  			context.quickActionContext = nullptr;
  		}
-@@ -1278,14 +1470,17 @@ void InnerWidget::paintEvent(QPaintEvent *e) {
+@@ -1278,14 +1472,17 @@ void InnerWidget::paintEvent(QPaintEvent *e) {
  		}
  
  		const auto &list = _shownList->all();
@@ -5155,7 +5166,7 @@ index 935f0eb..7da14ed 100644
  				&& !_pinnedRows.empty();
  			const auto reorderingIndex = reorderingPinned
  				? (promoted + _aboveIndex)
-@@ -1302,12 +1497,12 @@ void InnerWidget::paintEvent(QPaintEvent *e) {
+@@ -1302,12 +1499,12 @@ void InnerWidget::paintEvent(QPaintEvent *e) {
  					reorderingRow->height(),
  				});
  			}
@@ -5170,7 +5181,7 @@ index 935f0eb..7da14ed 100644
  					? int(base::SafeRound(_pinnedRows[pinned].yadd.current()))
  					: 0;
  				if (xadd || yadd) {
-@@ -1319,41 +1514,65 @@ void InnerWidget::paintEvent(QPaintEvent *e) {
+@@ -1319,41 +1516,65 @@ void InnerWidget::paintEvent(QPaintEvent *e) {
  				}
  			};
  
@@ -5266,7 +5277,7 @@ index 935f0eb..7da14ed 100644
  				}
  			}
  		} else {
-@@ -1758,6 +1977,132 @@ void InnerWidget::paintEvent(QPaintEvent *e) {
+@@ -1758,6 +1979,132 @@ void InnerWidget::paintEvent(QPaintEvent *e) {
  			}
  		}
  	}
@@ -5399,7 +5410,7 @@ index 935f0eb..7da14ed 100644
  }
  
  void InnerWidget::fillRightButton(
-@@ -1864,11 +2209,25 @@ void InnerWidget::paintCollapsedRow(
+@@ -1864,11 +2211,25 @@ void InnerWidget::paintCollapsedRow(
  		Painter &p,
  		not_null<const CollapsedRow*> row,
  		bool selected) const {
@@ -5426,7 +5437,7 @@ index 935f0eb..7da14ed 100644
  	Ui::PaintCollapsedRow(p, row->row, row->folder, text, unread, {
  		.st = _st,
  		.currentBg = currentBg(),
-@@ -2029,6 +2388,9 @@ void InnerWidget::paintPeerSearchResult(
+@@ -2029,6 +2390,9 @@ void InnerWidget::paintPeerSearchResult(
  }
  
  QBrush InnerWidget::currentBg() const {
@@ -5436,7 +5447,7 @@ index 935f0eb..7da14ed 100644
  	return anim::brush(
  		st::dialogsBg,
  		st::dialogsBgOver,
-@@ -2293,9 +2655,12 @@ void InnerWidget::selectByMouse(QPoint globalPosition) {
+@@ -2293,9 +2657,12 @@ void InnerWidget::selectByMouse(QPoint globalPosition) {
  		const auto selected = (collapsedSelected >= 0)
  			? nullptr
  			: (mouseY >= offset)
@@ -5451,7 +5462,7 @@ index 935f0eb..7da14ed 100644
  		const auto selectedTopicJump = selected
  			&& selected->lookupIsInTopicJump(local.x(), mappedY);
  		const auto selectedRightButton = selected
-@@ -2534,8 +2899,10 @@ void InnerWidget::mousePressEvent(QMouseEvent *e) {
+@@ -2534,8 +2901,10 @@ void InnerWidget::mousePressEvent(QMouseEvent *e) {
  				}
  			}
  		};
@@ -5463,7 +5474,7 @@ index 935f0eb..7da14ed 100644
  		if ((_pressButton == Qt::MiddleButton)
  			&& addQuickActionRipple(row, updateCallback)) {
  		} else if (addRightButtonRipple(origin, updateCallback)) {
-@@ -3462,6 +3829,12 @@ void InnerWidget::repaintCollapsedFolderRow(not_null<Data::Folder*> folder) {
+@@ -3462,6 +3831,12 @@ void InnerWidget::repaintCollapsedFolderRow(not_null<Data::Folder*> folder) {
  }
  
  int InnerWidget::defaultRowTop(not_null<Row*> row) const {
@@ -5476,7 +5487,7 @@ index 935f0eb..7da14ed 100644
  	const auto index = row->index();
  	auto top = dialogsOffset();
  	if (base::in_range(index, 0, _pinnedRows.size())) {
-@@ -5006,8 +5379,29 @@ bool InnerWidget::needCollapsedRowsRefresh() const {
+@@ -5006,8 +5381,29 @@ bool InnerWidget::needCollapsedRowsRefresh() const {
  	const auto archive = !_shownList->empty()
  		? _shownList->begin()->get()->folder()
  		: nullptr;
@@ -5508,7 +5519,7 @@ index 935f0eb..7da14ed 100644
  	const auto archiveIsCollapsed = (archive != nullptr)
  		&& session().settings().archiveCollapsed();
  	const auto archiveIsInMainMenu = (archive != nullptr)
-@@ -5035,6 +5429,7 @@ void InnerWidget::refresh(bool toTop) {
+@@ -5035,6 +5431,7 @@ void InnerWidget::refresh(bool toTop) {
  		return refreshWithCollapsedRows(toTop);
  	}
  	refreshEmpty();
@@ -5516,7 +5527,7 @@ index 935f0eb..7da14ed 100644
  	if (_searchTags) {
  		_searchTagsLeft = st::dialogsFilterSkip
  			+ st::dialogsFilterPadding.x();
-@@ -5055,7 +5450,7 @@ void InnerWidget::refresh(bool toTop) {
+@@ -5055,7 +5452,7 @@ void InnerWidget::refresh(bool toTop) {
  		} else if (_shownList->empty()) {
  			h = st::dialogsEmptyHeight;
  		} else {
@@ -5525,7 +5536,7 @@ index 935f0eb..7da14ed 100644
  		}
  	} else if (_state == WidgetState::Filtered) {
  		if (_searchEmpty && !_searchEmpty->isHidden()) {
-@@ -5495,6 +5890,44 @@ void InnerWidget::setState(WidgetState state) {
+@@ -5495,6 +5892,44 @@ void InnerWidget::setState(WidgetState state) {
  void InnerWidget::selectSkip(int32 direction) {
  	clearMouseSelection();
  	if (_state == WidgetState::Default) {
@@ -5570,7 +5581,7 @@ index 935f0eb..7da14ed 100644
  		const auto skip = _skipTopDialog ? 1 : 0;
  		if (_collapsedRows.empty() && _shownList->size() <= skip) {
  			return;
-@@ -5528,6 +5961,7 @@ void InnerWidget::selectSkip(int32 direction) {
+@@ -5528,6 +5963,7 @@ void InnerWidget::selectSkip(int32 direction) {
  			}
  		}
  		scrollToDefaultSelected();
@@ -5578,7 +5589,7 @@ index 935f0eb..7da14ed 100644
  	} else if (_state == WidgetState::Filtered) {
  		if (_hashtagResults.empty()
  			&& _filterResults.empty()
-@@ -5631,7 +6065,13 @@ void InnerWidget::scrollToFilteredSelected() {
+@@ -5631,7 +6067,13 @@ void InnerWidget::scrollToFilteredSelected() {
  void InnerWidget::scrollToEntry(const RowDescriptor &entry) {
  	if (_state == WidgetState::Default) {
  		if (auto row = _shownList->getRow(entry.key)) {
@@ -5593,7 +5604,7 @@ index 935f0eb..7da14ed 100644
  		}
  	} else if (_state == WidgetState::Filtered) {
  		for (auto i = 0, c = int(_previewResults.size()); i != c; ++i) {
-@@ -5912,6 +6352,9 @@ ChosenRow InnerWidget::computeChosenRow() const {
+@@ -5912,6 +6354,9 @@ ChosenRow InnerWidget::computeChosenRow() const {
  		if ((_collapsedSelected >= 0)
  			&& (_collapsedSelected < _collapsedRows.size())) {
  			const auto &row = _collapsedRows[_collapsedSelected];
@@ -5603,7 +5614,7 @@ index 935f0eb..7da14ed 100644
  			Assert(row->folder != nullptr);
  			return {
  				.key = row->folder,
-@@ -5993,6 +6436,12 @@ bool InnerWidget::chooseRow(
+@@ -5993,6 +6438,12 @@ bool InnerWidget::chooseRow(
  		Qt::KeyboardModifiers modifiers,
  		MsgId pressedTopicRootId,
  		PeerId pressedSublistPeerId) {
@@ -5616,7 +5627,7 @@ index 935f0eb..7da14ed 100644
  	if (chooseHashtag()) {
  		return true;
  	} else if (_selectedMorePosts) {
-@@ -6976,6 +7425,9 @@ auto InnerWidget::filteredChildAt(int index) const
+@@ -6976,6 +7427,9 @@ auto InnerWidget::filteredChildAt(int index) const
  }
  
  int InnerWidget::defaultChildCount() const {
@@ -5626,7 +5637,7 @@ index 935f0eb..7da14ed 100644
  	const auto skip = _skipTopDialog ? 1 : 0;
  	const auto shown = std::max(int(_shownList->size()) - skip, 0);
  	return int(_collapsedRows.size()) + shown;
-@@ -6990,6 +7442,13 @@ auto InnerWidget::defaultChildAt(int index) const
+@@ -6990,6 +7444,13 @@ auto InnerWidget::defaultChildAt(int index) const
  	if (index < collapsed) {
  		return DefaultChildRef{ .collapsed = index };
  	}
@@ -5640,7 +5651,7 @@ index 935f0eb..7da14ed 100644
  	const auto skip = _skipTopDialog ? 1 : 0;
  	const auto shownIndex = skip + (index - collapsed);
  	if (shownIndex >= int(_shownList->size())) {
-@@ -7009,6 +7468,14 @@ int InnerWidget::defaultChildIndexOfSelected() const {
+@@ -7009,6 +7470,14 @@ int InnerWidget::defaultChildIndexOfSelected() const {
  	} else if (!_selected) {
  		return -1;
  	}
@@ -5655,7 +5666,7 @@ index 935f0eb..7da14ed 100644
  	const auto i = _shownList->cfind(_selected);
  	if (i == _shownList->cend()) {
  		return -1;
-@@ -7036,7 +7503,14 @@ QString InnerWidget::accessibilityChildName(int index) const {
+@@ -7036,7 +7505,14 @@ QString InnerWidget::accessibilityChildName(int index) const {
  		if (!ref) {
  			return {};
  		} else if (ref->collapsed >= 0) {
@@ -5895,19 +5906,52 @@ index 89eb97d..99e5d04 100644
  	std::unique_ptr<Window::ConnectionState> _connecting;
  
 diff --git a/Telegram/SourceFiles/dialogs/ui/dialogs_layout.cpp b/Telegram/SourceFiles/dialogs/ui/dialogs_layout.cpp
-index dd2fd64..0c7dbfa 100644
+index dd2fd64..32f3611 100644
 --- a/Telegram/SourceFiles/dialogs/ui/dialogs_layout.cpp
 +++ b/Telegram/SourceFiles/dialogs/ui/dialogs_layout.cpp
-@@ -46,6 +46,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
+@@ -46,6 +46,9 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
  #include "ui/unread_badge.h"
  #include "ui/unread_badge_paint.h"
  #include "ui/unread_counter_format.h"
 +#include "spark/features/spark_nextgen.h"
 +#include "spark/spark_settings.h"
++#include "spark/ui/spark_theme_studio.h"
  #include "styles/style_dialogs.h"
  #include "styles/style_dialogs_layout.h"
  #include "styles/style_widgets.h"
-@@ -936,15 +938,47 @@ void PaintRow(
+@@ -484,7 +487,30 @@ void PaintRow(
+ 	if (swipeTranslation) {
+ 		p.translate(swipeMirrored ? swipeTranslation : -swipeTranslation, 0);
+ 	}
+-	p.fillRect(geometry, bg);
++	const auto sparkWallpaperGlass = Spark::ThemeStudio::hasActiveWallpaper()
++		&& !Spark::SparkSettings::streamerMode();
++	if (sparkWallpaperGlass) {
++		if (context.active) {
++			PainterHighQualityEnabler hq(p);
++			QColor activeFill = st::dialogsBgActive->c;
++			activeFill.setAlpha(188);
++			p.setPen(Qt::NoPen);
++			p.setBrush(activeFill);
++			const auto inset = style::ConvertScale(6);
++			const auto r = style::ConvertScale(8);
++			p.drawRoundedRect(geometry.adjusted(inset, 2, -inset, -2), r, r);
++		} else if (context.selected) {
++			PainterHighQualityEnabler hq(p);
++			const bool darkBg = (st::dialogsBg->c.lightnessF() < 0.5);
++			p.setPen(Qt::NoPen);
++			p.setBrush(darkBg ? QColor(255, 255, 255, 24) : QColor(0, 0, 0, 18));
++			const auto inset = style::ConvertScale(6);
++			const auto r = style::ConvertScale(8);
++			p.drawRoundedRect(geometry.adjusted(inset, 2, -inset, -2), r, r);
++		}
++	} else {
++		p.fillRect(geometry, bg);
++	}
+ 	if (!(flags & Flag::TopicJumpRipple)) {
+ 		auto ripple = context.active
+ 			? st::dialogsRippleBgActive
+@@ -936,15 +962,47 @@ void PaintRow(
  		const auto drawMuteIcon = DialogsMuteIcon.value()
  			&& thread
  			&& thread->muted();
@@ -5959,7 +6003,7 @@ index dd2fd64..0c7dbfa 100644
  		}
  		auto badgeWidth = 0;
  		if ((history || sublist) && !context.search) {
-@@ -962,21 +996,49 @@ void PaintRow(
+@@ -962,21 +1020,49 @@ void PaintRow(
  			.availableWidth = rectForName.width(),
  			.elisionLines = 1,
  		});
@@ -6016,6 +6060,32 @@ index dd2fd64..0c7dbfa 100644
  		}
  	} else if (hiddenSenderInfo) {
  		p.setPen(context.active
+@@ -1412,9 +1498,22 @@ void PaintCollapsedRow(
+ 		const QString &text,
+ 		int unread,
+ 		const PaintContext &context) {
+-	p.fillRect(
+-		QRect{ 0, 0, context.width, st::dialogsImportantBarHeight },
+-		context.selected ? st::dialogsBgOver : context.currentBg);
++	const auto collapsedRect = QRect{ 0, 0, context.width, st::dialogsImportantBarHeight };
++	if (Spark::ThemeStudio::hasActiveWallpaper() && !Spark::SparkSettings::streamerMode()) {
++		if (context.selected) {
++			PainterHighQualityEnabler hq(p);
++			const bool darkBg = (st::dialogsBg->c.lightnessF() < 0.5);
++			p.setPen(Qt::NoPen);
++			p.setBrush(darkBg ? QColor(255, 255, 255, 24) : QColor(0, 0, 0, 18));
++			const auto inset = style::ConvertScale(6);
++			const auto r = style::ConvertScale(8);
++			p.drawRoundedRect(collapsedRect.adjusted(inset, 2, -inset, -2), r, r);
++		}
++	} else {
++		p.fillRect(
++			collapsedRect,
++			context.selected ? st::dialogsBgOver : context.currentBg);
++	}
+ 
+ 	row.paintRipple(p, 0, 0, context.width);
+ 
 diff --git a/Telegram/SourceFiles/history/history.cpp b/Telegram/SourceFiles/history/history.cpp
 index 32d668f..cb07c15 100644
 --- a/Telegram/SourceFiles/history/history.cpp
@@ -6510,7 +6580,7 @@ index 95220ab..f074686 100644
  	[[nodiscard]] static std::unique_ptr<Data::Media> CreateMedia(
  		not_null<HistoryItem*> item,
 diff --git a/Telegram/SourceFiles/history/history_widget.cpp b/Telegram/SourceFiles/history/history_widget.cpp
-index a269716..6284cfe 100644
+index a269716..479fd7c 100644
 --- a/Telegram/SourceFiles/history/history_widget.cpp
 +++ b/Telegram/SourceFiles/history/history_widget.cpp
 @@ -58,6 +58,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
@@ -7552,34 +7622,63 @@ index a269716..6284cfe 100644
  	}
  	if (_aiTooltipManager) {
  		_aiTooltipManager->updateVisibility(shown);
-@@ -7620,9 +8407,6 @@ void HistoryWidget::updateAiButtonGeometry() {
+@@ -7620,11 +8407,21 @@ void HistoryWidget::updateAiButtonGeometry() {
  	if (_aiButton->isHidden()) {
  		return;
  	}
 -	const auto x = _attachToggle->x() - st::historyAiComposeButtonPosition.x();
 -	const auto y = _field->y() + st::historyAiComposeButtonPosition.y();
 -	_aiButton->move(x, y);
++	const auto hasReplyBar = _editMsgId
++		|| _replyTo
++		|| readyToForward()
++		|| _kbReplyTo
++		|| _previewDrawPreview
++		|| _suggestOptions;
++	const auto sparkPill = (Spark::ThemeStudio::composerStyle() == Spark::ComposerStyle::FloatingPill);
++	const auto anchorY = _field->y()
++		- st::historySendPadding
++		- (hasReplyBar ? st::historyReplyHeight : 0)
++		- (sparkPill ? style::ConvertScale(6) : 0);
++	_aiButton->setProperty("sparkTooltipAnchorY", anchorY);
  	if (_aiTooltipManager) {
  		_aiTooltipManager->updateGeometry();
++		_aiTooltipManager->raise();
  	}
-@@ -7673,7 +8457,13 @@ void HistoryWidget::moveFieldControls() {
+ }
+ 
+@@ -7672,8 +8469,16 @@ void HistoryWidget::moveFieldControls() {
+ // (_attachDocument|_attachPhoto) _field (_ttlInfo) (_scheduled) (_giftToUser) (_silent|_cmdStart|_kbShow) (_toggleSuggestPost) (_kbHide|_tabbedSelectorToggle) _send
  // (_botStart|_unblock|_joinChannel|_muteUnmute|_reportMessages)
  
- 	auto buttonsBottom = bottom - _attachToggle->height();
+-	auto buttonsBottom = bottom - _attachToggle->height();
 -	auto left = st::historySendRight;
-+	const int sparkComposerInset =
-+		(Spark::ThemeStudio::composerStyle() == Spark::ComposerStyle::FloatingPill)
++	const auto sparkPill = (Spark::ThemeStudio::composerStyle() == Spark::ComposerStyle::FloatingPill);
++	const int sparkComposerInset = sparkPill
 +		? ((width() >= style::ConvertScale(460))
-+			? style::ConvertScale(8)
-+			: style::ConvertScale(3))
++			? style::ConvertScale(10)
++			: style::ConvertScale(4))
 +		: 0;
++	const int sparkPillBottomGap = sparkPill ? style::ConvertScale(6) : 0;
++	const auto composeBottom = bottom - sparkPillBottomGap;
++	auto buttonsBottom = composeBottom - _attachToggle->height();
 +	auto left = st::historySendRight + sparkComposerInset;
  	if (_botMenu) {
  		const auto skip = st::historyBotMenuSkip;
  		_botMenu->moveToLeft(left + skip, buttonsBottom + skip);
-@@ -7696,12 +8486,18 @@ void HistoryWidget::moveFieldControls() {
+@@ -7688,20 +8493,26 @@ void HistoryWidget::moveFieldControls() {
+ 		_sendAs->moveToLeft(left, buttonsBottom);
+ 		left += _sendAs->width();
+ 	}
+-	const auto fieldTop = bottom - fieldHeight() - st::historySendPadding;
++	const auto fieldTop = composeBottom - fieldHeight() - st::historySendPadding;
+ 	_field->moveToLeft(left, fieldTop);
+ 	_richDraftPreview->moveToLeft(left, fieldTop);
+ 	if (_fieldDisabled) {
+ 		_fieldDisabled->moveToLeft(
  			left,
- 			bottom - fieldHeight() - st::historySendPadding);
+-			bottom - fieldHeight() - st::historySendPadding);
++			composeBottom - fieldHeight() - st::historySendPadding);
  	}
 -	auto right = st::historySendRight;
 +	auto right = st::historySendRight + sparkComposerInset;
@@ -7597,15 +7696,24 @@ index a269716..6284cfe 100644
  	_botKeyboardShow->moveToRight(right, buttonsBottom);
  	_botCommandStart->moveToRight(right, buttonsBottom);
  	if (_silent) {
-@@ -7763,9 +8559,16 @@ void HistoryWidget::moveFieldControls() {
+@@ -7732,7 +8543,7 @@ void HistoryWidget::moveFieldControls() {
+ 	updateDiscardRichDraftGeometry();
+ 
+ 	_fieldBarCancel->moveToRight(
+-		0,
++		sparkComposerInset,
+ 		_field->y() - st::historySendPadding - _fieldBarCancel->height());
+ 	if (_inlineResults) {
+ 		_inlineResults->moveBottom(_field->y() - st::historySendPadding);
+@@ -7763,9 +8574,16 @@ void HistoryWidget::moveFieldControls() {
  
  void HistoryWidget::updateFieldSize() {
  	const auto kbShowShown = _history && !_kbShown && _keyboard->hasMarkup();
 +	const int sparkComposerInset =
 +		(Spark::ThemeStudio::composerStyle() == Spark::ComposerStyle::FloatingPill)
 +		? ((width() >= style::ConvertScale(460))
-+			? style::ConvertScale(8)
-+			: style::ConvertScale(3))
++			? style::ConvertScale(10)
++			: style::ConvertScale(4))
 +		: 0;
  	auto fieldWidth = width()
  		- _attachToggle->width()
@@ -7614,7 +7722,7 @@ index a269716..6284cfe 100644
  		- _send->width()
  		- _tabbedSelectorToggle->width();
  	if (_botMenu) {
-@@ -7795,6 +8598,9 @@ void HistoryWidget::updateFieldSize() {
+@@ -7795,6 +8613,9 @@ void HistoryWidget::updateFieldSize() {
  	if (_ttlInfo && _ttlInfo->isVisible()) {
  		fieldWidth -= _ttlInfo->width();
  	}
@@ -7624,7 +7732,7 @@ index a269716..6284cfe 100644
  
  	if (_fieldDisabled) {
  		_fieldDisabled->resize(width(), st::historySendSize.height());
-@@ -8223,6 +9029,67 @@ bool HistoryWidget::confirmSendingFiles(
+@@ -8223,6 +9044,67 @@ bool HistoryWidget::confirmSendingFiles(
  	const auto premium = controller()->session().user()->isPremium();
  
  	if (const auto urls = Core::ReadMimeUrls(data); !urls.empty()) {
@@ -7692,7 +7800,7 @@ index a269716..6284cfe 100644
  		const auto folder = Storage::SingleFolderPath(urls);
  		if (!folder.isEmpty()) {
  			if (overrideSendImagesAsPhotos == false && !_editMsgId) {
-@@ -8367,6 +9234,21 @@ void HistoryWidget::updateControlsGeometry() {
+@@ -8367,6 +9249,21 @@ void HistoryWidget::updateControlsGeometry() {
  	_topBar->resizeToWidth(width);
  	_topBar->moveToLeft(0, 0);
  
@@ -7714,7 +7822,7 @@ index a269716..6284cfe 100644
  	const auto tabsLeftSkip = _subsectionTabs
  		? _subsectionTabs->leftSkip()
  		: 0;
-@@ -8377,6 +9259,7 @@ void HistoryWidget::updateControlsGeometry() {
+@@ -8377,6 +9274,7 @@ void HistoryWidget::updateControlsGeometry() {
  	moveFieldControls();
  
  	_topBars->move(tabsLeftSkip, _topBar->bottomNoMargins()
@@ -7722,7 +7830,7 @@ index a269716..6284cfe 100644
  		+ (_subsectionTabs ? _subsectionTabs->topSkip() : 0));
  	const auto groupCallTop = 0;
  	if (_groupCallBar) {
-@@ -8463,7 +9346,7 @@ void HistoryWidget::updateControlsGeometry() {
+@@ -8463,7 +9361,7 @@ void HistoryWidget::updateControlsGeometry() {
  		: 0;
  	_topShadow->setGeometryToLeft(
  		topShadowLeft,
@@ -7731,13 +7839,58 @@ index a269716..6284cfe 100644
  		width - topShadowLeft - topShadowRight,
  		st::lineWidth);
  }
-@@ -11503,7 +12386,58 @@ void HistoryWidget::drawField(Painter &p, const QRect &rect) {
+@@ -8724,7 +9622,11 @@ void HistoryWidget::updateHistoryGeometry(
+ 		newScrollHeight -= _unblock->height();
+ 	} else {
+ 		if (editingMessage() || _canSendMessages) {
+-			newScrollHeight -= (fieldHeight() + 2 * st::historySendPadding);
++			const auto sparkPillExtra =
++				(Spark::ThemeStudio::composerStyle() == Spark::ComposerStyle::FloatingPill)
++				? style::ConvertScale(14)
++				: 0;
++			newScrollHeight -= (fieldHeight() + 2 * st::historySendPadding + sparkPillExtra);
+ 		} else if (_sendRestriction) {
+ 			newScrollHeight -= _sendRestriction->height();
+ 		}
+@@ -11488,22 +12390,98 @@ void HistoryWidget::updateField() {
+ void HistoryWidget::drawField(Painter &p, const QRect &rect) {
+ 	_repaintFieldScheduled = false;
+ 
+-	auto backy = _field->y() - st::historySendPadding;
++	const auto sparkPill = (Spark::ThemeStudio::composerStyle() == Spark::ComposerStyle::FloatingPill);
++	const int sparkInsetX = sparkPill
++		? ((width() >= style::ConvertScale(460))
++			? style::ConvertScale(10)
++			: style::ConvertScale(4))
++		: 0;
++	const int sparkPillBottomGap = sparkPill ? style::ConvertScale(6) : 0;
++	const int sparkPillTopPad = sparkPill ? style::ConvertScale(4) : 0;
++	const int sparkPillOuterGap = sparkPill ? style::ConvertScale(4) : 0;
++
++	const auto fieldDividerY = _field->y() - st::historySendPadding;
++	auto backy = fieldDividerY;
+ 	auto backh = fieldHeight() + 2 * st::historySendPadding;
+ 	auto hasForward = readyToForward();
+ 	auto drawMsgText = (_editMsgId || _replyTo) ? _replyEditMsg : _kbReplyTo;
+-	if (_editMsgId
++	const auto hasReplyBar = (_editMsgId
+ 		|| _replyTo
+ 		|| hasForward
+ 		|| _kbReplyTo
+ 		|| _previewDrawPreview
+-		|| _suggestOptions) {
++		|| _suggestOptions);
++	if (hasReplyBar) {
+ 		backy -= st::historyReplyHeight;
+ 		backh += st::historyReplyHeight;
  	}
  	p.setInactive(
  		controller()->isGifPausedAtLeastFor(Window::GifPauseReason::Any));
 -	p.fillRect(myrtlrect(0, backy, width(), backh), st::historyReplyBg);
-+	const auto fullBackRect = myrtlrect(0, backy, width(), backh);
-+	if (Spark::ThemeStudio::composerStyle() == Spark::ComposerStyle::FloatingPill
++	const auto areaTop = backy - sparkPillTopPad - sparkPillOuterGap;
++	const auto areaHeight = backh + sparkPillTopPad + sparkPillOuterGap + sparkPillBottomGap;
++	const auto fullBackRect = myrtlrect(0, areaTop, width(), areaHeight);
++	if (sparkPill
 +		&& fullBackRect.width() > style::ConvertScale(120)
 +		&& fullBackRect.height() > style::ConvertScale(24)) {
 +		if (!Spark::ThemeStudio::paintBehindWidget(
@@ -7749,12 +7902,12 @@ index a269716..6284cfe 100644
 +				Spark::ThemeSurfaceKind::Chat)) {
 +			p.fillRect(fullBackRect, st::windowBg);
 +		}
-+		const int insetX = (fullBackRect.width() >= style::ConvertScale(460))
-+			? style::ConvertScale(8)
-+			: style::ConvertScale(3);
-+		const int insetY = style::ConvertScale(3);
-+		const auto pillRect = fullBackRect.adjusted(insetX, insetY, -insetX, -insetY);
-+		const qreal radius = style::ConvertScale(12);
++		const auto pillRect = myrtlrect(
++			sparkInsetX,
++			backy - sparkPillTopPad,
++			width() - sparkInsetX * 2,
++			backh + sparkPillTopPad);
++		const qreal radius = style::ConvertScale(14);
 +		QPainterPath pillPath;
 +		pillPath.addRoundedRect(QRectF(pillRect), radius, radius);
 +		p.save();
@@ -7772,10 +7925,21 @@ index a269716..6284cfe 100644
 +		p.restore();
 +		PainterHighQualityEnabler hqBorder(p);
 +		QColor border = st::windowSubTextFg->c;
-+		border.setAlpha(46);
++		border.setAlpha(52);
 +		p.setPen(QPen(border, 1.0));
 +		p.setBrush(Qt::NoBrush);
 +		p.drawRoundedRect(QRectF(pillRect).adjusted(0.5, 0.5, -0.5, -0.5), radius, radius);
++		if (hasReplyBar) {
++			QColor sep = st::windowSubTextFg->c;
++			sep.setAlpha(36);
++			const auto sepInset = style::ConvertScale(12);
++			p.fillRect(
++				pillRect.left() + sepInset,
++				fieldDividerY,
++				std::max(0, pillRect.width() - sepInset * 2),
++				st::lineWidth,
++				sep);
++		}
 +	} else {
 +		if (!Spark::ThemeStudio::paintBehindWidget(
 +				p,
@@ -7791,7 +7955,91 @@ index a269716..6284cfe 100644
  
  	const auto media = (!_previewDrawPreview && drawMsgText)
  		? drawMsgText->media()
-@@ -11865,6 +12799,12 @@ void HistoryWidget::synteticScrollToY(int y) {
+@@ -11542,10 +12520,10 @@ void HistoryWidget::drawField(Painter &p, const QRect &rect) {
+ 	if (_previewDrawPreview) {
+ 		st::historyLinkIcon.paint(
+ 			p,
+-			st::historyReplyIconPosition + QPoint(0, backy),
++			st::historyReplyIconPosition + QPoint(sparkInsetX, backy),
+ 			width());
+ 		const auto textTop = backy + st::msgReplyPadding.top();
+-		auto previewLeft = st::historyReplySkip;
++		auto previewLeft = st::historyReplySkip + sparkInsetX;
+ 
+ 		const auto to = QRect(
+ 			previewLeft,
+@@ -11559,6 +12537,7 @@ void HistoryWidget::drawField(Painter &p, const QRect &rect) {
+ 		const auto elidedWidth = width()
+ 			- previewLeft
+ 			- _fieldBarCancel->width()
++			- sparkInsetX
+ 			- st::msgReplyPadding.right();
+ 
+ 		_previewTitle.drawElided(
+@@ -11576,9 +12555,9 @@ void HistoryWidget::drawField(Painter &p, const QRect &rect) {
+ 		const auto now = crl::now();
+ 		const auto paused = p.inactive();
+ 		const auto pausedSpoiler = paused || On(PowerSaving::kChatSpoiler);
+-		auto replyLeft = st::historyReplySkip;
++		auto replyLeft = st::historyReplySkip + sparkInsetX;
+ 		if (_suggestOptions) {
+-			_suggestOptions->paintIcon(p, 0, backy, width());
++			_suggestOptions->paintIcon(p, sparkInsetX, backy, width());
+ 		} else {
+ 			const auto quoted = _replyTo
+ 				&& !HistoryView::Reply::ComposePreviewQuote(_replyTo).empty();
+@@ -11588,7 +12567,7 @@ void HistoryWidget::drawField(Painter &p, const QRect &rect) {
+ 				? st::historyQuoteIcon
+ 				: st::historyReplyIcon).paint(
+ 					p,
+-					st::historyReplyIconPosition + QPoint(0, backy),
++					st::historyReplyIconPosition + QPoint(sparkInsetX, backy),
+ 					width());
+ 		}
+ 		if (drawMsgText) {
+@@ -11643,6 +12622,7 @@ void HistoryWidget::drawField(Painter &p, const QRect &rect) {
+ 						width()
+ 							- replyLeft
+ 							- _fieldBarCancel->width()
++							- sparkInsetX
+ 							- st::msgReplyPadding.right());
+ 				}
+ 				p.setPen(st::historyComposeAreaFg);
+@@ -11655,6 +12635,7 @@ void HistoryWidget::drawField(Painter &p, const QRect &rect) {
+ 					.availableWidth = width()
+ 						- replyLeft
+ 						- _fieldBarCancel->width()
++						- sparkInsetX
+ 						- st::msgReplyPadding.right(),
+ 					.palette = &st::historyComposeAreaPalette,
+ 					.spoiler = Ui::Text::DefaultSpoilerCache(),
+@@ -11677,20 +12658,22 @@ void HistoryWidget::drawField(Painter &p, const QRect &rect) {
+ 					width()
+ 						- replyLeft
+ 						- _fieldBarCancel->width()
++						- sparkInsetX
+ 						- st::msgReplyPadding.right()));
+ 		}
+ 	} else if (hasForward) {
+ 		st::historyForwardIcon.paint(
+ 			p,
+-			st::historyReplyIconPosition + QPoint(0, backy), width());
+-		const auto x = st::historyReplySkip;
++			st::historyReplyIconPosition + QPoint(sparkInsetX, backy), width());
++		const auto x = st::historyReplySkip + sparkInsetX;
+ 		const auto available = width()
+ 			- x
+ 			- _fieldBarCancel->width()
++			- sparkInsetX
+ 			- st::msgReplyPadding.right();
+ 		_forwardPanel->paint(p, x, backy, available, width());
+ 	} else if (_suggestOptions) {
+-		_suggestOptions->paintBar(p, 0, backy, width());
++		_suggestOptions->paintBar(p, sparkInsetX, backy, width());
+ 	}
+ }
+ 
+@@ -11865,6 +12848,12 @@ void HistoryWidget::synteticScrollToY(int y) {
  }
  
  HistoryWidget::~HistoryWidget() {
@@ -7820,6 +8068,64 @@ index e192086..eb9a46c 100644
  
  	bool eventFilter(QObject *obj, QEvent *e) override;
  
+diff --git a/Telegram/SourceFiles/history/view/controls/history_view_compose_ai_tooltip.cpp b/Telegram/SourceFiles/history/view/controls/history_view_compose_ai_tooltip.cpp
+index d26bf9d..9b82721 100644
+--- a/Telegram/SourceFiles/history/view/controls/history_view_compose_ai_tooltip.cpp
++++ b/Telegram/SourceFiles/history/view/controls/history_view_compose_ai_tooltip.cpp
+@@ -58,11 +58,15 @@ void ComposeTooltipManager::updateVisibility(bool buttonShown) {
+ 		&& !Core::App().settings().readPref<bool>(_prefKey);
+ 	if (showTooltip) {
+ 		updateGeometry();
++		_tooltip->raise();
+ 	}
+ 	if ((_shown != showTooltip)
+ 		|| (showTooltip && _tooltip->isHidden())) {
+ 		_shown = showTooltip;
+ 		_tooltip->toggleAnimated(showTooltip);
++		if (showTooltip) {
++			_tooltip->raise();
++		}
+ 	}
+ }
+ 
+@@ -70,17 +74,33 @@ void ComposeTooltipManager::updateGeometry() {
+ 	if (_button->isHidden()) {
+ 		return;
+ 	}
+-	const auto geometry = _button->geometry();
++	auto geometry = _button->geometry();
++	if (const auto btnParent = _button->parentWidget();
++		btnParent && btnParent != _tooltip->parentWidget() && _tooltip->parentWidget()) {
++		geometry.moveTopLeft(btnParent->mapTo(_tooltip->parentWidget(), geometry.topLeft()));
++	}
++	auto anchorTop = geometry.y();
++	if (const auto customTop = _button->property("sparkTooltipAnchorY");
++		customTop.isValid()) {
++		anchorTop = std::min(anchorTop, customTop.toInt());
++	}
+ 	const auto maxWidth = _widthProvider();
+ 	const auto countPosition = [=](QSize size) {
+ 		const auto left = geometry.x()
+ 			+ geometry.width()
+ 			- size.width();
++		const auto minX = style::ConvertScale(8);
++		const auto maxX = std::max(minX, maxWidth - size.width() - style::ConvertScale(8));
++		const auto top = std::max(
++			style::ConvertScale(4),
++			anchorTop - size.height() - st::historyAiComposeTooltipSkip);
+ 		return QPoint(
+-			std::max(std::min(left, maxWidth - size.width()), 0),
+-			geometry.y() - size.height() - st::historyAiComposeTooltipSkip);
++			std::clamp(left, minX, maxX),
++			top);
+ 	};
+-	_tooltip->pointAt(geometry, RectPart::Top, countPosition);
++	const auto targetRect = QRect(geometry.x(), anchorTop, geometry.width(), geometry.height());
++	_tooltip->pointAt(targetRect, RectPart::Top, countPosition);
++	_tooltip->raise();
+ }
+ 
+ void ComposeTooltipManager::raise() {
 diff --git a/Telegram/SourceFiles/history/view/controls/history_view_compose_controls.cpp b/Telegram/SourceFiles/history/view/controls/history_view_compose_controls.cpp
 index c2b3044..a7d2bf0 100644
 --- a/Telegram/SourceFiles/history/view/controls/history_view_compose_controls.cpp
@@ -10971,6 +11277,175 @@ index 3e9ac4a..d7b611d 100644
  	std::shared_ptr<Window::SectionMemento> _thirdSectionFromStack;
  	std::unique_ptr<Window::ConnectionState> _connecting;
  
+diff --git a/Telegram/SourceFiles/mainwindow.cpp b/Telegram/SourceFiles/mainwindow.cpp
+index 157ebad..f0ab147 100644
+--- a/Telegram/SourceFiles/mainwindow.cpp
++++ b/Telegram/SourceFiles/mainwindow.cpp
+@@ -48,12 +48,68 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
+ #include "window/window_session_controller.h"
+ #include "window/window_setup_email.h"
+ #include "window/window_media_preview.h"
++#include "spark/features/spark_nextgen.h"
++#include "spark/spark_settings.h"
+ #include "styles/style_window.h"
+ 
+ #include <QtGui/QWindow>
++#include <unordered_map>
+ 
+ namespace {
+ 
++struct SparkDockedSidebarState {
++	base::unique_qptr<Window::MainMenu> menu;
++	base::unique_qptr<Ui::PlainShadow> shadow;
++	bool collapsed = false;
++};
++
++[[nodiscard]] std::unordered_map<const MainWindow*, SparkDockedSidebarState> &DockedStates() {
++	static auto map = std::unordered_map<const MainWindow*, SparkDockedSidebarState>();
++	return map;
++}
++
++void SyncDockedSidebarFor(
++		MainWindow *window,
++		QWidget *bodyWidget,
++		Window::SessionController *session,
++		bool isPrimary,
++		bool mainVisible,
++		bool locked) {
++	auto &state = DockedStates()[window];
++	const auto body = bodyWidget ? bodyWidget->rect() : QRect();
++	const auto canDock = Spark::NextGen::fullSidebarMode()
++		&& !state.collapsed
++		&& mainVisible
++		&& !locked
++		&& (session != nullptr)
++		&& isPrimary
++		&& (body.width() >= style::ConvertScale(940));
++	if (!canDock) {
++		if (!Spark::NextGen::fullSidebarMode() || !mainVisible || !session) {
++			state.menu = nullptr;
++			state.shadow = nullptr;
++		} else {
++			if (state.menu) {
++				state.menu->hide();
++			}
++			if (state.shadow) {
++				state.shadow->hide();
++			}
++		}
++		return;
++	}
++	if (!state.menu) {
++		state.menu = base::make_unique_q<Window::MainMenu>(
++			bodyWidget,
++			session,
++			true);
++		state.shadow = base::make_unique_q<Ui::PlainShadow>(
++			bodyWidget);
++	}
++	state.menu->show();
++	state.shadow->show();
++}
++
+ // Code for testing languages is F7-F6-F7-F8
+ void FeedLangTestingKey(int key) {
+ 	static auto codeState = 0;
+@@ -111,6 +167,16 @@ MainWindow::MainWindow(not_null<Window::Controller*> controller)
+ void MainWindow::initHook() {
+ 	Platform::MainWindow::initHook();
+ 	QCoreApplication::instance()->installEventFilter(this);
++	Spark::SparkSettings::changes(
++	) | rpl::filter([](const QString &key) {
++		return key == u"NextGen.FullSidebarMode"_q
++			|| key == u"NextGen.Changed"_q;
++	}) | rpl::on_next([=] {
++		crl::on_main(this, [=] {
++			DockedStates()[this].collapsed = false;
++			updateControlsGeometry();
++		});
++	}, lifetime());
+ }
+ 
+ void MainWindow::applyInitialWorkMode() {
+@@ -159,6 +225,10 @@ void MainWindow::finishFirstShow() {
+ }
+ 
+ void MainWindow::clearWidgetsHook() {
++	if (const auto it = DockedStates().find(this); it != DockedStates().end()) {
++		it->second.menu = nullptr;
++		it->second.shadow = nullptr;
++	}
+ 	_mediaPreview.destroy();
+ 	_main.destroy();
+ 	_intro.destroy();
+@@ -406,6 +476,17 @@ void MainWindow::showMainMenu() {
+ 
+ 	if (isHidden()) showFromTray();
+ 
++	if (Spark::NextGen::fullSidebarMode()
++		&& _main != nullptr
++		&& !_main->isHidden()
++		&& controller().isPrimary()
++		&& (bodyWidget()->width() >= style::ConvertScale(940))) {
++		auto &state = DockedStates()[this];
++		state.collapsed = !state.collapsed;
++		updateControlsGeometry();
++		return;
++	}
++
+ 	ensureLayerCreated();
+ 	_layer->showMainMenu(
+ 		object_ptr<Window::MainMenu>(body(), sessionController()),
+@@ -764,6 +845,33 @@ void MainWindow::updateControlsGeometry() {
+ 			mainWidth -= skip;
+ 		}
+ 	}
++	SyncDockedSidebarFor(
++		this,
++		bodyWidget(),
++		sessionController(),
++		controller().isPrimary(),
++		_main != nullptr && !_main->isHidden(),
++		_passcodeLock != nullptr || _setupEmailLock != nullptr);
++	if (const auto it = DockedStates().find(this);
++		it != DockedStates().end()
++		&& it->second.menu
++		&& it->second.menu->isVisible()) {
++		const auto dockedWidth = style::ConvertScale(248);
++		it->second.menu->setGeometry({
++			body.x() + mainLeft,
++			body.y(),
++			dockedWidth,
++			body.height() });
++		if (it->second.shadow) {
++			it->second.shadow->setGeometry({
++				body.x() + mainLeft + dockedWidth,
++				body.y(),
++				st::lineWidth,
++				body.height() });
++		}
++		mainLeft += dockedWidth + st::lineWidth;
++		mainWidth -= dockedWidth + st::lineWidth;
++	}
+ 	if (_main) {
+ 		_main->setGeometry({
+ 			body.x() + mainLeft,
+@@ -777,6 +885,7 @@ void MainWindow::updateControlsGeometry() {
+ 	if (_testingThemeWarning) _testingThemeWarning->setGeometry(body);
+ 
+ 	if (_main) _main->checkMainSectionToLayer();
++	fixOrder();
+ }
+ 
+ void MainWindow::handleStartFiles(QStringList paths) {
+@@ -790,4 +899,6 @@ void MainWindow::handleStartFiles(QStringList paths) {
+ 	}
+ }
+ 
+-MainWindow::~MainWindow() = default;
++MainWindow::~MainWindow() {
++	DockedStates().erase(this);
++}
 diff --git a/Telegram/SourceFiles/media/player/media_player_widget.cpp b/Telegram/SourceFiles/media/player/media_player_widget.cpp
 index a8d2852..62aa9aa 100644
 --- a/Telegram/SourceFiles/media/player/media_player_widget.cpp
@@ -11428,18 +11903,19 @@ index d2d05be..d0675cc 100644
 +#include "platform/platform_text_recognition.h"
 \ No newline at end of file
 diff --git a/Telegram/SourceFiles/platform/win/tray_win.cpp b/Telegram/SourceFiles/platform/win/tray_win.cpp
-index be54999..89b050a 100644
+index be54999..7e5983e 100644
 --- a/Telegram/SourceFiles/platform/win/tray_win.cpp
 +++ b/Telegram/SourceFiles/platform/win/tray_win.cpp
-@@ -20,6 +20,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
+@@ -20,6 +20,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
  #include "ui/widgets/popup_menu.h"
  #include "window/window_controller.h"
  #include "window/window_session_controller.h"
 +#include "spark/features/spark_local_premium.h"
++#include "spark/spark_i18n.h"
  #include "styles/style_window.h"
  
  #include <qpa/qplatformscreen.h>
-@@ -110,9 +111,21 @@ bool DarkTasbarValueValid/* = false*/;
+@@ -110,9 +112,21 @@ bool DarkTasbarValueValid/* = false*/;
  	static auto ScaledLogoNoMargin = base::flat_map<int, QImage>();
  	static auto ScaledLogoDark = base::flat_map<int, QImage>();
  	static auto ScaledLogoLight = base::flat_map<int, QImage>();
@@ -11462,7 +11938,7 @@ index be54999..89b050a 100644
  		? (*darkMode
  			? ScaledLogoDark
  			: ScaledLogoLight)
-@@ -123,9 +136,40 @@ bool DarkTasbarValueValid/* = false*/;
+@@ -123,16 +137,43 @@ bool DarkTasbarValueValid/* = false*/;
  	auto result = [&] {
  		if (const auto it = scaled.find(args.size); it != scaled.end()) {
  			return it->second;
@@ -11477,7 +11953,15 @@ index be54999..89b050a 100644
  		} else if (monochrome && darkMode) {
  			return MonochromeIconFor(args.size, *darkMode);
  		}
-+		if (smallIcon && args.size <= 48) {
+-		return scaled.emplace(
+-			args.size,
+-			(smallIcon
+-				? Window::LogoNoMargin()
+-				: Window::Logo()
+-			).scaledToWidth(args.size, Qt::SmoothTransformation)
+-		).first->second;
++		// Unified Spark dark obsidian squircle + official orbital-star mark at all sizes.
++		{
 +			auto badge = QImage(
 +				args.size,
 +				args.size,
@@ -11486,23 +11970,37 @@ index be54999..89b050a 100644
 +			auto p = QPainter(&badge);
 +			auto hq = PainterHighQualityEnabler(p);
 +			const auto u = args.size / 16.;
-+			p.setPen(Qt::NoPen);
-+			p.setBrush(QColor(34, 135, 232));
++			p.setBrush(QColor(16, 20, 29));
++			p.setPen(QPen(QColor(54, 72, 98), std::max(0.8, 0.45 * u)));
 +			p.drawRoundedRect(
-+				QRectF(0.8 * u, 0.8 * u, 14.4 * u, 14.4 * u),
++				QRectF(0.6 * u, 0.6 * u, 14.8 * u, 14.8 * u),
 +				3.6 * u,
 +				3.6 * u);
-+			auto f = QFile(u":/gui/icons/tray/monochrome.svg"_q);
-+			if (f.open(QIODevice::ReadOnly)) {
-+				QSvgRenderer(f.readAll()).render(
-+					&p,
-+					QRectF(1.6 * u, 1.6 * u, 12.8 * u, 12.8 * u));
-+			}
++			const auto markSide = std::max(1, qRound((smallIcon ? 13.4 : 12.8) * u));
++			const auto mark = Window::LogoNoMargin().scaled(
++				QSize(markSide, markSide),
++				Qt::KeepAspectRatio,
++				Qt::SmoothTransformation);
++			p.drawImage(
++				QPoint((args.size - mark.width()) / 2, (args.size - mark.height()) / 2),
++				mark);
 +			return scaled.emplace(args.size, std::move(badge)).first->second;
 +		}
- 		return scaled.emplace(
- 			args.size,
- 			(smallIcon
+ 	}();
+ 	if ((!monochrome || !darkMode) && supportMode) {
+ 		Window::ConvertIconToBlack(result);
+@@ -272,7 +313,10 @@ void Tray::showTrayMessage() const {
+ 	if (!cSeenTrayTooltip() && _icon) {
+ 		_icon->showMessage(
+ 			AppName.utf16(),
+-			tr::lng_tray_icon_text(tr::now),
++			Spark::Tr(
++				"Spark is still running in the tray.\nYou can change this in Settings.",
++				"Spark продолжает работать в трее.\nЭто можно изменить в настройках.",
++				"Spark läuft weiter im Tray.\nDu kannst das in den Einstellungen ändern."),
+ 			QIcon(),
+ 			QPlatformSystemTrayIcon::Information,
+ 			kTooltipDelay);
 diff --git a/Telegram/SourceFiles/platform/win/windows_app_user_model_id.cpp b/Telegram/SourceFiles/platform/win/windows_app_user_model_id.cpp
 index 3d051f4..f6180d4 100644
 --- a/Telegram/SourceFiles/platform/win/windows_app_user_model_id.cpp
@@ -11979,6 +12477,46 @@ index 8ac1e77..09a1783 100644
  		auto account = Main::Account(domain, dataName, i);
  		EraseStorage(&account);
  	}
+diff --git a/Telegram/SourceFiles/tray.cpp b/Telegram/SourceFiles/tray.cpp
+index 6abba92..bc9e9b2 100644
+--- a/Telegram/SourceFiles/tray.cpp
++++ b/Telegram/SourceFiles/tray.cpp
+@@ -14,6 +14,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
+ #include "platform/platform_notifications_manager.h"
+ #include "platform/platform_specific.h"
+ #include "lang/lang_keys.h"
++#include "spark/spark_i18n.h"
+ 
+ #include <QtWidgets/QApplication>
+ 
+@@ -86,8 +87,14 @@ void Tray::rebuildMenu() {
+ 		) | rpl::map([=] {
+ 			_activeForTrayIconAction = Core::App().isActiveForTrayMenu();
+ 			return _activeForTrayIconAction
+-				? tr::lng_minimize_to_tray(tr::now)
+-				: tr::lng_open_from_tray(tr::now);
++				? Spark::Tr(
++					"Minimize Spark to Tray",
++					"Свернуть Spark в трей",
++					"Spark in den Tray minimieren")
++				: Spark::Tr(
++					"Open Spark",
++					"Открыть Spark",
++					"Spark öffnen");
+ 		});
+ 
+ 		_tray.addAction(
+@@ -108,7 +115,9 @@ void Tray::rebuildMenu() {
+ 			[=] { toggleSoundNotifications(); });
+ 	}
+ 
+-	_tray.addAction(tr::lng_quit_from_tray(), [] { Core::Quit(); });
++	_tray.addAction(
++		Spark::TrValue("Quit Spark", "Выйти из Spark", "Spark beenden"),
++		[] { Core::Quit(); });
+ 
+ 	TrayAccountsMenu::Fill(_tray);
+ 
 diff --git a/Telegram/SourceFiles/ui/chat/chat_style.cpp b/Telegram/SourceFiles/ui/chat/chat_style.cpp
 index dd7e681..93ffb2f 100644
 --- a/Telegram/SourceFiles/ui/chat/chat_style.cpp
@@ -12486,7 +13024,7 @@ index 30081d6..8c7948f 100644
  	) | rpl::on_next([=](ChatsFiltersTabsMode mode) {
  		slider->setTabsMode(HorizontalChatsFiltersTabsMode(mode));
 diff --git a/Telegram/SourceFiles/window/main_window.cpp b/Telegram/SourceFiles/window/main_window.cpp
-index 5af2ccf..fcf20bd 100644
+index 5af2ccf..dcf81ce 100644
 --- a/Telegram/SourceFiles/window/main_window.cpp
 +++ b/Telegram/SourceFiles/window/main_window.cpp
 @@ -48,6 +48,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
@@ -12527,14 +13065,14 @@ index 5af2ccf..fcf20bd 100644
 +			auto p = QPainter(&badge);
 +			auto hq = PainterHighQualityEnabler(p);
 +			const auto u = size / 16.;
-+			p.setPen(Qt::NoPen);
-+			p.setBrush(QColor(34, 135, 232));
++			p.setBrush(QColor(16, 20, 29));
++			p.setPen(QPen(QColor(54, 72, 98), std::max(0.8, 0.45 * u)));
 +			p.drawRoundedRect(
-+				QRectF(0.8 * u, 0.8 * u, 14.4 * u, 14.4 * u),
++				QRectF(0.6 * u, 0.6 * u, 14.8 * u, 14.8 * u),
 +				3.6 * u,
 +				3.6 * u);
 +			const auto mark = LogoNoMargin().scaled(
-+				QSize(qRound(12.8 * u), qRound(12.8 * u)),
++				QSize(qRound(13.2 * u), qRound(13.2 * u)),
 +				Qt::KeepAspectRatio,
 +				Qt::SmoothTransformation);
 +			p.drawImage(
@@ -12948,7 +13486,7 @@ index 30746d2..e449a65 100644
  	ClearApplying();
  	Background()->revert();
 diff --git a/Telegram/SourceFiles/window/window_filters_menu.cpp b/Telegram/SourceFiles/window/window_filters_menu.cpp
-index 8e75059..34f157b 100644
+index 8e75059..115db79 100644
 --- a/Telegram/SourceFiles/window/window_filters_menu.cpp
 +++ b/Telegram/SourceFiles/window/window_filters_menu.cpp
 @@ -44,6 +44,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
@@ -12960,7 +13498,34 @@ index 8e75059..34f157b 100644
  #include "styles/style_widgets.h"
  #include "styles/style_window.h"
  #include "styles/style_menu_icons.h"
-@@ -135,9 +137,17 @@ void FiltersMenu::setup() {
+@@ -132,12 +134,44 @@ void FiltersMenu::setup() {
+ 	// as folders are reordered and the favorite appears or disappears.
+ 	_outer.setVisualTabOrder(true);
+ 	_container->setVisualTabOrder(true);
++	const auto applyGlassState = [=](QWidget *button) {
++		if (!button) {
++			return;
++		}
++		const auto glass = Spark::ThemeStudio::hasActiveWallpaper();
++		button->setProperty("sparkGlassRail", glass);
++		button->setAttribute(Qt::WA_OpaquePaintEvent, !glass);
++		button->update();
++	};
++	applyGlassState(&_menu);
++
++	Spark::ThemeStudio::studioChanged(
++	) | rpl::on_next([=] {
++		applyGlassState(&_menu);
++		applyGlassState(_setup.get());
++		if (_favorite) {
++			applyGlassState(_favorite->entity());
++		}
++		for (const auto &[id, button] : _filters) {
++			applyGlassState(button.get());
++		}
++		_outer.update();
++	}, _outer.lifetime());
++
  	_outer.paintRequest(
  	) | rpl::on_next([=](QRect clip) {
  		auto p = QPainter(&_outer);
@@ -12981,7 +13546,7 @@ index 8e75059..34f157b 100644
  	}, _outer.lifetime());
  
  	_parent->heightValue(
-@@ -162,6 +172,16 @@ void FiltersMenu::setup() {
+@@ -162,6 +196,16 @@ void FiltersMenu::setup() {
  		refresh();
  	}, _outer.lifetime());
  
@@ -12998,7 +13563,7 @@ index 8e75059..34f157b 100644
  	_activeFilterId = _session->activeChatsFilterCurrent();
  	_session->activeChatsFilter(
  	) | rpl::filter([=](FilterId id) {
-@@ -357,16 +377,31 @@ void FiltersMenu::refresh() {
+@@ -357,16 +401,31 @@ void FiltersMenu::refresh() {
  	}
  	_reorder->cancel();
  
@@ -13033,7 +13598,7 @@ index 8e75059..34f157b 100644
  
  	// Remember which folder holds keyboard focus so the roving Tab-stop can be
  	// re-established on its replacement after the rebuild: the new buttons are
-@@ -382,10 +417,17 @@ void FiltersMenu::refresh() {
+@@ -382,10 +441,17 @@ void FiltersMenu::refresh() {
  
  	auto now = base::flat_map<int, base::unique_qptr<Ui::SideBarButton>>();
  	const auto &currentFilter = _session->activeChatsFilterCurrent();
@@ -13054,7 +13619,31 @@ index 8e75059..34f157b 100644
  		}
  		auto button = prepareButton(
  			_list,
-@@ -605,7 +647,8 @@ base::unique_qptr<Ui::SideBarButton> FiltersMenu::prepareButton(
+@@ -498,6 +564,11 @@ void FiltersMenu::createFavorite() {
+ 					_session,
+ 					buttonStyle()))));
+ 	_favorite->toggle(false, anim::type::instant);
++	{
++		const auto glass = Spark::ThemeStudio::hasActiveWallpaper();
++		_favorite->entity()->setProperty("sparkGlassRail", glass);
++		_favorite->entity()->setAttribute(Qt::WA_OpaquePaintEvent, !glass);
++	}
+ 	_favorite->setFinishedCallback([=] {
+ 		if (_favorite && !_favorite->toggled()) {
+ 			destroyFavorite();
+@@ -572,6 +643,11 @@ base::unique_qptr<Ui::SideBarButton> FiltersMenu::prepareButton(
+ 	prepared->setIsListItem(listItem);
+ 	prepared->setShowIcon(mode != Ui::ChatsFiltersTabsMode::TextOnly);
+ 	prepared->setShowText(mode != Ui::ChatsFiltersTabsMode::IconsOnly);
++	{
++		const auto glass = Spark::ThemeStudio::hasActiveWallpaper();
++		prepared->setProperty("sparkGlassRail", glass);
++		prepared->setAttribute(Qt::WA_OpaquePaintEvent, !glass);
++	}
+ 	auto added = toBeginning
+ 		? container->insert(0, std::move(prepared))
+ 		: container->add(std::move(prepared));
+@@ -605,7 +681,8 @@ base::unique_qptr<Ui::SideBarButton> FiltersMenu::prepareButton(
  			const auto muted = (chatsMuted + state.marksMuted);
  			const auto count = (chats + state.marks)
  				- (includeMuted ? 0 : muted);
@@ -13064,7 +13653,7 @@ index 8e75059..34f157b 100644
  				? QString()
  				: (count > 999)
  				? "99+"
-@@ -803,9 +846,21 @@ void FiltersMenu::applyReorder(
+@@ -803,9 +880,21 @@ void FiltersMenu::applyReorder(
  			filters->moveAllToFront();
  		}
  	}
@@ -13089,7 +13678,7 @@ index 8e75059..34f157b 100644
  	const auto i = _filters.find(id);
  	Assert(i != end(_filters));
  	Assert(i->second == widget);
-@@ -815,7 +870,7 @@ void FiltersMenu::applyReorder(
+@@ -815,7 +904,7 @@ void FiltersMenu::applyReorder(
  	) | ranges::views::transform(
  		&Data::ChatFilter::id
  	) | ranges::to_vector;
@@ -13099,7 +13688,7 @@ index 8e75059..34f157b 100644
  	_ignoreRefresh = true;
  	filters->saveOrder(order);
 diff --git a/Telegram/SourceFiles/window/window_main_menu.cpp b/Telegram/SourceFiles/window/window_main_menu.cpp
-index db8dcec..8a942d6 100644
+index db8dcec..983d742 100644
 --- a/Telegram/SourceFiles/window/window_main_menu.cpp
 +++ b/Telegram/SourceFiles/window/window_main_menu.cpp
 @@ -7,6 +7,17 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
@@ -13120,7 +13709,32 @@ index db8dcec..8a942d6 100644
  #include "apiwrap.h"
  #include "base/event_filter.h"
  #include "base/qt_signal_producer.h"
-@@ -388,8 +399,8 @@ MainMenu::MainMenu(
+@@ -309,7 +320,8 @@ void MainMenu::ResetScaleButton::paintEvent(QPaintEvent *e) {
+ 
+ MainMenu::MainMenu(
+ 	QWidget *parent,
+-	not_null<SessionController*> controller)
++	not_null<SessionController*> controller,
++	bool docked)
+ : LayerWidget(parent)
+ , _controller(controller)
+ , _userpicButton(
+@@ -345,8 +357,13 @@ MainMenu::MainMenu(
+ , _footer(_inner->add(object_ptr<Ui::RpWidget>(_inner.get())))
+ , _telegram(
+ 	Ui::CreateChild<Ui::FlatLabel>(_footer.get(), st::mainMenuTelegramLabel))
+-, _version(AddVersionLabel(_footer)) {
++, _version(AddVersionLabel(_footer))
++, _docked(docked) {
+ 	setAttribute(Qt::WA_OpaquePaintEvent);
++	if (_docked) {
++		setProperty("sparkDockedSidebar", true);
++		_showFinished = true;
++	}
+ 
+ 	setupUserpicButton();
+ 	setupAccountsToggle();
+@@ -388,8 +405,8 @@ MainMenu::MainMenu(
  	parentResized();
  
  	_telegram->setMarkedText(tr::link(
@@ -13131,7 +13745,39 @@ index db8dcec..8a942d6 100644
  	_telegram->setLinksTrusted();
  	// The canary version is too long for the "Version {version}" form.
  	_version->setMarkedText(
-@@ -649,9 +660,11 @@ void MainMenu::showFinished() {
+@@ -467,7 +484,9 @@ MainMenu::MainMenu(
+ 		}, lifetime());
+ 	}
+ 
+-	setupSwipe();
++	if (!_docked) {
++		setupSwipe();
++	}
+ }
+ 
+ MainMenu::~MainMenu() = default;
+@@ -613,7 +632,9 @@ void MainMenu::setupAccounts() {
+ 	std::move(
+ 		events.closeRequests
+ 	) | rpl::on_next([=] {
+-		closeLayer();
++		if (!_docked) {
++			closeLayer();
++		}
+ 	}, inner->lifetime());
+ 
+ 	_accounts->toggleOn(Core::App().settings().mainMenuAccountsShownValue());
+@@ -639,6 +660,9 @@ void MainMenu::setupSetEmojiStatus() {
+ }
+ 
+ void MainMenu::parentResized() {
++	if (_docked) {
++		return;
++	}
+ 	resize(st::mainMenuWidth, parentWidget()->height());
+ }
+ 
+@@ -649,9 +673,11 @@ void MainMenu::showFinished() {
  		u"main-menu/emoji-status"_q,
  		_setEmojiStatus,
  		Settings::SubsectionTitleHighlight());
@@ -13146,7 +13792,7 @@ index db8dcec..8a942d6 100644
  }
  
  void MainMenu::setupMenu() {
-@@ -668,16 +681,18 @@ void MainMenu::setupMenu() {
+@@ -668,16 +694,18 @@ void MainMenu::setupMenu() {
  			std::move(descriptor));
  	};
  	if (!_controller->session().supportMode()) {
@@ -13175,7 +13821,7 @@ index db8dcec..8a942d6 100644
  
  		SetupMenuBots(_menu, controller);
  
-@@ -685,42 +700,52 @@ void MainMenu::setupMenu() {
+@@ -685,42 +713,52 @@ void MainMenu::setupMenu() {
  			object_ptr<Ui::PlainShadow>(_menu),
  			{ 0, st::mainMenuSkip, 0, st::mainMenuSkip });
  
@@ -13262,7 +13908,7 @@ index db8dcec..8a942d6 100644
  		const auto session = &controller->session();
  		const auto wallet = _menu->add(
  			object_ptr<Ui::SlideWrap<Ui::SettingsButton>>(
-@@ -767,6 +792,52 @@ void MainMenu::setupMenu() {
+@@ -767,6 +805,52 @@ void MainMenu::setupMenu() {
  			_controller->session().supportTemplates().reload();
  		});
  	}
@@ -13315,7 +13961,7 @@ index db8dcec..8a942d6 100644
  	addAction(
  		tr::lng_menu_settings(),
  		{ &st::menuIconSettings }
-@@ -774,12 +845,119 @@ void MainMenu::setupMenu() {
+@@ -774,12 +858,86 @@ void MainMenu::setupMenu() {
  		controller->showSettings();
  	});
  
@@ -13388,39 +14034,6 @@ index db8dcec..8a942d6 100644
 +		}
 +	}, ghostToggle->lifetime());
 +
-+	const auto streamerQuickWrap = _menu->add(
-+		object_ptr<Ui::SlideWrap<Ui::SettingsButton>>(
-+			_menu,
-+			CreateButtonWithIcon(
-+				_menu,
-+				Spark::TrValue(
-+					"Streamer Sidebar Blur",
-+					"Размытие стримера",
-+					"Streamer-Unschärfe"),
-+				st::mainMenuButton,
-+				{ &st::menuIconStartStream })));
-+	streamerQuickWrap->toggleOn(makeQuickTogglesVisible());
-+	streamerQuickWrap->finishAnimating();
-+
-+	const auto streamerToggle = streamerQuickWrap->entity()->toggleOn(
-+		rpl::single(
-+			Spark::NextGen::selectiveStreamerBlur()
-+		) | rpl::then(
-+			sparkChanges->events(
-+			) | rpl::filter([](const QString &key) {
-+				return key == u"NextGen.SelectiveStreamerBlur"_q
-+					|| key == u"NextGen.Changed"_q;
-+			}) | rpl::map([] {
-+				return Spark::NextGen::selectiveStreamerBlur();
-+			})
-+		) | rpl::distinct_until_changed());
-+	streamerToggle->toggledChanges(
-+	) | rpl::filter([](bool on) {
-+		return on != Spark::NextGen::selectiveStreamerBlur();
-+	}) | rpl::on_next([](bool on) {
-+		Spark::NextGen::setSelectiveStreamerBlur(on);
-+	}, streamerToggle->lifetime());
-+
 +	const auto nightModeWrap = _menu->add(
 +		object_ptr<Ui::SlideWrap<Ui::SettingsButton>>(
 +			_menu,
@@ -13441,6 +14054,30 @@ index db8dcec..8a942d6 100644
  	_nightThemeToggle->toggledChanges(
  	) | rpl::filter([=](bool night) {
  		return (night != Window::Theme::IsNightMode());
+diff --git a/Telegram/SourceFiles/window/window_main_menu.h b/Telegram/SourceFiles/window/window_main_menu.h
+index 5975e0e..9a94f53 100644
+--- a/Telegram/SourceFiles/window/window_main_menu.h
++++ b/Telegram/SourceFiles/window/window_main_menu.h
+@@ -48,7 +48,10 @@ class SessionController;
+ 
+ class MainMenu final : public Ui::LayerWidget {
+ public:
+-	MainMenu(QWidget *parent, not_null<SessionController*> controller);
++	MainMenu(
++		QWidget *parent,
++		not_null<SessionController*> controller,
++		bool docked = false);
+ 	~MainMenu();
+ 
+ 	void parentResized() override;
+@@ -115,6 +118,7 @@ private:
+ 	rpl::variable<bool> _showFinished = false;
+ 	bool _insideEventRedirect = false;
+ 	bool _emojiStatusDismissSetup = false;
++	bool _docked = false;
+ 
+ };
+ 
 diff --git a/Telegram/SourceFiles/window/window_peer_menu.cpp b/Telegram/SourceFiles/window/window_peer_menu.cpp
 index 25a3d52..219166d 100644
 --- a/Telegram/SourceFiles/window/window_peer_menu.cpp

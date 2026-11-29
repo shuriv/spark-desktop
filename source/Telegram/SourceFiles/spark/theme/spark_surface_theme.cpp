@@ -29,6 +29,8 @@
 #include "mainwindow.h"
 #include "styles/style_layers.h"
 #include "styles/style_widgets.h"
+#include "ui/layers/box_content.h"
+#include "ui/layers/layer_widget.h"
 #include "ui/style/style_core.h"
 #include "ui/style/style_core_icon.h"
 #include "ui/style/style_core_palette.h"
@@ -179,6 +181,23 @@ constexpr int kDefaultComposerGlassOpacity = 84;
 	return out;
 }
 
+[[nodiscard]] QColor DeriveHeaderTone(const QColor &base) {
+	const auto floored = ClampElevatedFloor(base);
+	const bool dark = (floored.lightnessF() < 0.5);
+	return BlendColors(floored, dark ? QColor(255, 255, 255) : QColor(0, 0, 0), dark ? 0.04 : 0.03);
+}
+
+[[nodiscard]] QColor DeriveDividerFill(const QColor &base) {
+	const bool dark = (base.lightnessF() < 0.5);
+	return BlendColors(base, dark ? QColor(0, 0, 0) : QColor(255, 255, 255), dark ? 0.22 : 0.14);
+}
+
+[[nodiscard]] QColor DeriveSubtleTrack(const QColor &base) {
+	QColor out = base;
+	out.setAlpha(45);
+	return out;
+}
+
 QColor IdentityTransform(const QColor &c) {
 	return c;
 }
@@ -190,55 +209,71 @@ struct PaletteTarget final {
 	QColor (*derive)(const QColor &);
 };
 
-// 52 upstream style::main_palette targets mapped from 12 semantic roles.
-const std::array<PaletteTarget, 52> &PaletteTargets() {
-	static const std::array<PaletteTarget, 52> kTargets = { {
-		// 0: FolderRailBg
+// 87 verified upstream style::main_palette targets mapped from 12 semantic roles.
+// ElevatedSurfaceBg owns windowBg, boxBg, mainMenuBg, and menuBg so Settings, MainMenu,
+// and Spark modals stay 100% cohesive with zero black-on-blue zebra striping.
+constexpr std::size_t kPaletteTargetCount = 87;
+
+const std::array<PaletteTarget, kPaletteTargetCount> &PaletteTargets() {
+	static const std::array<PaletteTarget, kPaletteTargetCount> kTargets = { {
+		// 0: FolderRailBg (3)
 		{ UiElementColorRole::FolderRailBg, "sideBarBg", []() -> QColor { return st::sideBarBg->c; }, &IdentityTransform },
 		{ UiElementColorRole::FolderRailBg, "sideBarBgActive", []() -> QColor { return st::sideBarBgActive->c; }, &DeriveHoverColor },
 		{ UiElementColorRole::FolderRailBg, "sideBarBgRipple", []() -> QColor { return st::sideBarBgRipple->c; }, &DeriveRippleColor },
-		// 1: SidebarBg
+		// 1: SidebarBg (3)
 		{ UiElementColorRole::SidebarBg, "dialogsBg", []() -> QColor { return st::dialogsBg->c; }, &IdentityTransform },
 		{ UiElementColorRole::SidebarBg, "dialogsBgOver", []() -> QColor { return st::dialogsBgOver->c; }, &DeriveHoverColor },
 		{ UiElementColorRole::SidebarBg, "dialogsRippleBg", []() -> QColor { return st::dialogsRippleBg->c; }, &DeriveRippleColor },
-		{ UiElementColorRole::SidebarBg, "windowBg", []() -> QColor { return st::windowBg->c; }, &IdentityTransform },
-		{ UiElementColorRole::SidebarBg, "windowBgOver", []() -> QColor { return st::windowBgOver->c; }, &DeriveHoverColor },
-		// 2: SidebarActiveBg
+		// 2: SidebarActiveBg (2)
 		{ UiElementColorRole::SidebarActiveBg, "dialogsBgActive", []() -> QColor { return st::dialogsBgActive->c; }, &IdentityTransform },
 		{ UiElementColorRole::SidebarActiveBg, "dialogsRippleBgActive", []() -> QColor { return st::dialogsRippleBgActive->c; }, &DeriveRippleColor },
-		// 3: HeaderBg
+		// 3: HeaderBg (4)
 		{ UiElementColorRole::HeaderBg, "topBarBg", []() -> QColor { return st::topBarBg->c; }, &IdentityTransform },
 		{ UiElementColorRole::HeaderBg, "titleBg", []() -> QColor { return st::titleBg->c; }, &IdentityTransform },
 		{ UiElementColorRole::HeaderBg, "titleBgActive", []() -> QColor { return st::titleBgActive->c; }, &IdentityTransform },
 		{ UiElementColorRole::HeaderBg, "historyPinnedBg", []() -> QColor { return st::historyPinnedBg->c; }, &IdentityTransform },
-		// 4: ComposerBg
+		// 4: ComposerBg (5)
 		{ UiElementColorRole::ComposerBg, "historyComposeAreaBg", []() -> QColor { return st::historyComposeAreaBg->c; }, &IdentityTransform },
 		{ UiElementColorRole::ComposerBg, "historyReplyBg", []() -> QColor { return st::historyReplyBg->c; }, &IdentityTransform },
 		{ UiElementColorRole::ComposerBg, "historyComposeButtonBg", []() -> QColor { return st::historyComposeButtonBg->c; }, &IdentityTransform },
 		{ UiElementColorRole::ComposerBg, "historyComposeButtonBgOver", []() -> QColor { return st::historyComposeButtonBgOver->c; }, &DeriveHoverColor },
 		{ UiElementColorRole::ComposerBg, "historyComposeButtonBgRipple", []() -> QColor { return st::historyComposeButtonBgRipple->c; }, &DeriveRippleColor },
-		// 5: IncomingBubbleBg
+		// 5: IncomingBubbleBg (2)
 		{ UiElementColorRole::IncomingBubbleBg, "msgInBg", []() -> QColor { return st::msgInBg->c; }, &IdentityTransform },
 		{ UiElementColorRole::IncomingBubbleBg, "msgInBgSelected", []() -> QColor { return st::msgInBgSelected->c; }, &DeriveSelectedBubbleColor },
-		// 6: OutgoingBubbleBg
+		// 6: OutgoingBubbleBg (2)
 		{ UiElementColorRole::OutgoingBubbleBg, "msgOutBg", []() -> QColor { return st::msgOutBg->c; }, &IdentityTransform },
 		{ UiElementColorRole::OutgoingBubbleBg, "msgOutBgSelected", []() -> QColor { return st::msgOutBgSelected->c; }, &DeriveSelectedBubbleColor },
-		// 7: ElevatedSurfaceBg (context menus, modals, overlays)
+		// 7: ElevatedSurfaceBg (13: unified Settings, MainMenu, boxes, and context menus)
+		{ UiElementColorRole::ElevatedSurfaceBg, "windowBg", []() -> QColor { return st::windowBg->c; }, &ClampElevatedFloor },
+		{ UiElementColorRole::ElevatedSurfaceBg, "windowBgOver", []() -> QColor { return st::windowBgOver->c; }, &DeriveHoverColor },
+		{ UiElementColorRole::ElevatedSurfaceBg, "windowBgRipple", []() -> QColor { return st::windowBgRipple->c; }, &DeriveRippleColor },
+		{ UiElementColorRole::ElevatedSurfaceBg, "boxBg", []() -> QColor { return st::boxBg->c; }, &ClampElevatedFloor },
+		{ UiElementColorRole::ElevatedSurfaceBg, "boxSearchBg", []() -> QColor { return st::boxSearchBg->c; }, &ClampElevatedFloor },
+		{ UiElementColorRole::ElevatedSurfaceBg, "mainMenuBg", []() -> QColor { return st::mainMenuBg->c; }, &ClampElevatedFloor },
+		{ UiElementColorRole::ElevatedSurfaceBg, "mainMenuCoverBg", []() -> QColor { return st::mainMenuCoverBg->c; }, &DeriveHeaderTone },
+		{ UiElementColorRole::ElevatedSurfaceBg, "mainMenuCloudBg", []() -> QColor { return st::mainMenuCloudBg->c; }, &DeriveHoverColor },
 		{ UiElementColorRole::ElevatedSurfaceBg, "menuBg", []() -> QColor { return st::menuBg->c; }, &ClampElevatedFloor },
 		{ UiElementColorRole::ElevatedSurfaceBg, "menuBgOver", []() -> QColor { return st::menuBgOver->c; }, &DeriveHoverColor },
 		{ UiElementColorRole::ElevatedSurfaceBg, "menuBgRipple", []() -> QColor { return st::menuBgRipple->c; }, &DeriveRippleColor },
-		{ UiElementColorRole::ElevatedSurfaceBg, "boxBg", []() -> QColor { return st::boxBg->c; }, &ClampElevatedFloor },
-		{ UiElementColorRole::ElevatedSurfaceBg, "boxDividerBg", []() -> QColor { return st::boxDividerBg->c; }, &DeriveHoverColor },
 		{ UiElementColorRole::ElevatedSurfaceBg, "mediaviewMenuBg", []() -> QColor { return st::mediaviewMenuBg->c; }, &ClampElevatedFloor },
 		{ UiElementColorRole::ElevatedSurfaceBg, "groupCallMenuBg", []() -> QColor { return st::groupCallMenuBg->c; }, &ClampElevatedFloor },
-		// 8: MutedSurfaceBg (search input, unread divider, muted badges, service pills)
+		// 8: MutedSurfaceBg (14: inputs, dividers, sliders, scrollbars, unread bar, badges)
+		{ UiElementColorRole::MutedSurfaceBg, "boxDividerBg", []() -> QColor { return st::boxDividerBg->c; }, &DeriveDividerFill },
+		{ UiElementColorRole::MutedSurfaceBg, "boxDividerFg", []() -> QColor { return st::boxDividerFg->c; }, &DeriveHairlineBorder },
 		{ UiElementColorRole::MutedSurfaceBg, "filterInputInactiveBg", []() -> QColor { return st::filterInputInactiveBg->c; }, &IdentityTransform },
 		{ UiElementColorRole::MutedSurfaceBg, "filterInputActiveBg", []() -> QColor { return st::filterInputActiveBg->c; }, &DeriveHoverColor },
+		{ UiElementColorRole::MutedSurfaceBg, "inputBorderFg", []() -> QColor { return st::inputBorderFg->c; }, &DeriveHairlineBorder },
 		{ UiElementColorRole::MutedSurfaceBg, "historyUnreadBarBg", []() -> QColor { return st::historyUnreadBarBg->c; }, &IdentityTransform },
 		{ UiElementColorRole::MutedSurfaceBg, "historyUnreadBarBorder", []() -> QColor { return st::historyUnreadBarBorder->c; }, &DeriveHairlineBorder },
 		{ UiElementColorRole::MutedSurfaceBg, "dialogsUnreadBgMuted", []() -> QColor { return st::dialogsUnreadBgMuted->c; }, &IdentityTransform },
 		{ UiElementColorRole::MutedSurfaceBg, "msgServiceBg", []() -> QColor { return st::msgServiceBg->c; }, &DeriveServicePillColor },
-		// 9: AccentColor
+		{ UiElementColorRole::MutedSurfaceBg, "sliderBgInactive", []() -> QColor { return st::sliderBgInactive->c; }, &DeriveHoverColor },
+		{ UiElementColorRole::MutedSurfaceBg, "scrollBarBg", []() -> QColor { return st::scrollBarBg->c; }, &DeriveHairlineBorder },
+		{ UiElementColorRole::MutedSurfaceBg, "scrollBarBgOver", []() -> QColor { return st::scrollBarBgOver->c; }, &DeriveRippleColor },
+		{ UiElementColorRole::MutedSurfaceBg, "scrollBg", []() -> QColor { return st::scrollBg->c; }, &DeriveSubtleTrack },
+		{ UiElementColorRole::MutedSurfaceBg, "shadowFg", []() -> QColor { return st::shadowFg->c; }, &DeriveHairlineBorder },
+		// 9: AccentColor (15)
 		{ UiElementColorRole::AccentColor, "windowBgActive", []() -> QColor { return st::windowBgActive->c; }, &ForceOpaque },
 		{ UiElementColorRole::AccentColor, "windowActiveTextFg", []() -> QColor { return st::windowActiveTextFg->c; }, &ForceOpaque },
 		{ UiElementColorRole::AccentColor, "activeButtonBg", []() -> QColor { return st::activeButtonBg->c; }, &ForceOpaque },
@@ -249,14 +284,37 @@ const std::array<PaletteTarget, 52> &PaletteTargets() {
 		{ UiElementColorRole::AccentColor, "msgInReplyBarColor", []() -> QColor { return st::msgInReplyBarColor->c; }, &ForceOpaque },
 		{ UiElementColorRole::AccentColor, "msgOutReplyBarColor", []() -> QColor { return st::msgOutReplyBarColor->c; }, &ForceOpaque },
 		{ UiElementColorRole::AccentColor, "historyReplyIconFg", []() -> QColor { return st::historyReplyIconFg->c; }, &ForceOpaque },
-		// 10: PrimaryTextFg (always kept opaque for readability)
+		{ UiElementColorRole::AccentColor, "activeLineFg", []() -> QColor { return st::activeLineFg->c; }, &ForceOpaque },
+		{ UiElementColorRole::AccentColor, "sideBarTextFgActive", []() -> QColor { return st::sideBarTextFgActive->c; }, &ForceOpaque },
+		{ UiElementColorRole::AccentColor, "sideBarIconFgActive", []() -> QColor { return st::sideBarIconFgActive->c; }, &ForceOpaque },
+		{ UiElementColorRole::AccentColor, "sideBarBadgeBg", []() -> QColor { return st::sideBarBadgeBg->c; }, &ForceOpaque },
+		{ UiElementColorRole::AccentColor, "sideBarBadgeBgActive", []() -> QColor { return st::sideBarBadgeBgActive->c; }, &ForceOpaque },
+		// 10: PrimaryTextFg (11, always kept opaque for readability)
 		{ UiElementColorRole::PrimaryTextFg, "windowFg", []() -> QColor { return st::windowFg->c; }, &ForceOpaque },
+		{ UiElementColorRole::PrimaryTextFg, "windowFgOver", []() -> QColor { return st::windowFgOver->c; }, &ForceOpaque },
+		{ UiElementColorRole::PrimaryTextFg, "windowBoldFg", []() -> QColor { return st::windowBoldFg->c; }, &ForceOpaque },
+		{ UiElementColorRole::PrimaryTextFg, "windowBoldFgOver", []() -> QColor { return st::windowBoldFgOver->c; }, &ForceOpaque },
+		{ UiElementColorRole::PrimaryTextFg, "boxTitleFg", []() -> QColor { return st::boxTitleFg->c; }, &ForceOpaque },
+		{ UiElementColorRole::PrimaryTextFg, "boxTextFg", []() -> QColor { return st::boxTextFg->c; }, &ForceOpaque },
 		{ UiElementColorRole::PrimaryTextFg, "dialogsNameFg", []() -> QColor { return st::dialogsNameFg->c; }, &ForceOpaque },
+		{ UiElementColorRole::PrimaryTextFg, "dialogsNameFgOver", []() -> QColor { return st::dialogsNameFgOver->c; }, &ForceOpaque },
 		{ UiElementColorRole::PrimaryTextFg, "historyTextInFg", []() -> QColor { return st::historyTextInFg->c; }, &ForceOpaque },
 		{ UiElementColorRole::PrimaryTextFg, "historyTextOutFg", []() -> QColor { return st::historyTextOutFg->c; }, &ForceOpaque },
 		{ UiElementColorRole::PrimaryTextFg, "historyComposeAreaFg", []() -> QColor { return st::historyComposeAreaFg->c; }, &ForceOpaque },
-		// 11: SecondaryTextFg
+		// 11: SecondaryTextFg (13)
 		{ UiElementColorRole::SecondaryTextFg, "windowSubTextFg", []() -> QColor { return st::windowSubTextFg->c; }, &ForceOpaque },
+		{ UiElementColorRole::SecondaryTextFg, "windowSubTextFgOver", []() -> QColor { return st::windowSubTextFgOver->c; }, &ForceOpaque },
+		{ UiElementColorRole::SecondaryTextFg, "dialogsTextFg", []() -> QColor { return st::dialogsTextFg->c; }, &ForceOpaque },
+		{ UiElementColorRole::SecondaryTextFg, "dialogsTextFgOver", []() -> QColor { return st::dialogsTextFgOver->c; }, &ForceOpaque },
+		{ UiElementColorRole::SecondaryTextFg, "dialogsDateFg", []() -> QColor { return st::dialogsDateFg->c; }, &ForceOpaque },
+		{ UiElementColorRole::SecondaryTextFg, "dialogsDateFgOver", []() -> QColor { return st::dialogsDateFgOver->c; }, &ForceOpaque },
+		{ UiElementColorRole::SecondaryTextFg, "placeholderFg", []() -> QColor { return st::placeholderFg->c; }, &ForceOpaque },
+		{ UiElementColorRole::SecondaryTextFg, "placeholderFgActive", []() -> QColor { return st::placeholderFgActive->c; }, &ForceOpaque },
+		{ UiElementColorRole::SecondaryTextFg, "menuIconFg", []() -> QColor { return st::menuIconFg->c; }, &ForceOpaque },
+		{ UiElementColorRole::SecondaryTextFg, "menuIconFgOver", []() -> QColor { return st::menuIconFgOver->c; }, &ForceOpaque },
+		{ UiElementColorRole::SecondaryTextFg, "sideBarTextFg", []() -> QColor { return st::sideBarTextFg->c; }, &ForceOpaque },
+		{ UiElementColorRole::SecondaryTextFg, "sideBarIconFg", []() -> QColor { return st::sideBarIconFg->c; }, &ForceOpaque },
+		{ UiElementColorRole::SecondaryTextFg, "boxTitleAdditionalFg", []() -> QColor { return st::boxTitleAdditionalFg->c; }, &ForceOpaque },
 	} };
 	return kTargets;
 }
@@ -279,14 +337,39 @@ const std::array<PaletteTarget, 52> &PaletteTargets() {
 	return st::windowBg->c;
 }
 
+void RepaintVisibleSubtree(QWidget *root, bool skipModals) {
+	if (!root || !root->isVisible()) {
+		return;
+	}
+	if (skipModals
+		&& !root->property("sparkDockedSidebar").toBool()
+		&& (root->property("sparkModalLayer").toBool()
+			|| dynamic_cast<::Ui::LayerStackWidget*>(root) != nullptr
+			|| dynamic_cast<::Ui::BoxContent*>(root) != nullptr
+			|| dynamic_cast<::Ui::LayerWidget*>(root) != nullptr)) {
+		return;
+	}
+	root->update();
+	for (QObject *childObj : root->children()) {
+		if (auto *child = qobject_cast<QWidget*>(childObj)) {
+			if (child->isVisible() && !child->isWindow()) {
+				RepaintVisibleSubtree(child, skipModals);
+			}
+		}
+	}
+}
+
 void UpdateAllWindows() {
 	if (!IsMainGuiThread() || !Core::IsAppLaunched()) {
 		return;
 	}
 	Core::App().enumerateWindows([](not_null<Window::Controller*> window) {
 		const auto widget = window->widget();
+		if (!widget || !widget->isVisible() || widget->isMinimized()) {
+			return;
+		}
 		if (const auto body = widget->bodyWidget()) {
-			body->update();
+			RepaintVisibleSubtree(body, false);
 		}
 		widget->update();
 	});
@@ -312,8 +395,8 @@ struct ThemeState final {
 	ComposerStyle composerStyle = ComposerStyle::FloatingPill;
 
 #if defined(SPARK_DESKTOP_BUILD)
-	std::array<std::optional<QColor>, 52> baselineColors;
-	std::array<std::optional<QColor>, 52> lastAppliedColors;
+	std::array<std::optional<QColor>, kPaletteTargetCount> baselineColors;
+	std::array<std::optional<QColor>, kPaletteTargetCount> lastAppliedColors;
 	rpl::event_stream<> changes;
 	rpl::lifetime lifetime;
 #endif // SPARK_DESKTOP_BUILD
@@ -1380,9 +1463,21 @@ bool SurfaceTheme::paintBehindWidget(
 	if (!topWin || topWin->size().isEmpty()) {
 		return false;
 	}
-	// Never slice main-window wallpaper coordinates behind detached Qt::Popup windows.
+	// Never slice main-window wallpaper coordinates behind detached Qt::Popup windows
+	// or modal Settings/LayerStack/BoxContent overlays (prevents video holes through sliders).
 	if (topWin->windowType() == Qt::Popup || topWin->windowType() == Qt::ToolTip) {
 		return false;
+	}
+	for (const QWidget *cursor = widget; cursor && cursor != topWin; cursor = cursor->parentWidget()) {
+		if (cursor->property("sparkDockedSidebar").toBool()) {
+			break;
+		}
+		if (cursor->property("sparkModalLayer").toBool()
+			|| dynamic_cast<const ::Ui::LayerStackWidget*>(cursor) != nullptr
+			|| dynamic_cast<const ::Ui::BoxContent*>(cursor) != nullptr
+			|| dynamic_cast<const ::Ui::LayerWidget*>(cursor) != nullptr) {
+			return false;
+		}
 	}
 
 	const auto dpr = topWin->devicePixelRatioF();

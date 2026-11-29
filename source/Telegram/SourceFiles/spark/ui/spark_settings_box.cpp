@@ -64,6 +64,7 @@
 #include "ui/widgets/checkbox.h"
 #include "ui/widgets/continuous_sliders.h"
 #include "ui/widgets/fields/input_field.h"
+#include "spark/ui/spark_ui_helpers.h"
 #include "ui/widgets/labels.h"
 #include "ui/widgets/popup_menu.h"
 #include "ui/wrap/slide_wrap.h"
@@ -81,6 +82,7 @@
 #include <QtGui/QGuiApplication>
 #include <QtGui/QLinearGradient>
 #include <QtGui/QPainterPath>
+#include <QtGui/QPen>
 #else // SPARK_DESKTOP_BUILD
 #include <QtCore/QSignalBlocker>
 #include <QtWidgets/QApplication>
@@ -790,7 +792,7 @@ void BuildSparkSettingsContent(
 		searchField = container->add(
 			object_ptr<::Ui::InputField>(
 				container,
-				st::defaultInputField,
+				Spark::Ui::RoundedInputFieldStyle(),
 				Spark::TrValue(
 					"Search all Spark settings...",
 					"Поиск по всем настройкам Spark...",
@@ -1702,6 +1704,49 @@ void BuildSparkSettingsContent(
 		[] { return PowerTools::expandedAccountLimit(); },
 		[](bool v) { PowerTools::setExpandedAccountLimit(v); },
 		u"accounts limit аккаунты лимит 24"_q);
+	{
+		const auto rowBox = makeRowBox(
+			u"sidebar mode compact full docked боковое меню компактный полноценный режим сайдбар"_q);
+		const auto modeLabel = rpl::single(NextGen::fullSidebarMode())
+			| rpl::then(
+				SparkSettings::changes(
+				) | rpl::filter([](const QString &key) {
+					return key == u"NextGen.FullSidebarMode"_q
+						|| key == u"NextGen.Changed"_q;
+				}) | rpl::map([] {
+					return NextGen::fullSidebarMode();
+				}))
+			| rpl::map([](bool full) {
+				return full
+					? Spark::Tr("Full (Always Open)", "Полноценный", "Vollständig")
+					: Spark::Tr("Compact (Slide-over)", "Компактный", "Kompakt");
+			});
+		const auto sidebarModeBtn = ::Settings::AddButtonWithLabel(
+			rowBox,
+			Spark::TrValue(
+				"Left Sidebar Mode",
+				"Режим бокового меню",
+				"Seitenleisten-Modus"),
+			std::move(modeLabel),
+			st::settingsButton,
+			{ &st::menuIconManage });
+		bindRowButton(sidebarModeBtn);
+		sidebarModeBtn->setClickedCallback([=] {
+			const auto nextFull = !NextGen::fullSidebarMode();
+			NextGen::setFullSidebarMode(nextFull);
+			if (const auto strong = weakController.get()) {
+				strong->showToast(nextFull
+					? Spark::Tr(
+						"Sidebar set to Full mode (always open on wide windows).",
+						"Включён полноценный режим бокового меню (открыто постоянно).",
+						"Seitenleiste im vollständigen Modus (immer geöffnet).")
+					: Spark::Tr(
+						"Sidebar set to Compact mode (opens on menu button).",
+						"Включён компактный режим бокового меню (как в оригинале).",
+						"Seitenleiste im Kompaktmodus."));
+			}
+		});
+	}
 	addBoolToggle(
 		Spark::TrValue(
 			"Show Spark Quick HUD Strip (Sidebar Bottom)",
@@ -1714,14 +1759,14 @@ void BuildSparkSettingsContent(
 		u"quick hud status strip sidebar панель статуса"_q);
 	addBoolToggle(
 		Spark::TrValue(
-			"Quick Ghost & Streamer Toggles in Left Drawer",
-			"Быстрые тумблеры Призрака и Стримера в боковом меню",
-			"Schnellschalter für Geist & Streamer im Seitenmenü"),
+			"Quick Ghost Toggle in Left Drawer",
+			"Быстрый тумблер Призрака в боковом меню",
+			"Schnellschalter für Geist im Seitenmenü"),
 		u"NextGen.DrawerQuickToggles"_q,
 		&st::menuIconStealth,
 		[] { return NextGen::showDrawerQuickToggles(); },
 		[](bool v) { NextGen::setShowDrawerQuickToggles(v); },
-		u"drawer quick toggles ghost streamer шторка тумблеры"_q);
+		u"drawer quick toggles ghost шторка тумблеры"_q);
 	{
 		const auto rowBox = makeRowBox(
 			u"pinned peer context menu actions закреплённые пункты меню чата"_q);
@@ -4116,30 +4161,42 @@ void AddSparkStarIcon(
 		const auto w = float64(badge->width());
 		const auto h = float64(badge->height());
 		const auto side = std::min(w, h);
+		const auto tileSide = std::max(14.0, side * (isDrawerMenu ? 0.90 : 0.88));
+		const auto tileRect = QRectF(
+			(w - tileSide) * 0.5,
+			(h - tileSide) * 0.5,
+			tileSide,
+			tileSide);
+		const auto radius = tileSide * 0.24;
 
-		const auto mainCenter = QPointF(w * 0.46, h * 0.54);
-		const auto mainRadius = side * (isDrawerMenu ? 0.40 : 0.38);
-		const auto mainStar = MakeFourPointStarPath(
-			mainCenter,
-			mainRadius,
-			0.08);
+		p.setBrush(QColor(16, 20, 29));
+		p.setPen(QPen(QColor(54, 72, 98), 1.0));
+		p.drawRoundedRect(tileRect.adjusted(0.5, 0.5, -0.5, -0.5), radius, radius);
 
-		const auto accentCenter = QPointF(w * 0.78, h * 0.24);
-		const auto accentRadius = side * 0.16;
-		const auto accentStar = MakeFourPointStarPath(
-			accentCenter,
-			accentRadius,
-			0.06);
-
-		auto gradient = QLinearGradient(
-			QPointF(w * 0.12, h * 0.12),
-			QPointF(w * 0.88, h * 0.88));
-		gradient.setColorAt(0.0, QColor(0x38, 0xBD, 0xF8));
-		gradient.setColorAt(1.0, QColor(0x25, 0x63, 0xEB));
-
-		p.setPen(Qt::NoPen);
-		p.fillPath(mainStar, gradient);
-		p.fillPath(accentStar, gradient);
+		static const auto kSparkMark = QImage(u":/gui/art/logo_256_no_margin.png"_q);
+		if (!kSparkMark.isNull()) {
+			const auto innerSide = std::max(
+				8,
+				int(std::lround(tileSide * 0.84 * style::DevicePixelRatio())));
+			const auto scaled = kSparkMark.scaled(
+				QSize(innerSide, innerSide),
+				Qt::KeepAspectRatio,
+				Qt::SmoothTransformation);
+			const auto drawSide = tileSide * 0.84;
+			const auto dstRect = QRectF(
+				(w - drawSide) * 0.5,
+				(h - drawSide) * 0.5,
+				drawSide,
+				drawSide);
+			p.drawImage(dstRect, scaled);
+		} else {
+			const auto mainStar = MakeFourPointStarPath(
+				tileRect.center(),
+				tileSide * 0.34,
+				0.08);
+			p.setPen(Qt::NoPen);
+			p.fillPath(mainStar, QColor(0xDC, 0xE8, 0xFF));
+		}
 	}, badge->lifetime());
 
 	button->sizeValue(

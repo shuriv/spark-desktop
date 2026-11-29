@@ -38,6 +38,7 @@
 #include "ui/widgets/checkbox.h"
 #include "ui/widgets/discrete_sliders.h"
 #include "ui/widgets/fields/input_field.h"
+#include "spark/ui/spark_ui_helpers.h"
 #include "ui/widgets/labels.h"
 #include "ui/wrap/slide_wrap.h"
 #include "ui/wrap/vertical_layout.h"
@@ -504,7 +505,7 @@ void ShowWorkspacesBox(Window::SessionController *controller) {
 		const auto nameInput = box->addRow(
 			object_ptr<::Ui::InputField>(
 				box,
-				st::defaultInputField,
+				Spark::Ui::RoundedInputFieldStyle(),
 				Spark::TrValue(
 					"New workspace name (e.g. Coding, Crypto, Gaming)…",
 					"Имя нового профиля (напр. Работа, Стрим, Игры)…",
@@ -1245,7 +1246,7 @@ void ShowPluginDevConsoleBox(Window::SessionController *controller) {
 		const auto filterInput = box->addRow(
 			object_ptr<::Ui::InputField>(
 				box,
-				st::defaultInputField,
+				Spark::Ui::RoundedInputFieldStyle(),
 				Spark::TrValue("Filter logs by plugin ID or keyword…", "Фильтр логов по ID плагина или слову…", "Logs filtern…"),
 				QString()),
 			st::boxRowPadding);
@@ -1253,7 +1254,7 @@ void ShowPluginDevConsoleBox(Window::SessionController *controller) {
 		const auto logField = box->addRow(
 			object_ptr<::Ui::InputField>(
 				box,
-				st::defaultInputField,
+				Spark::Ui::RoundedInputFieldStyle(),
 				::Ui::InputField::Mode::MultiLine,
 				Spark::TrValue("Live plugin stdout / stderr / tracebacks…", "Логи stdout / stderr / traceback плагинов…", "Live-Plugin-Ausgaben & Tracebacks…"),
 				QString()),

@@ -35,6 +35,7 @@
 #include "ui/widgets/continuous_sliders.h"
 #include "ui/widgets/discrete_sliders.h"
 #include "ui/widgets/fields/input_field.h"
+#include "spark/ui/spark_ui_helpers.h"
 #include "ui/widgets/labels.h"
 #include "ui/wrap/slide_wrap.h"
 #include "ui/wrap/vertical_layout.h"
@@ -350,7 +351,7 @@ public:
 		_editor = root->add(
 			object_ptr<::Ui::InputField>(
 				root,
-				st::defaultInputField,
+				Spark::Ui::RoundedInputFieldStyle(),
 				::Ui::InputField::Mode::MultiLine,
 				Spark::TrValue(
 					"Quick encrypted notes, drafts, snippets…",
@@ -745,7 +746,7 @@ void ShowAntiDeleteVaultBox(
 		const auto searchInput = box->addRow(
 			object_ptr<::Ui::InputField>(
 				box,
-				st::defaultInputField,
+				Spark::Ui::RoundedInputFieldStyle(),
 				Spark::TrValue(
 					"Search deleted text, edits, or chat name…",
 					"Поиск по удалённому тексту, правкам или чату…",

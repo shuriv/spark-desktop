@@ -51,6 +51,7 @@
 #include "ui/widgets/buttons.h"
 #include "ui/widgets/checkbox.h"
 #include "ui/widgets/fields/input_field.h"
+#include "spark/ui/spark_ui_helpers.h"
 #include "ui/widgets/labels.h"
 #include "ui/widgets/popup_menu.h"
 #include "ui/wrap/vertical_layout.h"
@@ -1197,7 +1198,7 @@ void ShowLocalBookmarksBox(
 		const auto searchField = box->addRow(
 			object_ptr<::Ui::InputField>(
 				box,
-				st::defaultInputField,
+				Spark::Ui::RoundedInputFieldStyle(),
 				::Ui::InputField::Mode::SingleLine,
 				Spark::TrValue(
 					"Search bookmarks...",
@@ -1493,7 +1494,7 @@ void ShowPeerStickyNoteBox(
 		const auto noteField = box->addRow(
 			object_ptr<::Ui::InputField>(
 				box,
-				st::defaultInputField,
+				Spark::Ui::RoundedInputFieldStyle(),
 				::Ui::InputField::Mode::MultiLine,
 				Spark::TrValue(
 					"Write a private local note for this chat...",
@@ -1708,7 +1709,7 @@ void ShowRemindMeBox(
 		const auto minutesField = box->addRow(
 			object_ptr<::Ui::InputField>(
 				box,
-				st::defaultInputField,
+				Spark::Ui::RoundedInputFieldStyle(),
 				::Ui::InputField::Mode::SingleLine,
 				Spark::TrValue(
 					"Minutes from now (e.g. 45)...",
@@ -1875,7 +1876,7 @@ void ShowSpamAndShadowbanBox(
 		const auto patternField = box->addRow(
 			object_ptr<::Ui::InputField>(
 				box,
-				st::defaultInputField,
+				Spark::Ui::RoundedInputFieldStyle(),
 				::Ui::InputField::Mode::SingleLine,
 				Spark::TrValue(
 					"Keyword or QRegularExpression pattern...",
@@ -2146,7 +2147,7 @@ void ShowMathEvaluatorBox(
 		const auto exprField = box->addRow(
 			object_ptr<::Ui::InputField>(
 				box,
-				st::defaultInputField,
+				Spark::Ui::RoundedInputFieldStyle(),
 				::Ui::InputField::Mode::SingleLine,
 				Spark::TrValue(
 					"Expression (e.g. (12 + 8) * 3, sqrt(144), 2^10)...",
@@ -2261,7 +2262,7 @@ void ShowDeviceModelBox(
 		const auto modelField = box->addRow(
 			object_ptr<::Ui::InputField>(
 				box,
-				st::defaultInputField,
+				Spark::Ui::RoundedInputFieldStyle(),
 				::Ui::InputField::Mode::SingleLine,
 				Spark::TrValue(
 					"Device model (empty = system default)...",

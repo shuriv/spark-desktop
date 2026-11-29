@@ -1,0 +1,56 @@
+diff --git a/ui/widgets/side_bar_button.cpp b/ui/widgets/side_bar_button.cpp
+index 7633972..1d9321a 100644
+--- a/ui/widgets/side_bar_button.cpp
++++ b/ui/widgets/side_bar_button.cpp
+@@ -165,9 +165,39 @@ int SideBarButton::resizeGetHeight(int newWidth) {
+ void SideBarButton::paintEvent(QPaintEvent *e) {
+ 	auto p = Painter(this);
+ 	const auto clip = e->rect();
++	const auto sparkGlass = property("sparkGlassRail").toBool();
+ 
+ 	const auto &bg = _active ? _st.textBgActive : _st.textBg;
+-	p.fillRect(clip, bg);
++	if (sparkGlass) {
++		if (_active) {
++			auto hq = PainterHighQualityEnabler(p);
++			auto activeFill = _st.textBgActive->c;
++			activeFill.setAlpha(168);
++			p.setPen(Qt::NoPen);
++			p.setBrush(activeFill);
++			const auto insetX = style::ConvertScale(6);
++			const auto insetY = style::ConvertScale(4);
++			const auto radius = style::ConvertScale(10);
++			p.drawRoundedRect(
++				rect().adjusted(insetX, insetY, -insetX, -insetY),
++				radius,
++				radius);
++		} else if (isOver()) {
++			auto hq = PainterHighQualityEnabler(p);
++			const bool dark = (_st.textBg->c.lightnessF() < 0.5);
++			p.setPen(Qt::NoPen);
++			p.setBrush(dark ? QColor(255, 255, 255, 24) : QColor(0, 0, 0, 18));
++			const auto insetX = style::ConvertScale(6);
++			const auto insetY = style::ConvertScale(4);
++			const auto radius = style::ConvertScale(10);
++			p.drawRoundedRect(
++				rect().adjusted(insetX, insetY, -insetX, -insetY),
++				radius,
++				radius);
++		}
++	} else {
++		p.fillRect(clip, bg);
++	}
+ 
+ 	RippleButton::paintRipple(p, 0, 0);
+ 
+@@ -236,7 +266,9 @@ void SideBarButton::paintEvent(QPaintEvent *e) {
+ 				(width() - lineWidths.front()) / 2.,
+ 				_st.textTop + (_st.style.font->height - size.height()) / 2.);
+ 			p.setOpacity(1.);
+-			p.fillRect(QRect(QPoint(), size), bg);
++			if (!sparkGlass) {
++				p.fillRect(QRect(QPoint(), size), bg);
++			}
+ 			p.setOpacity(kPremiumLockedOpacity);
+ 			p.translate(-_st.style.font->spacew / 2., 0);
+ 		} else {

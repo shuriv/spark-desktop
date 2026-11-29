@@ -48,13 +48,18 @@ try {
     if (-not $report.sample_wallpaper_loaded) {
         throw "Sample wallpaper failed to load: $($report.sample_wallpaper_error)"
     }
+    if (-not $report.modal_wallpaper_blocked) {
+        throw "Modal wallpaper isolation FAILED (paintBehindWidget returned true inside GenericBox!)"
+    }
     $expectedPngs = @(
         "01_theme_studio.png",
         "02_font_manager.png",
         "03_ai_model_hub.png",
         "04_surface_gallery_floating.png",
         "05_surface_gallery_docked.png",
-        "06_unified_inbox_preview.png"
+        "06_unified_inbox_preview.png",
+        "07_folder_rail_docked_and_brand.png",
+        "08_oled_modal_inputs_slider.png"
     )
     foreach ($png in $expectedPngs) {
         $p = Join-Path $absOut $png
@@ -99,7 +104,7 @@ Theme.WallpaperPendingPath=$badPath
         throw "Quarantined path (_corrupt_test.gif) was NOT persisted in settings.ini!"
     }
 
-    Write-Host "VISUAL_DUMP_PASS: 6 PNGs verified, corrupt GIF rejected, crash-sentinel rollback & quarantine PASS."
+    Write-Host "VISUAL_DUMP_PASS: 8 PNGs verified, modal wallpaper isolation PASS, corrupt GIF rejected, crash-sentinel rollback & quarantine PASS."
 } finally {
     $env:SPARK_PROFILE_DIR = $prevProfile
     $env:SPARK_VISUAL_DUMP_DIR = $prevDump

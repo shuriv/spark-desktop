@@ -67,7 +67,7 @@ struct RoleDescriptor final {
 
 constexpr std::array<RoleDescriptor, SurfaceTheme::kRoleCount> kRoleDescriptors = { {
 	// Navigation
-	{ UiElementColorRole::FolderRailBg, RoleGroup::Navigation, "Folder Rail", "Панель папок", "Ordnerleiste" },
+	{ UiElementColorRole::FolderRailBg, RoleGroup::Navigation, "Folder Rail (Left Bar)", "Панель папок (слева)", "Ordnerleiste (Links)" },
 	{ UiElementColorRole::SidebarBg, RoleGroup::Navigation, "Chat List & Sidebar", "Список чатов и сайдбар", "Chatliste & Seitenleiste" },
 	{ UiElementColorRole::SidebarActiveBg, RoleGroup::Navigation, "Active Chat Row", "Выбранный чат", "Aktiver Chat" },
 	{ UiElementColorRole::HeaderBg, RoleGroup::Navigation, "Header, Pinned & Title Bar", "Шапка, закреп и заголовок", "Kopf-, Pin- & Titelleiste" },
@@ -864,7 +864,7 @@ void ShowThemeStudioBox(
 				SurfaceTheme::setCustomColorsEnabled(v);
 			}, colorsToggle->lifetime());
 
-			const auto advExpanded = box->lifetime().make_state<bool>(SurfaceTheme::customColorsEnabled());
+			const auto advExpanded = box->lifetime().make_state<bool>(true);
 			auto advInner = object_ptr<::Ui::VerticalLayout>(container);
 			const auto advLayout = advInner.data();
 

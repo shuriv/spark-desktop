@@ -165,11 +165,13 @@ void setLocalIpcEnabled(bool enabled);
 [[nodiscard]] QString localIpcTokenFilePath();
 void syncLocalIpcServer();
 
-// Quick HUD Strip, Drawer Quick Toggles & Peer Context Menu Pins
+// Quick HUD Strip, Drawer Quick Toggles, Docked Sidebar Mode & Peer Context Menu Pins
 [[nodiscard]] bool showQuickHudStrip();
 void setShowQuickHudStrip(bool enabled);
 [[nodiscard]] bool showDrawerQuickToggles();
 void setShowDrawerQuickToggles(bool enabled);
+[[nodiscard]] bool fullSidebarMode();
+void setFullSidebarMode(bool enabled);
 
 [[nodiscard]] QStringList pinnedPeerMenuActions();
 void setPinnedPeerMenuActions(const QStringList &actionIds);

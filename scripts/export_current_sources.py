@@ -53,6 +53,9 @@ def export(checkout: Path, verify: bool = False) -> dict:
     revision = git_bytes(checkout, 'rev-parse', 'HEAD').decode().strip()
     cmake = checkout / 'cmake'
     cmake_revision = git_bytes(cmake, 'rev-parse', 'HEAD').decode().strip()
+    lib_ui = checkout / 'Telegram/lib_ui'
+    has_lib_ui = (lib_ui / '.git').exists()
+    lib_ui_revision = git_bytes(lib_ui, 'rev-parse', 'HEAD').decode().strip() if has_lib_ui else None
     changed = git_bytes(checkout, 'diff', '--name-only', '--ignore-submodules=all', '-z').decode().split('\0')
     untracked = git_bytes(checkout, 'ls-files', '--others', '--exclude-standard', '-z').decode().split('\0')
     sources = sorted(name for name in untracked
@@ -72,6 +75,8 @@ def export(checkout: Path, verify: bool = False) -> dict:
         payloads['source/' + relative] = data
     payloads['patches/tdesktop-v7.4.1.patch'] = git_bytes(checkout, 'diff', '--binary', '--no-ext-diff', '--ignore-submodules=all', 'HEAD')
     payloads['patches/desktop-app-cmake.patch'] = git_bytes(cmake, 'diff', '--binary', '--no-ext-diff', 'HEAD')
+    if has_lib_ui:
+        payloads['patches/lib-ui.patch'] = git_bytes(lib_ui, 'diff', '--binary', '--no-ext-diff', 'HEAD')
     for relative, data in payloads.items():
         if any(secret in data for secret in secrets):
             raise ValueError(f'Private API credential found in {relative}; nothing exported.')
@@ -80,6 +85,7 @@ def export(checkout: Path, verify: bool = False) -> dict:
         'tag': 'v7.4.1', 'revision': revision,
         'cmake_repository': 'https://github.com/desktop-app/cmake_helpers.git',
         'cmake_revision': cmake_revision,
+        **({'lib_ui_revision': lib_ui_revision} if lib_ui_revision else {}),
         'tracked_changes': [name for name in changed if name],
         'files': [{'path': name, 'bytes': len(data), 'sha256': sha(data)} for name, data in sorted(payloads.items())],
         'credentials_exported': False, 'build_artifacts_exported': False,

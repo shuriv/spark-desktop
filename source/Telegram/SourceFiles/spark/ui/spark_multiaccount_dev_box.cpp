@@ -54,6 +54,7 @@
 #include "ui/widgets/buttons.h"
 #include "ui/widgets/checkbox.h"
 #include "ui/widgets/fields/input_field.h"
+#include "spark/ui/spark_ui_helpers.h"
 #include "ui/widgets/labels.h"
 #include "ui/widgets/menu/menu_action.h"
 #include "ui/widgets/popup_menu.h"
@@ -781,7 +782,7 @@ void ShowUnifiedUnreadInboxBox(Window::SessionController *controller) {
 			const auto filterField = container->add(
 				object_ptr<::Ui::InputField>(
 					container,
-					st::defaultInputField,
+					Spark::Ui::RoundedInputFieldStyle(),
 					Spark::TrValue(
 						"Search chat, account, or message preview...",
 						"Поиск по чату, аккаунту или сообщению...",
