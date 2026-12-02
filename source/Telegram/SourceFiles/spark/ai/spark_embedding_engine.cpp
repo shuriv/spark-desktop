@@ -252,7 +252,7 @@ bool EmbeddingEngine::loadModel(const QString &path) {
 			return false;
 		}
 
-		// ---- Exact spec ORT init ------------------------------------------
+		// Exact spec ORT init
 		// Reference init (verbatim from the Spark AI spec):
 		//   Ort::Env env(ORT_LOGGING_LEVEL_WARNING, "SparkDesktopORT");
 		//   env.DisableTelemetryEvents();

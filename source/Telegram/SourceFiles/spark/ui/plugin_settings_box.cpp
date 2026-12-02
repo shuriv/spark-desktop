@@ -273,9 +273,7 @@ void PromptTrustAndEnablePlugin(
 	}));
 }
 
-// ---------------------------------------------------------------------------
 // In-App @exteraPluginsSup Plugin Marketplace
-// ---------------------------------------------------------------------------
 
 constexpr auto kMarketplaceChannelUsername = "exteraPluginsSup";
 

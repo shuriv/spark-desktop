@@ -83,9 +83,7 @@ private:
 } // namespace Spark
 
 #if defined(SPARK_HIDDEN_MODULE_WHISPER)
-// ---------------------------------------------------------------------------
 // C ABI exported by the hidden-visibility spark_whisper_engine shared module.
-// ---------------------------------------------------------------------------
 extern "C" {
 
 // Transcribe a media file. The resulting UTF-8 text is delivered through

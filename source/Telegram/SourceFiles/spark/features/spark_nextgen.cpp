@@ -564,7 +564,7 @@ void writeSettingValue(
 	publishEvent(kEventChanged);
 }
 
-// ---- #5 Keyboard Layout Maps (QWERTY <-> ЙЦУКЕН) --------------------------
+// 5 Keyboard Layout Maps (QWERTY <-> ЙЦУКЕН
 
 [[nodiscard]] const std::unordered_map<char16_t, char16_t> &enToRuMap() {
 	static const std::unordered_map<char16_t, char16_t> kMap = {
@@ -631,7 +631,7 @@ void writeSettingValue(
 		|| (ch >= u'A' && ch <= u'Z');
 }
 
-// ---- #19 Link X-Ray Helpers -----------------------------------------------
+// 19 Link X-Ray Helpers
 
 [[nodiscard]] bool isRawIpHostString(const QString &host) {
 	auto trimmed = host.trimmed();
@@ -715,7 +715,7 @@ void writeSettingValue(
 	return host.contains(QChar('.')) ? host : QString();
 }
 
-// ---- #21 Peer Identity Log SQLite Store -----------------------------------
+// 21 Peer Identity Log SQLite Store
 
 constexpr std::string_view kIdentitySchemaSql = R"sql(
 PRAGMA journal_mode=WAL;
@@ -845,7 +845,7 @@ IdentityDb &identityDb() {
 	return instance;
 }
 
-// ---- #35 Local Authenticated Named-Pipe IPC -------------------------------
+// 35 Local Authenticated Named-Pipe IPC
 
 #if defined(SPARK_DESKTOP_BUILD)
 
@@ -1285,7 +1285,7 @@ void ensureInitialized() {
 #endif // SPARK_DESKTOP_BUILD
 }
 
-// ---- #4 Inbox Triage / Snooze Chat ----------------------------------------
+// 4 Inbox Triage / Snooze Chat
 
 void snoozeChat(
 		AccountId accountId,
@@ -1456,7 +1456,7 @@ void setHideSnoozedInChatList(bool enabled) {
 #endif // SPARK_DESKTOP_BUILD
 }
 
-// ---- #5 Punto RU<->EN & Smart Snippets ------------------------------------
+// 5 Punto RU<->EN & Smart Snippets
 
 bool puntoShortcutEnabled() {
 	ensureInitialized();
@@ -1659,7 +1659,7 @@ QString tryExpandTrailingSnippet(
 	return fullText.left(tokenStart) + matchedBody;
 }
 
-// ---- #14 Microphone / Outgoing Voice Post-Processing ----------------------
+// 14 Microphone / Outgoing Voice Post-Processing
 
 bool autoTrimVoiceSilence() {
 	ensureInitialized();
@@ -1684,7 +1684,7 @@ void setVoicePitchSemitones(int semitones) {
 	writeSettingValue(kKeyVoicePitch, clamped, kEventVoicePitch);
 }
 
-// ---- #17 Selective Smart Streamer Blur & Auto-OBS -------------------------
+// 17 Selective Smart Streamer Blur & Auto-OBS
 
 bool selectiveStreamerBlur() {
 	ensureInitialized();
@@ -1869,7 +1869,7 @@ QVector<PeerId> streamerWhitelistedPeers(AccountId accountId) {
 	return result;
 }
 
-// ---- #19 Link X-Ray -------------------------------------------------------
+// 19 Link X-Ray
 
 bool linkXrayEnabled() {
 	ensureInitialized();
@@ -1987,7 +1987,7 @@ UrlSafetyReport inspectUrlSafety(
 	return report;
 }
 
-// ---- #20 Outgoing File Metadata Scrubber ----------------------------------
+// 20 Outgoing File Metadata Scrubber
 
 bool stripOutgoingMetadata() {
 	ensureInitialized();
@@ -2000,7 +2000,7 @@ void setStripOutgoingMetadata(bool enabled) {
 	writeSettingValue(kKeyStripMetadata, enabled, kEventStripMetadata);
 }
 
-// ---- #21 Peer Identity Log ------------------------------------------------
+// 21 Peer Identity Log
 
 bool peerIdentityLogEnabled() {
 	ensureInitialized();
@@ -2101,7 +2101,7 @@ QVector<PeerIdentityEvent> peerIdentityHistory(
 	return result;
 }
 
-// ---- #23 Colored Peer CRM Tags & Pinned Sticky Note Bar -------------------
+// 23 Colored Peer CRM Tags & Pinned Sticky Note Bar
 
 bool showStickyNoteBarInChat() {
 	ensureInitialized();
@@ -2210,7 +2210,7 @@ QVector<PeerCrmTagRecord> listAllCrmTags(AccountId accountId) {
 	return result;
 }
 
-// ---- #30 Account Persona Shield -------------------------------------------
+// 30 Account Persona Shield
 
 bool personaShieldEnabled() {
 	ensureInitialized();
@@ -2234,7 +2234,7 @@ void setConfirmPublicGroupSend(bool enabled) {
 	writeSettingValue(kKeyConfirmPublicGroup, enabled, kEventConfirmPublicGroup);
 }
 
-// ---- #32 Code Block Diff Clipboard Slot -----------------------------------
+// 32 Code Block Diff Clipboard Slot
 
 void setPinnedDiffCodeSnippet(const QString &code, const QString &sourceLabel) {
 	ensureInitialized();
@@ -2261,7 +2261,7 @@ QString pinnedDiffCodeLabel() {
 	return s.diffCodeLabel;
 }
 
-// ---- #35 Local Authenticated Named-Pipe IPC -------------------------------
+// 35 Local Authenticated Named-Pipe IPC
 
 bool localIpcEnabled() {
 	ensureInitialized();
@@ -2303,7 +2303,7 @@ void syncLocalIpcServer() {
 #endif // SPARK_DESKTOP_BUILD
 }
 
-// ---- Quick HUD Strip, Drawer Quick Toggles & Peer Context Menu Pins -------
+// Quick HUD Strip, Drawer Quick Toggles & Peer Context Menu Pins
 
 bool showQuickHudStrip() {
 	ensureInitialized();
@@ -2375,7 +2375,7 @@ bool isPeerMenuActionPinned(const QString &actionId) {
 	return s.pinnedPeerMenuActions.contains(id);
 }
 
-// ---- Custom Hotkey Storage Foundation -------------------------------------
+// Custom Hotkey Storage Foundation
 
 QString customHotkey(const QString &actionId, const QString &defaultSeq) {
 	ensureInitialized();
@@ -2434,7 +2434,7 @@ QVector<std::pair<QString, QString>> listCustomHotkeys() {
 	return result;
 }
 
-// ---- Backup Serialization Helpers -----------------------------------------
+// Backup Serialization Helpers
 
 QJsonObject exportBackupState(AccountId accountId) {
 	ensureInitialized();

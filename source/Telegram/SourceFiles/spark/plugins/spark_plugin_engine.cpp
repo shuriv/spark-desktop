@@ -865,9 +865,7 @@ struct AnalysisResult {
 
 } // namespace
 
-// ---------------------------------------------------------------------------
 // Singleton lifecycle
-// ---------------------------------------------------------------------------
 
 PythonEngine &PythonEngine::instance() {
 	static PythonEngine engine;
@@ -993,9 +991,7 @@ void PythonEngine::setupPythonEnvironment() {
 		py::str("_spark_ast_analyzer"), module);
 }
 
-// ---------------------------------------------------------------------------
 // Discovery / classification
-// ---------------------------------------------------------------------------
 
 PluginMeta PythonEngine::classify(const QString &filePath) const {
 	PluginMeta meta;
@@ -1111,7 +1107,7 @@ PluginMeta PythonEngine::classify(const QString &filePath) const {
 		meta.category = QStringLiteral("tools");
 	}
 
-	// ---- Pre-flight AST compatibility classification ----------------------
+	// Pre-flight AST compatibility classification
 	const bool hasHookMethodCall = std::any_of(
 		analysis.calls.begin(), analysis.calls.end(),
 		[](const QString &call) {
@@ -1211,9 +1207,7 @@ QVector<PluginMeta> PythonEngine::discoverPlugins() const {
 	});
 }
 
-// ---------------------------------------------------------------------------
 // Loading / unloading
-// ---------------------------------------------------------------------------
 
 QString PythonEngine::loadedKey(
 		AccountId accountId,
@@ -1612,9 +1606,7 @@ std::vector<pybind11::object> PythonEngine::instancesUnderGilForAccount(
 	return result;
 }
 
-// ---------------------------------------------------------------------------
 // Application events
-// ---------------------------------------------------------------------------
 
 int PythonEngine::appEventFromQt(int qtEvent) noexcept {
 	// Numeric QEvent::Type values (stable across Qt 5/6) for the deprecated
@@ -1669,9 +1661,7 @@ void PythonEngine::dispatchAppEvent(int appEvent) {
 	});
 }
 
-// ---------------------------------------------------------------------------
 // Requirement installation (subprocess on a worker, never holding the GIL)
-// ---------------------------------------------------------------------------
 
 bool PythonEngine::installRequirements(const PluginMeta &meta) {
 	if (!running()) {
@@ -1740,9 +1730,7 @@ bool PythonEngine::installRequirements(const PluginMeta &meta) {
 	return future.get();
 }
 
-// ---------------------------------------------------------------------------
 // Hook dispatch
-// ---------------------------------------------------------------------------
 
 PythonEngine::ChainResult PythonEngine::runHookChainForAccount(
 		AccountId accountId,
@@ -1931,9 +1919,7 @@ HookOutcome PythonEngine::onSendMessage(
 	});
 }
 
-// ---------------------------------------------------------------------------
 // Console log ring buffer
-// ---------------------------------------------------------------------------
 
 void PythonEngine::appendLog(
 		const QString &pluginId,

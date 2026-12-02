@@ -1,5 +1,5 @@
 // Spark Desktop - public C++ facade for the `spark_rs` Rust staticlib.
-// PHASE 5 / spec §4. Upstream base: telegramdesktop/tdesktop v7.4.1.
+// / spec §4. Upstream base: telegramdesktop/tdesktop v7.4.1.
 //
 // Qt-free header. The C++ Spark subsystem includes this and calls the
 // `spark_rs::*` functions below. Two ABI layers are exposed:
@@ -13,9 +13,7 @@
 //     "spark_rs/src/bridge.rs.h"   (namespace spark_rs_ffi)
 // exposing the SAME nine operations with rust::String / rust::Vec types.
 //
-// =====================================================================
 // ANCHOR CALL SITE  (defeats staticlib dead-stripping)
-// ---------------------------------------------------------------------
 // The linker retains the staticlib's bridge symbols only if some C++ object
 // references them. cmake/spark_rust.cmake links with:
 //     MSVC      /WHOLEARCHIVE:spark_rs
@@ -33,7 +31,6 @@
 // init_runtime() is defined inline below and forwards to the extern "C"
 // symbol `spark_rs_init_runtime`, which performs the one-time Rust runtime
 // initialization (ring buffer, WAL archive, sqlite-vec auto-extension).
-// =====================================================================
 
 #pragma once
 
@@ -46,13 +43,11 @@
 #error "spark_rs.h included but SPARK_HAS_SPARK_RS is disabled"
 #endif
 
-// ---------------------------------------------------------------------
 // C ABI / CXX bridge entry points - #[no_mangle] extern "C" symbols in
 // libspark_rs.a (src/bridge.rs). String results are heap C strings owned by
 // the Rust side; release them with spark_rs_free_string(). Complex results
 // are UTF-8 JSON documents (verdict / embedding / diff / RRF arrays).
 // Declared first so the inline adapters below can reference them.
-// ---------------------------------------------------------------------
 extern "C" {
 
 void spark_rs_init_runtime(void);
@@ -76,7 +71,7 @@ void spark_rs_free_string(char *s);
 
 namespace spark_rs {
 
-// ---- Plain POD mirrors of the cxx shared structs in src/bridge.rs ------
+// Plain POD mirrors of the cxx shared structs in src/bridge.rs
 struct PluginScanVerdict {
 	std::string id;
 	std::string name;
@@ -120,12 +115,12 @@ inline std::string take_string(char *p) {
 }
 } // namespace detail
 
-// ---- EXPLICIT ANCHOR: real inline definition -------------------------
+// EXPLICIT ANCHOR: real inline definition
 inline void init_runtime() {
 	spark_rs_init_runtime();
 }
 
-// ---- String-only operations: fully implemented inline over the C ABI --
+// String-only operations: fully implemented inline over the C ABI
 inline std::string sanitize_url(std::string url) {
 	return detail::take_string(spark_rs_sanitize_url(url.c_str()));
 }
@@ -139,7 +134,7 @@ inline std::string ring_take(std::int64_t peer_id, std::int64_t msg_id) {
 	return detail::take_string(spark_rs_ring_take(peer_id, msg_id));
 }
 
-// ---- Typed operations: declared here, implemented in the Spark subsystem
+// Typed operations: declared here, implemented in the Spark subsystem
 //      bridge adapter .cpp which marshals to the CXX bridge
 //      ("spark_rs/src/bridge.rs.h", namespace spark_rs_ffi) -------------
 std::vector<EmbeddingBytes> embed_texts(std::vector<std::string> texts);

@@ -1,6 +1,6 @@
 # Spark — живой checkpoint / seamless handoff
 
-Обновлено: 2026-11-29, Asia/Yekaterinburg. Координатор: `lead`.
+Обновлено: 2026-12-02, Asia/Yekaterinburg. Координатор: `lead`.
 
 ## Прямой запрос и неизменяемые правила
 
@@ -238,6 +238,30 @@ Native job **`pwsh-fc23cec7496845d6` completed/collected exit0**,19-object plan.
   - Removed 14 superseded `dist/` builds, 3 empty failed-staging dirs, and legacy root `dist/Spark.exe` (`11.61 GB` freed) after GitHub Releases verification; preserved the live running [Spark 3.2 release](<dist/Spark-alpha-20261129-spark32-release/Spark.exe>) and its active `tdata/` untouched.
   - Removed `36.25 GB` of verified unused junk (`CMakeCache=False`, `build.ninja=False`): `.buildenv/Libraries/win64/qt_6.11.2` (`30.59 GB` raw Qt source tree — Spark links only `Qt-6.11.2`), `.buildenv/cargo-test-target` (`1.69 GB`), `.buildenv/cargo-target` (`1.45 GB`), `.buildenv/native-runtime` (`1.28 GB`), untracked `spark_desktop_prod/` (`571 MB`), `.buildenv/native-build/zs-*`, `.buildenv/native-validation`, `.buildenv/native-probe`, 28 old `gui-*`/`uia-*` temp profiles, and stale audit dumps.
   - Post-cleanup verification PASS: `spark_build_guard.py` (`deps_status: VALID`, `planned_objects: 0`, `blockers: []`, fast ~30s incremental builds preserved), `export_current_sources.py --verify` (`0` mismatches, `secrets_exported: false`).
+
+## SPARK 3.3 UI POLISH, FLEXIBLE WALLPAPERS, LIVE FONT PREVIEW, MOTION LOGIN & BILINGUAL REPO (2026-12-02)
+
+- **Workspace & Repo Polish:**
+  - Verified `spark-next` pushed (`dd3851c` on `shuriv/spark-next`) and deleted local `spark-next/` and `%APPDATA%\SparkNext`.
+  - Cleaned 335 AI-style comments across 46 Spark source files + `core/application.cpp`.
+  - Added bilingual [README.md](<README.md>) / [README.ru.md](<README.ru.md>) with EN/RU switcher, official orbital-star [spark-logo.svg](<docs/assets/spark-logo.svg>), custom SVG icons (`docs/assets/icons/`), and screenshots gallery slots; updated all 12 GitHub Release descriptions (`v0.0.1-alpha` .. `v3.2.0-alpha`) to clean bilingual RU/EN preserving all SHA-256 hashes; fast-forwarded `main` to `alpha-integration`.
+- **Flexible Live Wallpaper Framing & Interactive Preview (`spark_wallpaper_engine.{h,cpp}`, `spark_surface_theme.cpp`, `spark_theme_studio_ui.cpp`):**
+  - Replaced stretched horizontal ribbon preview with a proportional live-animated 16:9 mini-app preview (`renderPreviewPixmap`, drag-to-pan, resolution + zoom pill badge).
+  - Added **Wallpaper Area** (`Whole Window` / `Chat Only`), **Scaling & Sharpness** (`Smart Fit (Sharp)` capping upscale at `1.25x`, `Fill Screen`, `Fit Whole`, `Original 1:1`, `Stretch`), **Aspect Ratio Frame** (`Auto`, `16:9`, `16:10`, `4:3`, `1:1`, `9:16`), **Ambient Blur Margins**, **Zoom (`50..200%`)**, **Offset X/Y (`-100..+100%`)**, **Reset Framing**, 1440p video decode cap, and full `.sparktheme.json` persistence.
+- **Font Manager Live Preview (`spark_font_manager_box.cpp`, `core/application.cpp`):**
+  - Added DirectWrite sub-family/style resolution (`QFontDatabase::font` + `PreferMatch | PreferAntialias`), pinned preview card at top (`setPinnedToTopContent`), live hover preview across catalog & system fonts, per-row `Aa Бб` specimens, and fixed monospace live reload (`Fonts.MonoFamily` / `fontSettingsChanged`).
+- **Motion-Design Spark Login Screen (`intro_widget.{h,cpp}`, `intro_step.cpp`, `intro_qr.cpp`):**
+  - Procedural animated aurora plasma, volumetric waves, dot grid, orbital rings, twinkling Spark starlight particles, interactive mouse parallax, frosted obsidian glass card, glowing Spark orbital crest, and styled QR plate preserving full Telegram QR / Passkey / Phone auth.
+- **Titlebar Window Controls & Birthday Bar Glass (`spark_surface_theme.cpp`, `dialogs_pill.cpp`, `dialogs_top_bar_suggestion_content.cpp`):**
+  - Added all 14 Windows titlebar button palette keys (`kPaletteTargetCount = 101`, opaque button bg matched to `HeaderBg` + full `MainWindow` repaint), fixing the 3 right window buttons staying default Telegram theme color.
+  - Wired `MountTopBarSuggestion`, `PaintSuggestionBubbleBackground`, and `PaintPillBackground` to translucent frosted glass over active wallpapers, eliminating the solid black birthday banner.
+- **Build, Candidate & Verification Evidence:**
+  - Guarded MSVC 14.44 build ([guard-build-20261202T122515208135Z.log](<.buildenv/native-build/guard-build-20261202T122515208135Z.log>)) exit `0` (`LTO=OFF`, zero `/FORCE`, `.ninja_deps` `VALID`).
+  - Staged [spark33-polish candidate](<dist/Spark-alpha-20261202-spark33-polish/Spark.exe>) (`287,580,672` bytes, SHA256 `1f1a21647d81883c064395f8afcf17bc86a47708837ac1ed7a6686abbfc79555`), preserving `dist/Spark-alpha-20261129-spark32-release` and `tdata/` untouched.
+  - [Runtime check](<.audit/spark33-runtime-verification.json>) PASS (`936` files, `3` pinned models, portable Python imports `PASS`); [verify_spark_visual.ps1](<scripts/verify_spark_visual.ps1>) **VISUAL_DUMP_PASS** (`8` PNGs visually verified via Vision — titlebar buttons matched on Discord Frost & OLED Midnight, proportional `1280x720` preview, pinned font preview, motion login backdrop & emblem, `modal_wallpaper_blocked: true`, `corrupt_gif_rejected: true`, crash-sentinel rollback PASS); `43/43` Python unit tests PASS; `export_current_sources.py --verify` (`157` source files, `125` tracked changed files, `0` mismatches, `secrets_exported: false`).
+- **Next Actions:**
+  1. Wait for `shur1v`'s custom `.sparktheme.json` export and bake it in as Spark's built-in default theme.
+  2. Add `shur1v`'s real screenshots to `docs/assets/screenshots/` and uncomment the gallery table in `README.md` / `README.ru.md`.
 
 ## Следующие действия по порядку
 

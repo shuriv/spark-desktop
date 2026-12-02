@@ -28,7 +28,7 @@ enum class UiElementColorRole : int {
 	OutgoingBubbleBg = 5,
 	AccentColor = 6,
 	PrimaryTextFg = 7,
-	// Added in Spark 3.1 (12-role semantic token graph):
+	// Added in (12-role semantic token graph
 	FolderRailBg = 8,
 	ElevatedSurfaceBg = 9,
 	MutedSurfaceBg = 10,
@@ -65,7 +65,7 @@ public:
 	static void ensureInitialized();
 	static void reloadFromStore();
 
-	// ---- 12-role per-element palette overrides ----------------------------
+	// 12-role per-element palette overrides
 	[[nodiscard]] static bool customColorsEnabled();
 	static void setCustomColorsEnabled(bool value);
 
@@ -89,7 +89,7 @@ public:
 	// Re-applies active overrides into style::main_palette (never mutates colors.palette).
 	static void applyPaletteOverrides(bool notifyNow = false);
 
-	// ---- 5 grouped glass opacity layers -----------------------------------
+	// 5 grouped glass opacity layers
 	[[nodiscard]] static int surfaceGlassOpacityPercent();
 	static void setSurfaceGlassOpacityPercent(int percent);
 
@@ -108,17 +108,17 @@ public:
 	[[nodiscard]] static int composerGlassOpacityPercent();
 	static void setComposerGlassOpacityPercent(int percent);
 
-	// ---- Switchable composer geometry -------------------------------------
+	// Switchable composer geometry
 	[[nodiscard]] static ComposerStyle composerStyle();
 	static void setComposerStyle(ComposerStyle style);
 
-	// ---- WCAG contrast guard & Safe Theme escape hatch --------------------
+	// WCAG contrast guard & Safe Theme escape hatch
 	[[nodiscard]] static double contrastRatio(const QColor &fg, const QColor &bg);
 	[[nodiscard]] static QColor resolvedRoleColor(UiElementColorRole role);
 	[[nodiscard]] static std::optional<ContrastWarning> checkReadabilityWarning();
 	static void resetToSafeTheme();
 
-	// ---- Magic Palette extractor & .sparktheme.json v2/v3 serialization ---
+	// Magic Palette extractor & .sparktheme.json v2/v3 serialization
 	[[nodiscard]] static std::optional<std::array<std::optional<QColor>, kRoleCount>>
 		extractMagicPalette(const QImage &src);
 	[[nodiscard]] static QByteArray exportThemeToJsonBytes();

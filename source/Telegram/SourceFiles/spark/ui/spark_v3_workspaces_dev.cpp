@@ -1,6 +1,6 @@
-// Spark Desktop 3.0 - Spark Workspaces (#7), Visual Hotkey Remapper (#8),
-// Custom VIP/Radar Sounds & Focus Mode Timer (#10),
-// Plugin Dev Console + Hot-Reload (#11), and Spark Setup Wizard (#12).
+// Spark Desktop 3.0 - Spark Workspaces , Visual Hotkey Remapper
+// Custom VIP/Radar Sounds & Focus Mode Timer
+// Plugin Dev Console + Hot-Reload , and Spark Setup Wizard .
 #include "spark/ui/spark_v3_workspaces_dev.h"
 
 #if defined(SPARK_DESKTOP_BUILD)
@@ -94,9 +94,7 @@
 namespace Spark::Ui {
 namespace {
 
-// ---------------------------------------------------------------------------
-// #7 Workspaces persistence
-// ---------------------------------------------------------------------------
+// Workspaces persistence
 struct WorkspaceProfile {
 	QString name;
 	AccountId accountId = 0;
@@ -286,9 +284,7 @@ void ApplyWorkspaceProfile(
 	}
 }
 
-// ---------------------------------------------------------------------------
-// #8 Key Capture Widget for Hotkey Remapper
-// ---------------------------------------------------------------------------
+// Key Capture Widget for Hotkey Remapper
 class KeyCaptureWidget final : public ::Ui::RpWidget {
 public:
 	KeyCaptureWidget(QWidget *parent, QString currentSeq, Fn<void(QString)> onCaptured)
@@ -364,9 +360,7 @@ private:
 	return QString();
 }
 
-// ---------------------------------------------------------------------------
-// #10 Focus Mode Timer & Custom Sounds State
-// ---------------------------------------------------------------------------
+// Focus Mode Timer & Custom Sounds State
 struct FocusState {
 	std::mutex mutex;
 	qint64 endsAtUnixSec = 0;
@@ -379,9 +373,7 @@ FocusState &Focus() {
 	return s;
 }
 
-// ---------------------------------------------------------------------------
-// #11 Plugin Hot-Reload Watcher
-// ---------------------------------------------------------------------------
+// Plugin Hot-Reload Watcher
 struct HotReloadController : public QObject {
 	QFileSystemWatcher watcher;
 	base::Timer debounceTimer;
@@ -475,9 +467,7 @@ HotReloadController &HotReloader() {
 
 } // namespace
 
-// ---------------------------------------------------------------------------
-// #7 Spark Workspaces UI
-// ---------------------------------------------------------------------------
+// Spark Workspaces UI
 void ShowWorkspacesBox(Window::SessionController *controller) {
 	if (!controller) {
 		return;
@@ -648,9 +638,7 @@ void ShowWorkspacesBox(Window::SessionController *controller) {
 	controller->show(std::move(box), ::Ui::LayerOption::KeepOther);
 }
 
-// ---------------------------------------------------------------------------
-// #8 Visual Hotkey Remapper
-// ---------------------------------------------------------------------------
+// Visual Hotkey Remapper
 QVector<SparkHotkeyEntry> SparkHotkeyCatalog() {
 	return {
 		{ QStringLiteral("command_palette"), QStringLiteral("Ctrl+K"),
@@ -826,9 +814,7 @@ void ShowHotkeyRemapperBox(Window::SessionController *controller) {
 	controller->show(std::move(box), ::Ui::LayerOption::KeepOther);
 }
 
-// ---------------------------------------------------------------------------
-// #10 Custom VIP/Radar Sounds & Focus Mode Pomodoro Timer
-// ---------------------------------------------------------------------------
+// Custom VIP/Radar Sounds & Focus Mode Pomodoro Timer
 bool IsFocusModeActive() {
 	auto &f = Focus();
 	std::lock_guard<std::mutex> lock(f.mutex);
@@ -1182,9 +1168,7 @@ void ShowSoundsAndFocusBox(
 	controller->show(std::move(box), ::Ui::LayerOption::KeepOther);
 }
 
-// ---------------------------------------------------------------------------
-// #11 Plugin Dev Console + Hot-Reload Watcher
-// ---------------------------------------------------------------------------
+// Plugin Dev Console + Hot-Reload Watcher
 bool IsPluginHotReloadEnabled() {
 	return HotReloader().enabled;
 }
@@ -1396,9 +1380,7 @@ void ShowPluginDevConsoleBox(Window::SessionController *controller) {
 	controller->show(std::move(box), ::Ui::LayerOption::KeepOther);
 }
 
-// ---------------------------------------------------------------------------
-// #12 Spark Setup Wizard (3-step Onboarding)
-// ---------------------------------------------------------------------------
+// Spark Setup Wizard (3-step Onboarding
 void ShowSparkSetupWizardBox(
 		Window::SessionController *controller,
 		bool markCompletedOnFinish) {

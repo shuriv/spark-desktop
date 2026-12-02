@@ -61,7 +61,7 @@ struct RoundVideoTranscodeResult {
 	QString error;
 };
 
-// #12 & #14 Transcode arbitrary audio file (.mp3/.wav/.flac/.m4a/.ogg) or raw PCM/Ogg bytes
+// & Transcode arbitrary audio file (.mp3/.wav/.flac/.m4a/.ogg) or raw PCM/Ogg bytes
 // into 48kHz mono libopus Ogg with genuine 5-bit-ready 100-sample waveform.
 [[nodiscard]] VoiceTranscodeResult transcodeAudioFileToVoice(
 	const QString &filePath,
@@ -72,7 +72,7 @@ struct RoundVideoTranscodeResult {
 	bool trimSilence,
 	int pitchSemitones);
 
-// #12 Transcode & center-crop arbitrary video (.mp4/.mov/.mkv/.webm) into a 400x400
+// Transcode & center-crop arbitrary video (.mp4/.mov/.mkv/.webm) into a 400x400
 // YUV420P H.264 + AAC MP4 ready for ApiWrap::sendVoiceMessage(..., video=true, ...).
 [[nodiscard]] RoundVideoTranscodeResult transcodeVideoFileToRoundCircle(
 	const QString &filePath,
@@ -86,7 +86,7 @@ struct RoundVideoTranscodeResult {
 	double cropOffsetY = 0.0);
 
 #if defined(SPARK_DESKTOP_BUILD)
-// #12 Native Voice & Round Video Circle Studio dialog
+// Native Voice & Round Video Circle Studio dialog
 void ShowMediaCircleVoiceStudioBox(
 	Window::SessionController *controller,
 	PeerData *targetPeer,
@@ -100,7 +100,7 @@ void ShowMediaCircleVoiceStudioBoxForFile(
 	bool startAsRoundVideo,
 	qint64 topicRootMsgId = 0);
 
-// #13 Windows WASAPI Loopback PC System Audio -> Voice Note recorder dialog
+// Windows WASAPI Loopback PC System Audio -> Voice Note recorder dialog
 void ShowSystemAudioRecorderBox(
 	Window::SessionController *controller,
 	PeerData *targetPeer,

@@ -1,6 +1,4 @@
-// Spark Desktop - Crash-safe whole-app & per-chat wallpaper engine.
-// Unifies animated GIF/WebP/APNG/MP4/WebM/MKV decoding on off-thread FFmpeg,
-// enforces pre-decode file/dimension caps, and guards startup against boot-loops.
+// Whole-app and per-chat wallpaper engine with off-thread FFmpeg decoding.
 #pragma once
 
 #include <QtCore/QSize>
@@ -24,6 +22,28 @@ enum class WallpaperValidationError : int {
 	Quarantined = 6,
 };
 
+enum class WallpaperFitMode : int {
+	Cover = 0,
+	Contain = 1,
+	AdaptiveSharp = 2,
+	NativePixel = 3,
+	Stretch = 4,
+};
+
+enum class WallpaperAspectPreset : int {
+	Auto = 0,
+	Ratio16x9 = 1,
+	Ratio16x10 = 2,
+	Ratio4x3 = 3,
+	Ratio1x1 = 4,
+	Ratio9x16 = 5,
+};
+
+enum class WallpaperScope : int {
+	WholeWindow = 0,
+	ChatOnly = 1,
+};
+
 struct WallpaperValidationResult final {
 	bool ok = false;
 	bool isAnimatedOrVideo = false;
@@ -43,13 +63,11 @@ public:
 	static constexpr int kMaxStaticLoadWidth = 3840;
 	static constexpr int kMaxStaticLoadHeight = 2160;
 	static constexpr int kMaxAnimatedDimension = 4096;
-	static constexpr int kMaxRenderVideoWidth = 1920;
-	static constexpr int kMaxRenderVideoHeight = 1080;
+	static constexpr int kMaxRenderVideoWidth = 2560;
+	static constexpr int kMaxRenderVideoHeight = 1440;
 
 	static void ensureInitialized();
 
-	// Pre-validates file size, header dimensions, and frame-0 decodability
-	// BEFORE committing any wallpaper path to persistent settings.
 	[[nodiscard]] static WallpaperValidationResult validateCandidate(
 		const QString &path,
 		bool allowQuarantined = false);
@@ -58,15 +76,12 @@ public:
 	[[nodiscard]] static bool isQuarantinedPath(const QString &path);
 	static void clearQuarantine();
 
-	// Startup rollback notice (non-empty once if previous boot crashed during load).
 	[[nodiscard]] static QString takeStartupRollbackNotice();
 
-	// Whole-app wallpaper state & parameters.
 	[[nodiscard]] static bool enabled();
 	static bool setEnabled(bool value, QString *outError = nullptr);
 
 	[[nodiscard]] static QString path();
-	// Validates candidate before persisting. Returns false on rejection without mutating state.
 	static bool setPathValidated(
 		const QString &candidatePath,
 		bool alsoEnable,
@@ -74,24 +89,48 @@ public:
 		bool allowQuarantined = false);
 	static void clearWallpaper();
 
-	[[nodiscard]] static int dimPercent(); // 0..90
+	[[nodiscard]] static int dimPercent();
 	static void setDimPercent(int percent);
 
-	[[nodiscard]] static int blurRadius(); // 0..30
+	[[nodiscard]] static int blurRadius();
 	static void setBlurRadius(int radius);
 
-	// Fast lock-free readiness check for hot paintEvent paths.
+	[[nodiscard]] static WallpaperFitMode fitMode();
+	static void setFitMode(WallpaperFitMode mode);
+
+	[[nodiscard]] static WallpaperAspectPreset aspectPreset();
+	static void setAspectPreset(WallpaperAspectPreset preset);
+
+	[[nodiscard]] static WallpaperScope scope();
+	static void setScope(WallpaperScope value);
+
+	[[nodiscard]] static int zoomPercent(); // 50..200
+	static void setZoomPercent(int percent);
+
+	[[nodiscard]] static int offsetXPercent(); // -100..100
+	static void setOffsetXPercent(int percent);
+
+	[[nodiscard]] static int offsetYPercent(); // -100..100
+	static void setOffsetYPercent(int percent);
+
+	[[nodiscard]] static bool ambientMargins();
+	static void setAmbientMargins(bool value);
+
+	static void resetFraming();
+
 	[[nodiscard]] static bool hasActiveWallpaper() noexcept;
 	[[nodiscard]] static bool hasLoadedFrame();
+	[[nodiscard]] static QSize sourceResolution();
 	[[nodiscard]] static QImage currentSourceImage();
 	[[nodiscard]] static QPixmap acquireWindowPixmap(
 		const QSize &logicalWinSize,
 		qreal dpr);
+	[[nodiscard]] static QPixmap renderPreviewPixmap(
+		const QSize &logicalPreviewSize,
+		qreal dpr);
 
-	// Called by backup import / streamer mode hooks to reload state safely.
 	static void reloadFromStore();
 
-	// Per-chat wallpaper startup sentinel guard helpers.
 	static void armExternalWallpaperSentinel(const QString &path);
 	static void disarmExternalWallpaperSentinel();
 

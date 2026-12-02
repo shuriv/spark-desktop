@@ -21,7 +21,7 @@ qint64 FontCatalogEntry::totalBytes() const {
 
 const QVector<FontCatalogEntry> &FontCatalog::entries() {
 	static const QVector<FontCatalogEntry> kEntries = {
-		// ---- UI Fonts (6 Cyrillic-verified static TTF families) -----------
+		// UI Fonts (6 Cyrillic-verified static TTF families
 		{
 			QStringLiteral("sourcesans3"),
 			QStringLiteral("Source Sans 3"),
@@ -214,7 +214,7 @@ const QVector<FontCatalogEntry> &FontCatalog::entries() {
 				},
 			},
 		},
-		// ---- Monospace Fonts (5 Cyrillic-verified static TTF families) ----
+		// Monospace Fonts (5 Cyrillic-verified static TTF families
 		{
 			QStringLiteral("jetbrainsmono"),
 			QStringLiteral("JetBrains Mono"),

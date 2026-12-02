@@ -12,7 +12,7 @@ class ThemeStudio final {
 public:
 	static void ensureInitialized();
 
-	// ---- Per-element runtime palette color overrides (12 semantic roles) ---
+	// Per-element runtime palette color overrides (12 semantic roles
 	[[nodiscard]] static bool customColorsEnabled();
 	static void setCustomColorsEnabled(bool value);
 
@@ -22,11 +22,11 @@ public:
 	static void applyPaletteOverrides(bool notifyNow = false);
 	static void resetToSafeTheme();
 
-	// ---- Switchable composer geometry -------------------------------------
+	// Switchable composer geometry
 	[[nodiscard]] static ComposerStyle composerStyle();
 	static void setComposerStyle(ComposerStyle style);
 
-	// ---- Crash-safe Whole-App Image / GIF / Video Wallpaper ---------------
+	// Crash-safe Whole-App Image / GIF / Video Wallpaper
 	[[nodiscard]] static bool wallpaperEnabled();
 	static void setWallpaperEnabled(bool value);
 

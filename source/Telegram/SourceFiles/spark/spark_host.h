@@ -24,7 +24,7 @@ class HostAdapter {
 public:
 	virtual ~HostAdapter() = default;
 
-	// ---- Identity / navigation -------------------------------------------
+	// Identity / navigation
 	// The owning account of this adapter. Spark's AccountId is the tdesktop
 	// session user id, so every adapter answers for exactly one account.
 	[[nodiscard]] virtual AccountId activeAccountId() const = 0;
@@ -35,7 +35,7 @@ public:
 	virtual void showToast(const QString &text) = 0;
 	virtual void openMessage(PeerId peerId, MsgId msgId) = 0;
 
-	// ---- Module A: live item lookup, deletion marking, rehydration --------
+	// Module A: live item lookup, deletion marking, rehydration
 	[[nodiscard]] virtual std::optional<MessageSnapshot> liveSnapshot(
 		PeerId peerId,
 		MsgId msgId) const = 0;
@@ -56,7 +56,7 @@ public:
 		TopicRootId topicRootId,
 		int limit) const = 0;
 
-	// ---- Module B: ghost mode ---------------------------------------------
+	// Module B: ghost mode
 	[[nodiscard]] virtual MsgId serverReadInboxMaxId(
 		PeerId peerId,
 		TopicRootId topicRootId) const = 0;
@@ -80,7 +80,7 @@ public:
 	virtual void sendAccountUpdateStatus(bool offline) = 0;
 	virtual void setStoryViewed(PeerId peerId, StoryId maxStoryId) = 0;
 
-	// ---- Module D/E: AI streaming and UI ----------------------------------
+	// Module D/E: AI streaming and UI
 	virtual void pushTranslationToken(const QString &token) = 0;
 	virtual void finishTranslation() = 0;
 	virtual void setTranslationBarVisible(bool visible) = 0;
@@ -136,7 +136,6 @@ public:
 	void setStreamerOverlaysVisible(bool visible) override;
 };
 
-// ---------------------------------------------------------------------------
 // Host registry.
 //
 // Two distinct lookups exist on purpose:
@@ -159,7 +158,6 @@ public:
 // host() and host(AccountId) are guaranteed non-null, so no caller needs a
 // null check. Both may be called from any thread; the adapter itself decides
 // how to reach the GUI thread.
-// ---------------------------------------------------------------------------
 using HostResolver = HostAdapter *(*)(AccountId accountId);
 
 void installHostResolver(HostResolver resolver);

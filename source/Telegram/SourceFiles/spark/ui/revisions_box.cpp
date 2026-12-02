@@ -312,9 +312,7 @@ QString RenderUnifiedDiff(const QVector<DiffLine> &diff) {
 }
 
 #if defined(SPARK_DESKTOP_BUILD)
-// ---------------------------------------------------------------------------
 // Native Telegram Desktop BoxContent implementation.
-// ---------------------------------------------------------------------------
 
 RevisionsBox::~RevisionsBox() = default;
 
@@ -683,9 +681,7 @@ void RevisionsBox::prepare() {
 }
 
 #else
-// ---------------------------------------------------------------------------
 // Standalone Qt6 Widgets build.
-// ---------------------------------------------------------------------------
 
 RevisionsBox::~RevisionsBox() = default;
 

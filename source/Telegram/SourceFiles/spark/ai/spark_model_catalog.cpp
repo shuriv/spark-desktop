@@ -97,7 +97,7 @@ QString AiModelCatalogEntry::sizeLabel() const {
 
 const QVector<AiModelCatalogEntry> &ModelCatalog::curatedEntries() {
 	static const QVector<AiModelCatalogEntry> kEntries = {
-		// ---- Chat & Summaries (LLMs: 1 packaged + 10 on-demand) -----------
+		// Chat & Summaries (LLMs: 1 packaged + 10 on-demand
 		{
 			QStringLiteral("qwen25-0.5b"),
 			QStringLiteral("Qwen2.5-0.5B-Instruct (Default Packaged)"),
@@ -325,7 +325,7 @@ const QVector<AiModelCatalogEntry> &ModelCatalog::curatedEntries() {
 			},
 		},
 
-		// ---- Voice-to-Text (Whisper STT: 1 packaged + 4 on-demand) --------
+		// Voice-to-Text (Whisper STT: 1 packaged + 4 on-demand
 		{
 			QStringLiteral("whisper-base"),
 			QStringLiteral("Whisper Base Multilingual (Default Packaged)"),
@@ -427,7 +427,7 @@ const QVector<AiModelCatalogEntry> &ModelCatalog::curatedEntries() {
 			},
 		},
 
-		// ---- Smart Search (384-dim INT8 ONNX Embeddings + tokenizer.json) --
+		// Smart Search (384-dim INT8 ONNX Embeddings + tokenizer.json
 		{
 			QStringLiteral("minilm-l6-default"),
 			QStringLiteral("all-MiniLM-L6-v2 (384-dim Default Packaged)"),

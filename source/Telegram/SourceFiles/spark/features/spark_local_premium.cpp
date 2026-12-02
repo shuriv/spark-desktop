@@ -176,7 +176,7 @@ void ensureExtrasLoadedLocked(SettingsStore &s) {
 		s.store.value(QStringLiteral("LocalPrem.AppIconPreset"), 0).toInt(),
 		static_cast<int>(AppIconPreset::Default),
 		static_cast<int>(AppIconPreset::StealthGray));
-	// Migrate retired cringe icon presets (CyberNeon=2, GoldPrestige=3) to Default
+	// Migrate icon presets (CyberNeon=2, GoldPrestige=3) to Default
 	// while preserving Obsidian=4 and StealthGray=5 integer ordinals.
 	if (rawPreset == static_cast<int>(AppIconPreset::CyberNeon)
 		|| rawPreset == static_cast<int>(AppIconPreset::GoldPrestige)) {

@@ -3691,7 +3691,7 @@ void BuildSparkSettingsContent(
 			});
 		}
 
-		// ---- Spark 3.0 Power Suite ------------------------------------
+		// Power Suite
 		beginSection(
 			"Spark 3.0 Power Suite",
 			"Возможности Spark 3.0",

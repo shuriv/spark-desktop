@@ -1,5 +1,5 @@
-// Spark Desktop 3.0 - Storage X-Ray (#4), Local Live Dual-Language Mode (#5),
-// and Offline Chat Insights Dashboard (#9).
+// Spark Desktop 3.0 - Storage X-Ray , Local Live Dual-Language Mode
+// and Offline Chat Insights Dashboard .
 #pragma once
 
 #include "spark/spark_types.h"
@@ -19,10 +19,10 @@ class SessionController;
 
 namespace Spark::Ui {
 
-// #4 Storage X-Ray & Selective Cleanup
+// Storage X-Ray & Selective Cleanup
 void ShowStorageXrayBox(Window::SessionController *controller);
 
-// #5 Local Live Dual-Language Mode (Dedicated local-AI bilingual mode; never repurposes upstream cloud TranslateBar)
+// Local Live Dual-Language Mode (Dedicated local-AI bilingual mode; never repurposes upstream cloud TranslateBar
 [[nodiscard]] bool IsLiveDualLangEnabled(AccountId accountId, PeerId peerId);
 void SetLiveDualLangEnabled(AccountId accountId, PeerId peerId, bool enabled);
 void ToggleLiveDualLangForPeer(
@@ -39,7 +39,7 @@ void ShowLiveDualLangPanelBox(
 	Window::SessionController *controller,
 	PeerData *peer);
 
-// #9 Offline Chat Insights Dashboard + PNG Card Export
+// Offline Chat Insights Dashboard + PNG Card Export
 void ShowChatInsightsBox(
 	Window::SessionController *controller,
 	PeerData *peer = nullptr);

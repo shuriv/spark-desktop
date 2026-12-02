@@ -11,7 +11,8 @@ from spark_source_assets import asset_problems, is_source_asset
 
 ROOT = Path(__file__).resolve().parent.parent
 ALLOWED_ROOTS = {'source', 'scripts', 'patches', 'docs'}
-ALLOWED_FILES = {'.gitignore', '.gitattributes', 'AGENTS.md', 'SESSION_CHECKPOINT.md', 'README.md', 'LICENSE', 'upstream.lock.json'}
+ALLOWED_FILES = {'.gitignore', '.gitattributes', 'AGENTS.md', 'SESSION_CHECKPOINT.md', 'README.md', 'README.ru.md', 'LICENSE', 'upstream.lock.json'}
+DOC_IMAGE_SUFFIXES = {'.png', '.jpg', '.jpeg', '.webp'}
 FORBIDDEN_PARTS = {'.git', '.audit', '.buildenv', 'dist', 'tdata', 'private', 'target', '__pycache__', 'site-packages', '.venv'}
 FORBIDDEN_SUFFIXES = {'.exe', '.dll', '.obj', '.pdb', '.lib', '.bin', '.gguf', '.onnx', '.db', '.pyc', '.key', '.pem'}
 TOKEN = re.compile(rb'\b(?:ghp_|github_pat_|sk-)[A-Za-z0-9_\-]{20,}\b')
@@ -43,8 +44,15 @@ def check_path(name: str) -> list[str]:
 
 def check_content(data: bytes, secrets: list[bytes], name: str = '') -> list[str]:
     problems = []
+    is_doc_image = (
+        name.startswith('docs/assets/')
+        and PurePosixPath(name).suffix.lower() in DOC_IMAGE_SUFFIXES
+    )
     if is_source_asset(name):
         problems.extend(asset_problems(name, data))
+    elif is_doc_image:
+        if len(data) > 5 * 1024 * 1024:
+            problems.append('larger than source-only limit (5 MiB)')
     else:
         if len(data) > 5 * 1024 * 1024:
             problems.append('larger than source-only limit (5 MiB)')

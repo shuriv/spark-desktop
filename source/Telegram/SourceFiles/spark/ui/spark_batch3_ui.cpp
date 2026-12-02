@@ -1,4 +1,4 @@
-// Spark Desktop - Batch 3 Native UI: Radar, Drip Queue, Audio Mini-Player,
+// Spark Desktop - Native UI: Radar, Drip Queue, Audio Mini-Player
 // Voice/Round-Video File Injection, 2/3-Pane Window Tiling & Material Settings.
 #include "spark/ui/spark_batch3_ui.h"
 

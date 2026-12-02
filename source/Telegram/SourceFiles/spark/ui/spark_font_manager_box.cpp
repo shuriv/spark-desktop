@@ -35,6 +35,8 @@
 #include "styles/style_widgets.h"
 
 #include <QtGui/QFont>
+#include <QtGui/QFontDatabase>
+#include <QtGui/QFontInfo>
 #include <QtGui/QFontMetrics>
 #include <QtGui/QPainter>
 
@@ -47,6 +49,134 @@
 
 namespace Spark::Ui {
 namespace {
+
+[[nodiscard]] bool HasExplicitWeightInName(const QString &name) {
+	static const QStringList kTokens = {
+		QStringLiteral("thin"),
+		QStringLiteral("extralight"),
+		QStringLiteral("light"),
+		QStringLiteral("semilight"),
+		QStringLiteral("medium"),
+		QStringLiteral("semibold"),
+		QStringLiteral("demibold"),
+		QStringLiteral("bold"),
+		QStringLiteral("extrabold"),
+		QStringLiteral("black"),
+		QStringLiteral("heavy"),
+		QStringLiteral("condensed"),
+	};
+	const QString lower = name.toLower();
+	for (const auto &tok : kTokens) {
+		if (lower.contains(tok)) {
+			return true;
+		}
+	}
+	return false;
+}
+
+[[nodiscard]] QFont ResolvePreviewFont(
+		const QString &requested,
+		int pixelSize,
+		bool wantBold,
+		bool monospace) {
+	const QString trimmed = requested.trimmed();
+	if (trimmed.isEmpty()) {
+		QFont base = monospace
+			? QFontDatabase::systemFont(QFontDatabase::FixedFont)
+			: st::normalFont->f;
+		base.setPixelSize(pixelSize);
+		if (!monospace && wantBold) {
+			base.setWeight(QFont::DemiBold);
+		}
+		return base;
+	}
+
+	const auto allFamilies = QFontDatabase::families();
+	QString exactFamily;
+	for (const auto &fam : allFamilies) {
+		if (fam.compare(trimmed, Qt::CaseInsensitive) == 0) {
+			exactFamily = fam;
+			break;
+		}
+	}
+
+	QFont resolved;
+	bool matchedViaDb = false;
+
+	if (!exactFamily.isEmpty()) {
+		const auto styles = QFontDatabase::styles(exactFamily);
+		QString chosenStyle;
+		if (!styles.isEmpty()) {
+			if (wantBold && !HasExplicitWeightInName(exactFamily)) {
+				for (const auto &st : styles) {
+					if (st.contains(QStringLiteral("SemiBold"), Qt::CaseInsensitive)
+						|| st.contains(QStringLiteral("DemiBold"), Qt::CaseInsensitive)
+						|| st.compare(QStringLiteral("Bold"), Qt::CaseInsensitive) == 0) {
+						chosenStyle = st;
+						break;
+					}
+				}
+			}
+			if (chosenStyle.isEmpty()) {
+				for (const auto &st : styles) {
+					if (st.compare(QStringLiteral("Regular"), Qt::CaseInsensitive) == 0
+						|| st.compare(QStringLiteral("Normal"), Qt::CaseInsensitive) == 0) {
+						chosenStyle = st;
+						break;
+					}
+				}
+			}
+			if (chosenStyle.isEmpty()) {
+				chosenStyle = styles.front();
+			}
+		}
+		resolved = QFontDatabase::font(exactFamily, chosenStyle, 12);
+		matchedViaDb = true;
+	} else {
+		// Handle Windows DirectWrite sub-family names like "Bahnschrift SemiBold" or "Segoe UI Light".
+		QStringList parts = trimmed.split(QLatin1Char(' '), Qt::SkipEmptyParts);
+		for (int split = parts.size() - 1; split >= 1 && !matchedViaDb; --split) {
+			const QString candFamily = parts.mid(0, split).join(QLatin1Char(' '));
+			const QString candStyle = parts.mid(split).join(QLatin1Char(' '));
+			for (const auto &fam : allFamilies) {
+				if (fam.compare(candFamily, Qt::CaseInsensitive) == 0) {
+					const auto styles = QFontDatabase::styles(fam);
+					QString bestStyle;
+					const QString compactTarget = candStyle.simplified().remove(QLatin1Char(' '));
+					for (const auto &st : styles) {
+						QString compactSt = st.simplified().remove(QLatin1Char(' '));
+						if (compactSt.compare(compactTarget, Qt::CaseInsensitive) == 0
+							|| compactSt.contains(compactTarget, Qt::CaseInsensitive)) {
+							bestStyle = st;
+							break;
+						}
+					}
+					resolved = QFontDatabase::font(
+						fam,
+						bestStyle.isEmpty() ? candStyle : bestStyle,
+						12);
+					matchedViaDb = true;
+					break;
+				}
+			}
+		}
+	}
+
+	if (!matchedViaDb) {
+		resolved = QFont(trimmed);
+		if (wantBold && !HasExplicitWeightInName(trimmed)) {
+			resolved.setWeight(QFont::DemiBold);
+		}
+	}
+
+	resolved.setStyleStrategy(QFont::StyleStrategy(
+		QFont::PreferMatch | QFont::PreferAntialias));
+	if (monospace) {
+		resolved.setStyleHint(QFont::Monospace);
+	}
+	resolved.setPixelSize(pixelSize);
+	return resolved;
+}
 
 void ShowFontBox(
 		Window::SessionController *controller,
@@ -69,13 +199,29 @@ class FontLivePreviewWidget final : public ::Ui::RpWidget {
 public:
 	explicit FontLivePreviewWidget(QWidget *parent)
 	: ::Ui::RpWidget(parent) {
-		setMinimumHeight(style::ConvertScale(132));
-		resize(width(), style::ConvertScale(132));
+		setMinimumHeight(style::ConvertScale(156));
+		resize(width(), style::ConvertScale(156));
 	}
 
-	void setPreviewFonts(const QString &uiFamily, const QString &monoFamily) {
-		_uiFamily = uiFamily;
-		_monoFamily = monoFamily;
+	void setActiveFonts(const QString &uiFamily, const QString &monoFamily) {
+		_activeUiFamily = uiFamily;
+		_activeMonoFamily = monoFamily;
+		update();
+	}
+
+	void setHoverPreview(const QString &family, FontRoleKind role) {
+		_hoverFamily = family;
+		_hoverRole = role;
+		_hoverActive = true;
+		update();
+	}
+
+	void clearHoverPreview() {
+		if (!_hoverActive) {
+			return;
+		}
+		_hoverActive = false;
+		_hoverFamily.clear();
 		update();
 	}
 
@@ -86,37 +232,60 @@ protected:
 
 		const auto r = rect().adjusted(
 			style::ConvertScale(16),
-			style::ConvertScale(4),
+			style::ConvertScale(6),
 			-style::ConvertScale(16),
-			-style::ConvertScale(4));
+			-style::ConvertScale(6));
 		p.setPen(QPen(st::shadowFg->c, 1.0));
 		p.setBrush(st::windowBgOver->c);
 		p.drawRoundedRect(r, style::ConvertScale(10), style::ConvertScale(10));
 
+		const QString shownUi = (_hoverActive && _hoverRole == FontRoleKind::Ui)
+			? _hoverFamily
+			: _activeUiFamily;
+		const QString shownMono = (_hoverActive && _hoverRole == FontRoleKind::Monospace)
+			? _hoverFamily
+			: _activeMonoFamily;
+
 		const int padX = style::ConvertScale(14);
-		int y = r.top() + style::ConvertScale(12);
+		int y = r.top() + style::ConvertScale(11);
 		const int innerW = std::max(40, r.width() - padX * 2);
 
-		QFont uiHead = _uiFamily.isEmpty() ? font() : QFont(_uiFamily);
-		uiHead.setPointSizeF(11.0);
-		uiHead.setWeight(QFont::DemiBold);
+		QFont uiHead = ResolvePreviewFont(shownUi, style::ConvertScale(15), true, false);
+		const QString resolvedUiName = QFontInfo(uiHead).family();
+		const QString uiDisplayName = shownUi.isEmpty()
+			? Spark::Tr("System (%1)", "По умолчанию (%1)", "Standard (%1)").arg(resolvedUiName)
+			: shownUi;
+
+		// Status badge on top-right ("Preview" while hovering, "Active" otherwise)
+		const QString badgeTxt = _hoverActive
+			? Spark::Tr("Preview", "Предпросмотр", "Vorschau")
+			: Spark::Tr("Active", "Активен", "Aktiv");
+		QFont badgeFont = st::normalFont->f;
+		badgeFont.setPixelSize(style::ConvertScale(10));
+		const int badgeW = QFontMetrics(badgeFont).horizontalAdvance(badgeTxt) + style::ConvertScale(14);
+		const QRect badgeRect(
+			r.right() - padX - badgeW,
+			y + style::ConvertScale(1),
+			badgeW,
+			style::ConvertScale(18));
+		p.setPen(Qt::NoPen);
+		p.setBrush(_hoverActive ? st::windowBgActive->c : QColor(255, 255, 255, 22));
+		p.drawRoundedRect(badgeRect, style::ConvertScale(9), style::ConvertScale(9));
+		p.setFont(badgeFont);
+		p.setPen(_hoverActive ? QColor(255, 255, 255) : st::windowSubTextFg->c);
+		p.drawText(badgeRect, Qt::AlignCenter, badgeTxt);
+
+		const int titleW = std::max(40, innerW - badgeW - style::ConvertScale(8));
 		p.setFont(uiHead);
 		p.setPen(st::windowFg->c);
-		const QString uiTitle = Spark::Tr(
-			"UI: %1",
-			"Интерфейс: %1",
-			"UI: %1")
-			.arg(_uiFamily.isEmpty()
-				? Spark::Tr("System Default", "Системный", "Systemstandard")
-				: _uiFamily);
+		const QString uiTitle = Spark::Tr("UI: %1", "Интерфейс: %1", "UI: %1").arg(uiDisplayName);
 		p.drawText(
-			QRect(r.left() + padX, y, innerW, style::ConvertScale(22)),
+			QRect(r.left() + padX, y, titleW, style::ConvertScale(22)),
 			Qt::AlignLeft | Qt::AlignVCenter,
-			QFontMetrics(uiHead).elidedText(uiTitle, Qt::ElideRight, innerW));
-		y += style::ConvertScale(24);
+			QFontMetrics(uiHead).elidedText(uiTitle, Qt::ElideRight, titleW));
+		y += style::ConvertScale(25);
 
-		QFont uiBody = _uiFamily.isEmpty() ? font() : QFont(_uiFamily);
-		uiBody.setPointSizeF(9.5);
+		QFont uiBody = ResolvePreviewFont(shownUi, style::ConvertScale(13), false, false);
 		p.setFont(uiBody);
 		p.setPen(st::windowSubTextFg->c);
 		const QString sampleUi = QStringLiteral(
@@ -127,25 +296,37 @@ protected:
 			QFontMetrics(uiBody).elidedText(sampleUi, Qt::ElideRight, innerW));
 		y += style::ConvertScale(28);
 
-		// Code block card preview
+		// Monospace code block preview with visible font label
 		const QRect codeRect(
 			r.left() + padX,
 			y,
 			innerW,
-			std::max(style::ConvertScale(40), r.bottom() - y - style::ConvertScale(10)));
+			std::max(style::ConvertScale(54), r.bottom() - y - style::ConvertScale(10)));
 		p.setPen(Qt::NoPen);
 		p.setBrush(st::windowBg->c);
-		p.drawRoundedRect(codeRect, style::ConvertScale(6), style::ConvertScale(6));
+		p.drawRoundedRect(codeRect, style::ConvertScale(8), style::ConvertScale(8));
 
-		QFont mono = _monoFamily.isEmpty() ? QFont(QStringLiteral("Consolas")) : QFont(_monoFamily);
-		mono.setStyleHint(QFont::Monospace);
-		mono.setPointSizeF(9.0);
+		QFont mono = ResolvePreviewFont(shownMono, style::ConvertScale(12), false, true);
+		const QString resolvedMonoName = QFontInfo(mono).family();
+		const QString monoDisplayName = shownMono.isEmpty()
+			? Spark::Tr("Default (%1)", "По умолчанию (%1)", "Standard (%1)").arg(resolvedMonoName)
+			: shownMono;
+
+		QFont monoLabelFont = st::normalFont->f;
+		monoLabelFont.setPixelSize(style::ConvertScale(10));
+		p.setFont(monoLabelFont);
+		p.setPen(st::windowSubTextFg->c);
+		p.drawText(
+			QRect(codeRect.left() + style::ConvertScale(10), codeRect.top() + style::ConvertScale(5), codeRect.width() - style::ConvertScale(20), style::ConvertScale(16)),
+			Qt::AlignLeft | Qt::AlignVCenter,
+			Spark::Tr("Code: %1", "Код: %1", "Code: %1").arg(monoDisplayName));
+
 		p.setFont(mono);
 		p.setPen(st::windowFg->c);
 		const QString monoCaption = QStringLiteral(
 			"const auto ok = (x != 0); // Привет, мир!");
 		p.drawText(
-			codeRect.adjusted(style::ConvertScale(10), 0, -style::ConvertScale(10), 0),
+			QRect(codeRect.left() + style::ConvertScale(10), codeRect.top() + style::ConvertScale(24), codeRect.width() - style::ConvertScale(20), codeRect.height() - style::ConvertScale(28)),
 			Qt::AlignLeft | Qt::AlignVCenter,
 			QFontMetrics(mono).elidedText(
 				monoCaption,
@@ -154,8 +335,11 @@ protected:
 	}
 
 private:
-	QString _uiFamily;
-	QString _monoFamily;
+	QString _activeUiFamily;
+	QString _activeMonoFamily;
+	QString _hoverFamily;
+	FontRoleKind _hoverRole = FontRoleKind::Ui;
+	bool _hoverActive = false;
 };
 
 } // namespace
@@ -185,10 +369,10 @@ void ShowFontManagerBox(
 		const auto state = box->lifetime().make_state<State>();
 		const auto layout = box->verticalLayout();
 
-		// Isolated live preview card
-		state->previewWidget = layout->add(
-			object_ptr<FontLivePreviewWidget>(layout));
-		state->previewWidget->setPreviewFonts(state->previewUi, state->previewMono);
+		// Pinned live preview card stays visible while scrolling through fonts
+		state->previewWidget = box->setPinnedToTopContent(
+			object_ptr<FontLivePreviewWidget>(box));
+		state->previewWidget->setActiveFonts(state->previewUi, state->previewMono);
 
 		// Restart-required banner (visible only after UI/Mono font changed)
 		auto restartInner = object_ptr<::Ui::VerticalLayout>(layout);
@@ -319,7 +503,8 @@ void ShowFontManagerBox(
 				state->previewMono = family;
 			}
 			if (state->previewWidget) {
-				state->previewWidget->setPreviewFonts(state->previewUi, state->previewMono);
+				state->previewWidget->clearHoverPreview();
+				state->previewWidget->setActiveFonts(state->previewUi, state->previewMono);
 			}
 			if (state->restartBannerWrap) {
 				state->restartBannerWrap->toggle(
@@ -426,6 +611,19 @@ void ShowFontManagerBox(
 					st::boxRowPadding);
 				sub->setTextColorOverride(st::windowSubTextFg->c);
 
+				btn->events() | rpl::on_next([state, entry, installed](not_null<QEvent*> ev) {
+					if (!state->previewWidget || !installed) {
+						return;
+					}
+					if (ev->type() == QEvent::Enter) {
+						[[maybe_unused]] const auto reg = FontManager::registerFontDirectory(
+							FontCatalog::installDirFor(entry));
+						state->previewWidget->setHoverPreview(entry.qtFamilyName, entry.role);
+					} else if (ev->type() == QEvent::Leave) {
+						state->previewWidget->clearHoverPreview();
+					}
+				}, btn->lifetime());
+
 				btn->setClickedCallback([boxWeak, state, entry, installed, activeTransfer, transferId, applyFamily, rebuildLists] {
 					if (activeTransfer) {
 						AssetInstaller::instance().cancel(transferId);
@@ -504,6 +702,33 @@ void ShowFontManagerBox(
 						? Spark::Tr("Active ✓", "Активен ✓", "Aktiv ✓")
 						: Spark::Tr("Use", "Выбрать", "Nutzen")),
 					st::settingsButtonNoIcon);
+				// Render a live specimen ("Aa Бб") directly in this row's own typeface
+				const bool rowIsMono = (state->activeRole == FontRoleKind::Monospace);
+				const auto sample = ::Ui::CreateChild<::Ui::RpWidget>(btn.get());
+				sample->setAttribute(Qt::WA_TransparentForMouseEvents);
+				sample->resize(style::ConvertScale(64), style::ConvertScale(26));
+				btn->sizeValue() | rpl::on_next([sample](QSize sz) {
+					sample->move(
+						std::max(0, sz.width() - style::ConvertScale(148)),
+						(sz.height() - sample->height()) / 2);
+				}, sample->lifetime());
+				sample->paintRequest() | rpl::on_next([sample, fam, rowIsMono](QRect) {
+					QPainter p(sample);
+					PainterHighQualityEnabler hq(p);
+					p.setFont(ResolvePreviewFont(fam, style::ConvertScale(13), false, rowIsMono));
+					p.setPen(st::windowSubTextFg->c);
+					p.drawText(sample->rect(), Qt::AlignRight | Qt::AlignVCenter, QStringLiteral("Aa Бб"));
+				}, sample->lifetime());
+				btn->events() | rpl::on_next([state, fam](not_null<QEvent*> ev) {
+					if (!state->previewWidget) {
+						return;
+					}
+					if (ev->type() == QEvent::Enter) {
+						state->previewWidget->setHoverPreview(fam, state->activeRole);
+					} else if (ev->type() == QEvent::Leave) {
+						state->previewWidget->clearHoverPreview();
+					}
+				}, btn->lifetime());
 				btn->setClickedCallback([state, fam, applyFamily, rebuildLists] {
 					applyFamily(fam, state->activeRole);
 					(*rebuildLists)();
@@ -575,7 +800,8 @@ void ShowFontManagerBox(
 			state->previewUi = QString();
 			state->previewMono = QString();
 			if (state->previewWidget) {
-				state->previewWidget->setPreviewFonts(QString(), QString());
+				state->previewWidget->clearHoverPreview();
+				state->previewWidget->setActiveFonts(QString(), QString());
 			}
 			if (state->restartBannerWrap) {
 				state->restartBannerWrap->toggle(

@@ -1,4 +1,4 @@
-// Spark Desktop - Batch 3 Media, Mention/Keyword Radar, Local Favorites & Tuning.
+// Spark Desktop - Media, Mention/Keyword Radar, Local Favorites & Tuning.
 // Pure QtCore + SQLite + SparkSettings (no tdesktop GUI headers).
 #pragma once
 
@@ -65,21 +65,21 @@ public:
 	static void ensureLoaded();
 	static void reloadFromDatabase();
 
-	// ---- #9 Appearance Material & Custom Monospace Font -------------------
+	// 9 Appearance Material & Custom Monospace Font
 	[[nodiscard]] static WindowBackdropMaterial windowBackdropMaterial();
 	static void setWindowBackdropMaterial(WindowBackdropMaterial value);
 
 	[[nodiscard]] static QString customMonoFontFamily();
 	static void setCustomMonoFontFamily(const QString &family);
 
-	// ---- #43 Parallel Chunk Download Concurrency --------------------------
+	// 43 Parallel Chunk Download Concurrency
 	[[nodiscard]] static DownloadSpeedPreset downloadSpeedPreset();
 	static void setDownloadSpeedPreset(DownloadSpeedPreset value);
 	[[nodiscard]] static int maxDownloadSessions();
 	[[nodiscard]] static int startDownloadSessions();
 	[[nodiscard]] static int startWaitedParts();
 
-	// ---- #30 Extra Local Favorite Stickers & GIFs -------------------------
+	// 30 Extra Local Favorite Stickers & GIFs
 	[[nodiscard]] static bool isLocalFavorite(
 		AccountId accountId,
 		LocalFavoriteKind kind,
@@ -98,7 +98,7 @@ public:
 		LocalFavoriteKind kind);
 	[[nodiscard]] static rpl::producer<> localFavoritesChanged();
 
-	// ---- #34 Mention & Keyword Radar Unified Feed -------------------------
+	// 34 Mention & Keyword Radar Unified Feed
 	[[nodiscard]] static bool radarEnabled();
 	static void setRadarEnabled(bool value);
 

@@ -43,9 +43,7 @@ constexpr const char *kSparkSdkVersion = "1.5.0";
 constexpr const char *kSkippedHookWarning =
 	"Skipped Android JVM UI hook on Desktop";
 
-// ---------------------------------------------------------------------------
 // base_plugin: exteraGram Plugin Class API (SDK 1.5.0).
-// ---------------------------------------------------------------------------
 constexpr char kBasePluginSource[] = R"PY(
 """Native Spark Desktop implementation of the exteraGram base_plugin API.
 
@@ -418,9 +416,7 @@ class BasePlugin:
 		return (int(final_strategy), cur, bool(cancel))
 )PY";
 
-// ---------------------------------------------------------------------------
 // client_utils: account helpers, logging, versions, file helpers, queues.
-// ---------------------------------------------------------------------------
 constexpr char kClientUtilsSource[] = R"PY(
 """Native Spark Desktop client_utils implementation."""
 import os as _os
@@ -593,9 +589,7 @@ def send_request(request, callback=None, **kwargs):
 	return 0
 )PY";
 
-// ---------------------------------------------------------------------------
 // hook_utils: no-op Android JVM UI hooks; non-UI hooks still register.
-// ---------------------------------------------------------------------------
 constexpr char kHookUtilsSource[] = R"PY(
 """Desktop shim for exteraGram hook_utils."""
 WARNING = "Skipped Android JVM UI hook on Desktop"
@@ -736,9 +730,7 @@ def get_shim_log():
 	return list(_shim_log)
 )PY";
 
-// ---------------------------------------------------------------------------
 // java / java.jclass synthetic package shim (Profile B imports).
-// ---------------------------------------------------------------------------
 constexpr char kJavaShimSource[] = R"PY(
 """Synthetic java / java.jclass package for Android-oriented plugins.
 
@@ -1004,10 +996,8 @@ void addNativeHelpers(py::module_ &m) {
 
 } // namespace
 
-// ---------------------------------------------------------------------------
 // Embedded modules. Registered in Python's inittab before Py_Initialize by the
 // PYBIND11_EMBEDDED_MODULE static initializers (these run before main()).
-// ---------------------------------------------------------------------------
 PYBIND11_EMBEDDED_MODULE(base_plugin, m) {
 	m.doc() = "Spark Desktop native base_plugin (exteraGram SDK 1.4.3.10)";
 	addNativeHelpers(m);

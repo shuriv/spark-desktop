@@ -1,7 +1,7 @@
 // Spark Desktop - Wave 2 Media Studio:
-// #12 Real FFmpeg Voice & Round Video Circle Studio
-// #13 Windows WASAPI Loopback PC Audio -> Voice Note
-// #14 Voice Trim Silence & Pitch Shift
+// Real FFmpeg Voice & Round Video Circle Studio
+// Windows WASAPI Loopback PC Audio -> Voice Note
+// Voice Trim Silence & Pitch Shift
 #include "spark/media/spark_media_studio.h"
 
 #include "ffmpeg/ffmpeg_bytes_io_wrap.h"
@@ -3034,7 +3034,7 @@ void ShowMediaCircleVoiceStudioBox(
 		audioWrap->toggle(true, anim::type::instant);
 		videoWrap->toggle(false, anim::type::instant);
 
-		// --- Audio Voice Note Panel ---
+		// Audio Voice Note Panel
 		const auto audioPanel = audioWrap->entity();
 		::Ui::AddSkip(audioPanel);
 		::Ui::AddSubsectionTitle(
@@ -3179,7 +3179,7 @@ void ShowMediaCircleVoiceStudioBox(
 					"Tonhöhe: %1%2 HT").arg(sign).arg(semi);
 			});
 
-		// --- Video Round Circle Panel ---
+		// Video Round Circle Panel
 		const auto videoPanel = videoWrap->entity();
 		::Ui::AddSkip(videoPanel);
 		::Ui::AddSubsectionTitle(

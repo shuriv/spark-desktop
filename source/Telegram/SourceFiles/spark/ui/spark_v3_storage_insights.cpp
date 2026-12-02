@@ -1,5 +1,5 @@
-// Spark Desktop 3.0 - Storage X-Ray (#4), Local Live Dual-Language Mode (#5),
-// and Offline Chat Insights Dashboard (#9).
+// Spark Desktop 3.0 - Storage X-Ray , Local Live Dual-Language Mode
+// and Offline Chat Insights Dashboard .
 #include "spark/ui/spark_v3_storage_insights.h"
 
 #if defined(SPARK_DESKTOP_BUILD)
@@ -109,9 +109,7 @@ namespace {
 	return total;
 }
 
-// ---------------------------------------------------------------------------
-// #4 Storage X-Ray data structures & bar widget
-// ---------------------------------------------------------------------------
+// Storage X-Ray data structures & bar widget
 struct PeerStorageStats {
 	::PeerId tdPeerId = 0;
 	QString title;
@@ -186,9 +184,7 @@ private:
 	qint64 _files = 0;
 };
 
-// ---------------------------------------------------------------------------
-// #5 Local Live Dual-Language Mode state & cache
-// ---------------------------------------------------------------------------
+// Local Live Dual-Language Mode state & cache
 struct DualLangStore {
 	std::mutex mutex;
 	QHash<QString, QString> translationCache; // "acct:peer:msg:lang" -> translated
@@ -204,9 +200,7 @@ DualLangStore &DualLang() {
 	return QStringLiteral("Spark/LiveDualLang/%1_%2").arg(acctId).arg(peerId);
 }
 
-// ---------------------------------------------------------------------------
-// #9 Offline Chat Insights data structures & custom chart renderer
-// ---------------------------------------------------------------------------
+// Offline Chat Insights data structures & custom chart renderer
 struct ChatInsightsData {
 	QString peerTitle;
 	int totalMessages = 0;
@@ -545,9 +539,7 @@ private:
 
 } // namespace
 
-// ---------------------------------------------------------------------------
-// #4 Storage X-Ray & Selective Cleanup
-// ---------------------------------------------------------------------------
+// Storage X-Ray & Selective Cleanup
 void ShowStorageXrayBox(Window::SessionController *controller) {
 	if (!controller || SparkSettings::streamerMode()) {
 		return;
@@ -802,9 +794,7 @@ void ShowStorageXrayBox(Window::SessionController *controller) {
 	controller->show(std::move(box), ::Ui::LayerOption::KeepOther);
 }
 
-// ---------------------------------------------------------------------------
-// #5 Local Live Dual-Language Mode
-// ---------------------------------------------------------------------------
+// Local Live Dual-Language Mode
 bool IsLiveDualLangEnabled(AccountId accountId, PeerId peerId) {
 	if (accountId == 0 || peerId == 0) {
 		return false;
@@ -1014,9 +1004,7 @@ void ShowLiveDualLangPanelBox(
 	controller->show(std::move(box), ::Ui::LayerOption::KeepOther);
 }
 
-// ---------------------------------------------------------------------------
-// #9 Offline Chat Insights Dashboard
-// ---------------------------------------------------------------------------
+// Offline Chat Insights Dashboard
 void ShowChatInsightsBox(
 		Window::SessionController *controller,
 		PeerData *peer) {

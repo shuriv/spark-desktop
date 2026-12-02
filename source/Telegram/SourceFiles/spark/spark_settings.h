@@ -17,7 +17,7 @@ namespace Spark {
 
 class SparkSettings final {
 public:
-	// ---- Module A: anti-delete -------------------------------------------
+	// Module A: anti-delete
 	[[nodiscard]] static bool saveSelfDeleted();
 	static void setSaveSelfDeleted(bool value);
 
@@ -30,7 +30,7 @@ public:
 	[[nodiscard]] static qreal deletedBubbleOpacity();
 	static void setDeletedBubbleOpacity(qreal value);
 
-	// ---- Module B: ghost mode --------------------------------------------
+	// Module B: ghost mode
 	[[nodiscard]] static GhostSubModes ghostSubModes();
 	static void setGhostSubModes(GhostSubModes value);
 	[[nodiscard]] static bool ghostEnabled(GhostSubMode mode);
@@ -48,7 +48,7 @@ public:
 	[[nodiscard]] static bool sendReadOnOutgoing();
 	static void setSendReadOnOutgoing(bool value);
 
-	// ---- Module C: embedded Python / plugins ------------------------------
+	// Module C: embedded Python / plugins
 	[[nodiscard]] static QString pythonHome();
 	static void setPythonHome(const QString &value);
 	[[nodiscard]] static QString pluginsDir();
@@ -58,7 +58,7 @@ public:
 	[[nodiscard]] static bool pluginsEnabled();
 	static void setPluginsEnabled(bool value);
 
-	// ---- Module D: local AI ----------------------------------------------
+	// Module D: local AI
 	[[nodiscard]] static QString llmModelPath();
 	static void setLlmModelPath(const QString &value);
 	[[nodiscard]] static QString defaultLlmModelPath();
@@ -87,7 +87,7 @@ public:
 	[[nodiscard]] static bool voiceTranscriptionEnabled();
 	static void setVoiceTranscriptionEnabled(bool value);
 
-	// ---- Module E: privacy, UI & customization ---------------------------
+	// Module E: privacy, UI & customization
 	[[nodiscard]] static bool sanitizeUrls();
 	static void setSanitizeUrls(bool value);
 	[[nodiscard]] static bool stripZeroWidthWatermarks();
@@ -120,7 +120,7 @@ public:
 	[[nodiscard]] static bool showProfilePeerIdAndDc();
 	static void setShowProfilePeerIdAndDc(bool value);
 
-	// ---- Storage ----------------------------------------------------------
+	// Storage
 	[[nodiscard]] static QString appDataDir();
 	[[nodiscard]] static QString databasePath();
 	static void setDatabasePath(const QString &value);

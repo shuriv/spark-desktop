@@ -1,6 +1,6 @@
-// Spark Desktop 3.0 - Anti-Delete & TTL Media Vault (#1),
-// Multi-Chat Quote Cart (#2), Floating Scratchpad (#3),
-// and Screen Region OCR & Translator (#6).
+// Spark Desktop 3.0 - Anti-Delete & TTL Media Vault
+// Multi-Chat Quote Cart , Floating Scratchpad
+// and Screen Region OCR & Translator .
 #include "spark/ui/spark_v3_vault_cart.h"
 
 #if defined(SPARK_DESKTOP_BUILD)
@@ -222,9 +222,7 @@ struct VaultRow {
 	return rows;
 }
 
-// ---------------------------------------------------------------------------
-// #2 Multi-Chat Quote Cart State
-// ---------------------------------------------------------------------------
+// Multi-Chat Quote Cart State
 struct QuoteCartItem {
 	AccountId accountId = 0;
 	PeerId peerId = 0;
@@ -273,9 +271,7 @@ QuoteCartStore &CartStore() {
 	return out.join(QStringLiteral("\n\n"));
 }
 
-// ---------------------------------------------------------------------------
-// #3 Floating Always-on-Top Scratchpad Widget (RpWidget, NOT QDialog)
-// ---------------------------------------------------------------------------
+// Floating Always-on-Top Scratchpad Widget (RpWidget, NOT QDialog
 [[nodiscard]] QString LoadScratchpadText() {
 	if (StorageQueue::instance().isMounted()) {
 		const auto bytes = Storage::archiveMeta(QStringLiteral("spark_scratchpad_v1"));
@@ -558,9 +554,7 @@ private:
 
 QPointer<FloatingScratchpadWidget> gScratchpad;
 
-// ---------------------------------------------------------------------------
-// #6 Screen Region OCR Selector Overlay (RpWidget, NOT QDialog)
-// ---------------------------------------------------------------------------
+// Screen Region OCR Selector Overlay (RpWidget, NOT QDialog
 class ScreenRegionOcrOverlay final : public ::Ui::RpWidget {
 public:
 	ScreenRegionOcrOverlay(
@@ -689,9 +683,7 @@ private:
 
 } // namespace
 
-// ---------------------------------------------------------------------------
-// #1 Anti-Delete & TTL Media Vault Gallery
-// ---------------------------------------------------------------------------
+// Anti-Delete & TTL Media Vault Gallery
 void ShowAntiDeleteVaultBox(
 		Window::SessionController *controller,
 		PeerData *filterPeer) {
@@ -984,9 +976,7 @@ void ShowAntiDeleteVaultBox(
 	controller->show(std::move(box), ::Ui::LayerOption::KeepOther);
 }
 
-// ---------------------------------------------------------------------------
-// #2 Multi-Chat Quote Cart
-// ---------------------------------------------------------------------------
+// Multi-Chat Quote Cart
 void AddMessageToQuoteCart(
 		Window::SessionController *controller,
 		HistoryItem *item) {
@@ -1229,9 +1219,7 @@ void ShowQuoteCartBox(Window::SessionController *controller) {
 	controller->show(std::move(box), ::Ui::LayerOption::KeepOther);
 }
 
-// ---------------------------------------------------------------------------
-// #3 Floating Always-on-Top Scratchpad
-// ---------------------------------------------------------------------------
+// Floating Always-on-Top Scratchpad
 void ToggleFloatingScratchpad(Window::SessionController *controller) {
 	if (SparkSettings::streamerMode()) {
 		if (gScratchpad) {
@@ -1260,9 +1248,7 @@ void ToggleFloatingScratchpad(Window::SessionController *controller) {
 	}
 }
 
-// ---------------------------------------------------------------------------
-// #6 Screen Region OCR & Translator
-// ---------------------------------------------------------------------------
+// Screen Region OCR & Translator
 void StartScreenRegionOcr(Window::SessionController *controller) {
 	if (SparkSettings::streamerMode()) {
 		return;

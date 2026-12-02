@@ -1,5 +1,5 @@
-// Spark Desktop - Wave 2: Multi-Account Unread Inbox (#28), Cross-Account Send (#29),
-// Code Block Diff (#32), Developer Selection Inspector (#33), and Unified Context Menu.
+// Spark Desktop - Wave 2: Multi-Account Unread Inbox , Cross-Account Send
+// Code Block Diff , Developer Selection Inspector , and Unified Context Menu.
 #include "spark/ui/spark_nextgen_ui.h"
 
 #if defined(SPARK_DESKTOP_BUILD)

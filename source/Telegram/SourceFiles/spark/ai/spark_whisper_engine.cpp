@@ -726,11 +726,9 @@ QVector<float> WhisperEngine::decodeToPcm16kMono(const QString &path,
 } // namespace Spark
 
 #if defined(SPARK_AI_MODULE_TU)
-// ---------------------------------------------------------------------------
 // Hidden SHARED-module C ABI (only these symbols carry default visibility).
 // Only the module TU compiles this block; the application TU declares
 // (dllimport) and calls these functions instead of linking a second ggml tree.
-// ---------------------------------------------------------------------------
 extern "C" {
 
 SPARK_AI_EXPORT int spark_ai_whisper_transcribe_file(

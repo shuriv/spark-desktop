@@ -119,7 +119,7 @@ public:
 	// capturing stdout/stderr and reporting failures through the console log.
 	[[nodiscard]] bool installRequirements(const PluginMeta &meta);
 
-	// ---- GIL-held dispatch helpers ---------------------------------------
+	// GIL-held dispatch helpers
 	// dispatchHook() is the generic named-hook dispatcher; the five typed
 	// helpers below are thin wrappers used by the MTProto patch seam. Every
 	// one acquires the GIL and respects HookStrategy/HookResult. They return
@@ -137,7 +137,7 @@ public:
 	[[nodiscard]] pybind11::object onUpdatesHook(pybind11::object updates);
 	[[nodiscard]] pybind11::object sendMessageHook(pybind11::object params);
 
-	// ---- Thread-safe concrete entry points --------------------------------
+	// Thread-safe concrete entry points
 	// tlName + fields are C++-native (no live Python object crosses the GIL
 	// boundary). Work is posted to _pythonQueue and the caller blocks only on
 	// the returned std::future, so the GIL is never held on the GUI thread.
@@ -232,9 +232,7 @@ private:
 	std::atomic<bool> _running{ false };
 };
 
-// ---------------------------------------------------------------------------
 // Template definitions (must live in the header).
-// ---------------------------------------------------------------------------
 
 template <typename F>
 auto PythonEngine::onPythonThread(F &&fn) const -> decltype(fn()) {

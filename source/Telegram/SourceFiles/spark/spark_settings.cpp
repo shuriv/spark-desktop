@@ -160,7 +160,7 @@ QString SparkSettings::mediaVaultDir() {
 	return path;
 }
 
-// ---- Module A -------------------------------------------------------------
+// Module A
 
 bool SparkSettings::saveSelfDeleted() {
 	return Read<bool>(QStringLiteral("saveSelfDeleted"), true);
@@ -197,7 +197,7 @@ void SparkSettings::setDeletedBubbleOpacity(qreal value) {
 		qBound(qreal(0.1), value, qreal(1.0)));
 }
 
-// ---- Module B -------------------------------------------------------------
+// Module B
 
 GhostSubModes SparkSettings::ghostSubModes() {
 	return static_cast<GhostSubModes>(Read<unsigned long long>(
@@ -278,7 +278,7 @@ void SparkSettings::setSendReadOnOutgoing(bool value) {
 	Write<bool>(QStringLiteral("sendReadOnOutgoing"), value);
 }
 
-// ---- Module C -------------------------------------------------------------
+// Module C
 
 QString SparkSettings::pythonHome() {
 	const auto configured = ReadString(QStringLiteral("pythonHome"), QString());
@@ -326,7 +326,7 @@ void SparkSettings::setPluginsEnabled(bool value) {
 	Write<bool>(QStringLiteral("pluginsEnabled"), value);
 }
 
-// ---- Module D -------------------------------------------------------------
+// Module D
 
 QString SparkSettings::llmModelPath() {
 	return ReadModelPath(
@@ -448,7 +448,7 @@ void SparkSettings::setVoiceTranscriptionEnabled(bool value) {
 	Write<bool>(QStringLiteral("voiceTranscriptionEnabled"), value);
 }
 
-// ---- Module E -------------------------------------------------------------
+// Module E
 
 bool SparkSettings::sanitizeUrls() {
 	return Read<bool>(QStringLiteral("sanitizeUrls"), true);

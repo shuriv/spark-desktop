@@ -37,9 +37,7 @@ struct sqlite3;
 
 namespace Spark {
 
-// ---------------------------------------------------------------------------
 // L1: bounded, partitioned, memory-only ring buffer / LRU cache.
-// ---------------------------------------------------------------------------
 class MemorySnapshotCache final {
 public:
 	struct Limits {
@@ -108,9 +106,7 @@ private:
 	std::size_t _evictions = 0;
 };
 
-// ---------------------------------------------------------------------------
 // SQLite connection owner. Exactly one writer thread; all access serialized.
-// ---------------------------------------------------------------------------
 class Database final {
 public:
 	static Database &instance();
@@ -170,9 +166,7 @@ private:
 	std::atomic<bool> _open{ false };
 };
 
-// ---------------------------------------------------------------------------
 // Coalescing batch writer.
-// ---------------------------------------------------------------------------
 class StorageQueue final {
 public:
 	static StorageQueue &instance();
@@ -261,10 +255,8 @@ private:
 	std::atomic<bool> _suspended{ false };
 };
 
-// ---------------------------------------------------------------------------
 // Convenience read/write facade used by Modules A, B, C and D.
 // Every method is safe to call from any thread.
-// ---------------------------------------------------------------------------
 class Storage final {
 public:
 	[[nodiscard]] static MsgId getLocalReadMaxId(

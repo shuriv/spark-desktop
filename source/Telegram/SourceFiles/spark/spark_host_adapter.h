@@ -53,7 +53,7 @@ public:
 	DesktopHostAdapter();
 	~DesktopHostAdapter() override;
 
-	// ---- Lifecycle --------------------------------------------------------
+	// Lifecycle
 	// Bind this adapter to one account session and register it as that
 	// account's host. The session is held weakly, so a logout invalidates it
 	// without leaving a stale pointer behind.
@@ -91,7 +91,7 @@ public:
 
 	[[nodiscard]] bool bound() const;
 
-	// ---- Identity / navigation -------------------------------------------
+	// Identity / navigation
 	[[nodiscard]] AccountId activeAccountId() const override;
 	[[nodiscard]] PeerId activePeerId() const override;
 	[[nodiscard]] TopicRootId activeTopicRootId() const override;
@@ -100,7 +100,7 @@ public:
 	void showToast(const QString &text) override;
 	void openMessage(PeerId peerId, MsgId msgId) override;
 
-	// ---- Module A: live item lookup, deletion marking, rehydration --------
+	// Module A: live item lookup, deletion marking, rehydration
 	[[nodiscard]] std::optional<MessageSnapshot> liveSnapshot(
 		PeerId peerId,
 		MsgId msgId) const override;
@@ -121,7 +121,7 @@ public:
 		TopicRootId topicRootId,
 		int limit) const override;
 
-	// ---- Module B: ghost mode ---------------------------------------------
+	// Module B: ghost mode
 	[[nodiscard]] MsgId serverReadInboxMaxId(
 		PeerId peerId,
 		TopicRootId topicRootId) const override;
@@ -144,7 +144,7 @@ public:
 	void sendAccountUpdateStatus(bool offline) override;
 	void setStoryViewed(PeerId peerId, StoryId maxStoryId) override;
 
-	// ---- Module D/E: AI streaming and UI ----------------------------------
+	// Module D/E: AI streaming and UI
 	void pushTranslationToken(const QString &token) override;
 	void finishTranslation() override;
 	void setTranslationBarVisible(bool visible) override;
@@ -155,7 +155,7 @@ public:
 	void setStreamerOverlaysVisible(bool visible) override;
 
 private:
-	// ---- Live-state access, guarded by the weak references above ----------
+	// Live-state access, guarded by the weak references above
 	[[nodiscard]] Main::Session *liveSession() const;
 	[[nodiscard]] Window::SessionController *liveController() const;
 	// True when the caller is already on the Qt GUI thread, in which case a

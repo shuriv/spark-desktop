@@ -87,7 +87,7 @@ public:
 	static void ensureLoaded();
 	static void reloadFromDatabase();
 
-	// ---- Settings toggles & selectors -------------------------------------
+	// Settings toggles & selectors
 	[[nodiscard]] static bool localPremiumBadge();
 	static void setLocalPremiumBadge(bool value);
 
@@ -124,7 +124,7 @@ public:
 	[[nodiscard]] static bool spamFilterEnabled();
 	static void setSpamFilterEnabled(bool value);
 
-	// ---- Local Shadowban & Regex/Keyword Spam Filters (#20, #28) ----------
+	// Local Shadowban & Regex/Keyword Spam Filters
 	[[nodiscard]] static bool isPeerShadowbanned(
 		AccountId accountId,
 		PeerId peerId);
@@ -148,7 +148,7 @@ public:
 	[[nodiscard]] static rpl::producer<> filterRulesChanged();
 	static void notifyFilterRulesChanged();
 
-	// ---- Private Local Message Bookmarks (#47) ----------------------------
+	// Private Local Message Bookmarks
 	[[nodiscard]] static bool isBookmarked(
 		AccountId accountId,
 		PeerId peerId,
@@ -163,7 +163,7 @@ public:
 		const QString &query = {});
 	[[nodiscard]] static rpl::producer<> bookmarksChanged();
 
-	// ---- Private Per-Chat Sticky Notes (#44) ------------------------------
+	// Private Per-Chat Sticky Notes
 	[[nodiscard]] static bool hasPeerNote(AccountId accountId, PeerId peerId);
 	[[nodiscard]] static QString peerNote(AccountId accountId, PeerId peerId);
 	static void setPeerNote(
@@ -171,7 +171,7 @@ public:
 		PeerId peerId,
 		const QString &note);
 
-	// ---- Local Remind-Me Message Timers (#41) -----------------------------
+	// Local Remind-Me Message Timers
 	[[nodiscard]] static std::int64_t addReminder(const ReminderEntry &entry);
 	[[nodiscard]] static bool hasDueReminders(std::int64_t nowUnix);
 	[[nodiscard]] static std::vector<ReminderEntry> popDueReminders(
@@ -180,7 +180,7 @@ public:
 		AccountId accountId);
 	static void removeReminder(std::int64_t id);
 
-	// ---- Persistent Outbound Activity (#36, runtime-only opt-in) ----------
+	// Persistent Outbound Activity , runtime-only opt-in
 	[[nodiscard]] static PersistentActivityMode persistentActivity(
 		AccountId accountId,
 		PeerId peerId);
@@ -193,11 +193,11 @@ public:
 		PersistentActivityMode mode);
 	static void clearPersistentActivitiesForAccount(AccountId accountId);
 
-	// ---- Inline Math & Expression Evaluator (#37) -------------------------
+	// Inline Math & Expression Evaluator
 	[[nodiscard]] static MathEvalResult evaluateMathExpression(
 		const QString &expression);
 
-	// ---- Single-File Backup & Restore (#27) -------------------------------
+	// Single-File Backup & Restore
 	[[nodiscard]] static QByteArray exportBackupJson(AccountId accountId);
 	[[nodiscard]] static bool importBackupJson(
 		const QByteArray &jsonBytes,

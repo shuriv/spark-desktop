@@ -62,6 +62,13 @@ constexpr auto kKeyWallpaperEnabled = "Theme.WallpaperEnabled";
 constexpr auto kKeyWallpaperPath = "Theme.WallpaperPath";
 constexpr auto kKeyWallpaperDim = "Theme.WallpaperDim";
 constexpr auto kKeyWallpaperBlur = "Theme.WallpaperBlur";
+constexpr auto kKeyWallpaperFitMode = "Theme.WallpaperFitMode";
+constexpr auto kKeyWallpaperAspect = "Theme.WallpaperAspect";
+constexpr auto kKeyWallpaperScope = "Theme.WallpaperScope";
+constexpr auto kKeyWallpaperZoom = "Theme.WallpaperZoom";
+constexpr auto kKeyWallpaperOffsetX = "Theme.WallpaperOffsetX";
+constexpr auto kKeyWallpaperOffsetY = "Theme.WallpaperOffsetY";
+constexpr auto kKeyWallpaperAmbientMargins = "Theme.WallpaperAmbientMargins";
 constexpr auto kKeyLoadPending = "Theme.WallpaperLoadPending";
 constexpr auto kKeyPendingPath = "Theme.WallpaperPendingPath";
 constexpr auto kKeyQuarantine = "Theme.WallpaperQuarantine";
@@ -72,8 +79,48 @@ constexpr int kMinDimPercent = 0;
 constexpr int kMaxDimPercent = 90;
 constexpr int kMinBlurRadius = 0;
 constexpr int kMaxBlurRadius = 30;
+constexpr int kMinZoomPercent = 50;
+constexpr int kMaxZoomPercent = 200;
+constexpr int kDefaultZoomPercent = 100;
+constexpr int kMinOffsetPercent = -100;
+constexpr int kMaxOffsetPercent = 100;
 constexpr int kStaticAllocLimitMb = 128;
 constexpr int kHealthyTickClearMs = 3000;
+
+struct WallpaperFramingParams final {
+	WallpaperFitMode fitMode = WallpaperFitMode::AdaptiveSharp;
+	WallpaperAspectPreset aspect = WallpaperAspectPreset::Auto;
+	int zoomPercent = kDefaultZoomPercent;
+	int offsetXPercent = 0;
+	int offsetYPercent = 0;
+	bool ambientMargins = true;
+
+	bool operator==(const WallpaperFramingParams &o) const = default;
+};
+
+[[nodiscard]] WallpaperFitMode ClampFitMode(int raw) {
+	return static_cast<WallpaperFitMode>(std::clamp(raw, 0, 4));
+}
+
+[[nodiscard]] WallpaperAspectPreset ClampAspectPreset(int raw) {
+	return static_cast<WallpaperAspectPreset>(std::clamp(raw, 0, 5));
+}
+
+[[nodiscard]] WallpaperScope ClampScope(int raw) {
+	return static_cast<WallpaperScope>(std::clamp(raw, 0, 1));
+}
+
+[[nodiscard]] double AspectRatioForPreset(WallpaperAspectPreset preset) {
+	switch (preset) {
+	case WallpaperAspectPreset::Auto: return 0.0;
+	case WallpaperAspectPreset::Ratio16x9: return 16.0 / 9.0;
+	case WallpaperAspectPreset::Ratio16x10: return 16.0 / 10.0;
+	case WallpaperAspectPreset::Ratio4x3: return 4.0 / 3.0;
+	case WallpaperAspectPreset::Ratio1x1: return 1.0;
+	case WallpaperAspectPreset::Ratio9x16: return 9.0 / 16.0;
+	}
+	return 0.0;
+}
 
 [[nodiscard]] QString SettingsFilePath() {
 	if (!qEnvironmentVariable("SPARK_PROFILE_DIR").isEmpty()) {
@@ -130,12 +177,33 @@ constexpr int kHealthyTickClearMs = 3000;
 
 #if defined(SPARK_DESKTOP_BUILD)
 
+[[nodiscard]] QRect ComputeAspectFrameRect(
+		const QSize &targetSize,
+		WallpaperAspectPreset preset) {
+	const double ratio = AspectRatioForPreset(preset);
+	const int tw = targetSize.width();
+	const int th = targetSize.height();
+	if (ratio <= 0.0 || tw <= 0 || th <= 0) {
+		return QRect(0, 0, tw, th);
+	}
+	const double curRatio = double(tw) / double(th);
+	int fw = tw;
+	int fh = th;
+	if (curRatio > ratio) {
+		fw = std::clamp(int(std::lround(th * ratio)), 1, tw);
+	} else {
+		fh = std::clamp(int(std::lround(tw / ratio)), 1, th);
+	}
+	return QRect((tw - fw) / 2, (th - fh) / 2, fw, fh);
+}
+
 [[nodiscard]] QPixmap BuildProcessedPixmap(
 		const QImage &sourceFrame,
 		const QSize &logicalWinSize,
 		qreal dpr,
 		int blurRadius,
 		int dimPercent,
+		const WallpaperFramingParams &framing,
 		bool assumeOpaque = false,
 		bool fastAnimatedMode = false) {
 	if (sourceFrame.isNull() || logicalWinSize.isEmpty()) {
@@ -151,45 +219,131 @@ constexpr int kHealthyTickClearMs = 3000;
 		return QPixmap();
 	}
 
-	const auto scaleX = targetW / double(srcSize.width());
-	const auto scaleY = targetH / double(srcSize.height());
-	const auto scale = std::max(scaleX, scaleY);
-	const auto scaledW = std::max(targetW, int(std::ceil(srcSize.width() * scale)));
-	const auto scaledH = std::max(targetH, int(std::ceil(srcSize.height() * scale)));
+	const QRect frameRect = ComputeAspectFrameRect(targetSize, framing.aspect);
+	const double fw = std::max(1, frameRect.width());
+	const double fh = std::max(1, frameRect.height());
+	const double sw = std::max(1, srcSize.width());
+	const double sh = std::max(1, srcSize.height());
+	const double zoom = std::clamp(framing.zoomPercent, kMinZoomPercent, kMaxZoomPercent) / 100.0;
+	const double ox = std::clamp(framing.offsetXPercent, kMinOffsetPercent, kMaxOffsetPercent) / 100.0;
+	const double oy = std::clamp(framing.offsetYPercent, kMinOffsetPercent, kMaxOffsetPercent) / 100.0;
+
+	int drawW = int(std::lround(fw * zoom));
+	int drawH = int(std::lround(fh * zoom));
+	if (framing.fitMode != WallpaperFitMode::Stretch) {
+		const double coverScale = std::max(fw / sw, fh / sh);
+		const double containScale = std::min(fw / sw, fh / sh);
+		double baseScale = coverScale;
+		switch (framing.fitMode) {
+		case WallpaperFitMode::Cover:
+			baseScale = coverScale;
+			break;
+		case WallpaperFitMode::Contain:
+			baseScale = containScale;
+			break;
+		case WallpaperFitMode::AdaptiveSharp: {
+			constexpr double kMaxSharpUpscale = 1.25;
+			if (coverScale <= kMaxSharpUpscale) {
+				baseScale = coverScale;
+			} else {
+				baseScale = std::min(coverScale, std::max(containScale, kMaxSharpUpscale));
+			}
+			break;
+		}
+		case WallpaperFitMode::NativePixel:
+			baseScale = std::min(1.0, containScale);
+			break;
+		case WallpaperFitMode::Stretch:
+			break;
+		}
+		const double finalScale = std::max(0.05, baseScale * zoom);
+		drawW = std::max(1, int(std::lround(sw * finalScale)));
+		drawH = std::max(1, int(std::lround(sh * finalScale)));
+	}
+
+	const auto computeAxisPos = [](int frameStart, int frameSpan, int drawSpan, double offset) {
+		const double centerStart = frameStart + (frameSpan - drawSpan) * 0.5;
+		const double delta = (drawSpan > frameSpan)
+			? -offset * ((drawSpan - frameSpan) * 0.5)
+			: offset * ((frameSpan - drawSpan) * 0.5);
+		return int(std::lround(centerStart + delta));
+	};
+	const QRect drawRect(
+		computeAxisPos(frameRect.x(), frameRect.width(), drawW, ox),
+		computeAxisPos(frameRect.y(), frameRect.height(), drawH, oy),
+		drawW,
+		drawH);
+
+	const bool coversAll = (frameRect == QRect(QPoint(0, 0), targetSize))
+		&& drawRect.contains(QRect(QPoint(0, 0), targetSize));
 
 	const auto transformMode = (fastAnimatedMode && blurRadius > 0)
 		? Qt::FastTransformation
 		: Qt::SmoothTransformation;
 
-	QImage working = (srcSize == QSize(scaledW, scaledH))
-		? sourceFrame
-		: sourceFrame.scaled(
-			QSize(scaledW, scaledH),
-			Qt::IgnoreAspectRatio,
-			transformMode);
-	if (working.size() != targetSize) {
-		const auto x = std::max(0, (working.width() - targetW) / 2);
-		const auto y = std::max(0, (working.height() - targetH) / 2);
-		working = working.copy(QRect(QPoint(x, y), targetSize));
-	}
-
-	if (assumeOpaque
-		&& working.format() == QImage::Format_ARGB32_Premultiplied) {
-		if (working.isDetached()) {
-			working.reinterpretAsFormat(QImage::Format_RGB32);
-		} else {
-			working = working.convertToFormat(QImage::Format_RGB32);
+	QImage working;
+	if (coversAll && assumeOpaque) {
+		QImage scaled = (srcSize == drawRect.size())
+			? sourceFrame
+			: sourceFrame.scaled(drawRect.size(), Qt::IgnoreAspectRatio, transformMode);
+		const QRect crop(
+			std::clamp(-drawRect.x(), 0, std::max(0, scaled.width() - targetW)),
+			std::clamp(-drawRect.y(), 0, std::max(0, scaled.height() - targetH)),
+			std::min(targetW, scaled.width()),
+			std::min(targetH, scaled.height()));
+		working = (crop.size() == scaled.size() && crop.topLeft().isNull())
+			? std::move(scaled)
+			: scaled.copy(crop);
+		if (working.size() != targetSize) {
+			QImage padded(targetSize, QImage::Format_RGB32);
+			padded.fill(QColor(14, 16, 21));
+			QPainter cp(&padded);
+			cp.drawImage(0, 0, working);
+			cp.end();
+			working = std::move(padded);
+		} else if (working.format() == QImage::Format_ARGB32_Premultiplied) {
+			if (working.isDetached()) {
+				working.reinterpretAsFormat(QImage::Format_RGB32);
+			} else {
+				working = working.convertToFormat(QImage::Format_RGB32);
+			}
+		} else if (working.format() != QImage::Format_RGB32) {
+			working = std::move(working).convertToFormat(QImage::Format_RGB32);
 		}
-	} else if (working.hasAlphaChannel()) {
-		QImage opaque(targetSize, QImage::Format_RGB32);
-		opaque.fill(Qt::black);
-		QPainter cp(&opaque);
-		cp.drawImage(0, 0, working);
+	} else {
+		working = QImage(targetSize, QImage::Format_RGB32);
+		working.fill(QColor(14, 16, 21));
+		QPainter cp(&working);
+		cp.setRenderHint(QPainter::SmoothPixmapTransform, true);
+
+		if (!coversAll && framing.ambientMargins) {
+			const int ambW = std::max(24, targetW / 16);
+			const int ambH = std::max(24, targetH / 16);
+			QImage amb = sourceFrame.scaled(
+				QSize(ambW, ambH),
+				Qt::KeepAspectRatioByExpanding,
+				Qt::FastTransformation);
+			if (amb.width() > ambW || amb.height() > ambH) {
+				amb = amb.copy(
+					(amb.width() - ambW) / 2,
+					(amb.height() - ambH) / 2,
+					ambW,
+					ambH);
+			}
+			if (amb.format() != QImage::Format_ARGB32_Premultiplied) {
+				amb = std::move(amb).convertToFormat(QImage::Format_ARGB32_Premultiplied);
+			}
+			auto blurredAmb = Images::BlurLargeImage(std::move(amb), 5);
+			cp.drawImage(working.rect(), blurredAmb);
+			cp.fillRect(working.rect(), QColor(8, 10, 14, 138));
+		}
+
+		cp.setClipRect(frameRect);
+		const QImage scaled = (srcSize == drawRect.size())
+			? sourceFrame
+			: sourceFrame.scaled(drawRect.size(), Qt::IgnoreAspectRatio, transformMode);
+		cp.drawImage(drawRect.topLeft(), scaled);
 		cp.end();
-		working = std::move(opaque);
-	} else if (working.format() != QImage::Format_RGB32
-		&& working.format() != QImage::Format_ARGB32_Premultiplied) {
-		working = std::move(working).convertToFormat(QImage::Format_RGB32);
 	}
 
 	if (blurRadius > 0) {
@@ -857,6 +1011,8 @@ struct EngineState final {
 	QString wallpaperPath;
 	int dimPercent = kDefaultDimPercent;
 	int blurRadius = kDefaultBlurRadius;
+	WallpaperFramingParams framing;
+	WallpaperScope scope = WallpaperScope::WholeWindow;
 	QStringList quarantine;
 	QString startupRollbackNotice;
 	bool sentinelArmed = false;
@@ -874,7 +1030,6 @@ struct EngineState final {
 	uint64_t animatedGeneration = 0;
 	std::unique_ptr<AnimatedWallpaperPlayer> player;
 
-	// Single processed window-sized QPixmap cache (shared across widgets per frame).
 	QPixmap cachedPixmap;
 	uint64_t cachedFrameSeq = 0;
 	bool cachedIsAnimated = false;
@@ -882,6 +1037,7 @@ struct EngineState final {
 	int cachedDprMilli = 1000;
 	int cachedBlur = -1;
 	int cachedDim = -1;
+	WallpaperFramingParams cachedFraming;
 
 	QPointer<QObject> visibilityFilter;
 	rpl::event_stream<> frameEvents;
@@ -1339,6 +1495,33 @@ void WallpaperEngine::ensureInitialized() {
 			s.store.value(QString::fromUtf8(kKeyWallpaperBlur), kDefaultBlurRadius).toInt(),
 			kMinBlurRadius,
 			kMaxBlurRadius);
+		s.framing.fitMode = ClampFitMode(
+			s.store.value(
+				QString::fromUtf8(kKeyWallpaperFitMode),
+				static_cast<int>(WallpaperFitMode::AdaptiveSharp)).toInt());
+		s.framing.aspect = ClampAspectPreset(
+			s.store.value(
+				QString::fromUtf8(kKeyWallpaperAspect),
+				static_cast<int>(WallpaperAspectPreset::Auto)).toInt());
+		s.scope = ClampScope(
+			s.store.value(
+				QString::fromUtf8(kKeyWallpaperScope),
+				static_cast<int>(WallpaperScope::WholeWindow)).toInt());
+		s.framing.zoomPercent = std::clamp(
+			s.store.value(QString::fromUtf8(kKeyWallpaperZoom), kDefaultZoomPercent).toInt(),
+			kMinZoomPercent,
+			kMaxZoomPercent);
+		s.framing.offsetXPercent = std::clamp(
+			s.store.value(QString::fromUtf8(kKeyWallpaperOffsetX), 0).toInt(),
+			kMinOffsetPercent,
+			kMaxOffsetPercent);
+		s.framing.offsetYPercent = std::clamp(
+			s.store.value(QString::fromUtf8(kKeyWallpaperOffsetY), 0).toInt(),
+			kMinOffsetPercent,
+			kMaxOffsetPercent);
+		s.framing.ambientMargins = s.store.value(
+			QString::fromUtf8(kKeyWallpaperAmbientMargins),
+			true).toBool();
 
 		// Two-phase startup crash-sentinel check: if previous launch died while
 		// loading a wallpaper, disable it automatically and quarantine the file.
@@ -1726,6 +1909,230 @@ void WallpaperEngine::setBlurRadius(int radius) {
 #endif
 }
 
+WallpaperFitMode WallpaperEngine::fitMode() {
+	ensureInitialized();
+	auto &s = State();
+	std::lock_guard lock(s.mutex);
+	return s.framing.fitMode;
+}
+
+void WallpaperEngine::setFitMode(WallpaperFitMode mode) {
+	ensureInitialized();
+	const auto clamped = ClampFitMode(static_cast<int>(mode));
+	{
+		auto &s = State();
+		std::lock_guard lock(s.mutex);
+		if (s.framing.fitMode == clamped) {
+			return;
+		}
+		s.framing.fitMode = clamped;
+		s.store.setValue(QString::fromUtf8(kKeyWallpaperFitMode), static_cast<int>(clamped));
+		s.store.sync();
+#if defined(SPARK_DESKTOP_BUILD)
+		ClearProcessedCacheLocked(s);
+#endif
+	}
+#if defined(SPARK_DESKTOP_BUILD)
+	NotifyFramesChanged();
+#endif
+}
+
+WallpaperAspectPreset WallpaperEngine::aspectPreset() {
+	ensureInitialized();
+	auto &s = State();
+	std::lock_guard lock(s.mutex);
+	return s.framing.aspect;
+}
+
+void WallpaperEngine::setAspectPreset(WallpaperAspectPreset preset) {
+	ensureInitialized();
+	const auto clamped = ClampAspectPreset(static_cast<int>(preset));
+	{
+		auto &s = State();
+		std::lock_guard lock(s.mutex);
+		if (s.framing.aspect == clamped) {
+			return;
+		}
+		s.framing.aspect = clamped;
+		s.store.setValue(QString::fromUtf8(kKeyWallpaperAspect), static_cast<int>(clamped));
+		s.store.sync();
+#if defined(SPARK_DESKTOP_BUILD)
+		ClearProcessedCacheLocked(s);
+#endif
+	}
+#if defined(SPARK_DESKTOP_BUILD)
+	NotifyFramesChanged();
+#endif
+}
+
+WallpaperScope WallpaperEngine::scope() {
+	ensureInitialized();
+	auto &s = State();
+	std::lock_guard lock(s.mutex);
+	return s.scope;
+}
+
+void WallpaperEngine::setScope(WallpaperScope value) {
+	ensureInitialized();
+	const auto clamped = ClampScope(static_cast<int>(value));
+	{
+		auto &s = State();
+		std::lock_guard lock(s.mutex);
+		if (s.scope == clamped) {
+			return;
+		}
+		s.scope = clamped;
+		s.store.setValue(QString::fromUtf8(kKeyWallpaperScope), static_cast<int>(clamped));
+		s.store.sync();
+#if defined(SPARK_DESKTOP_BUILD)
+		ClearProcessedCacheLocked(s);
+#endif
+	}
+#if defined(SPARK_DESKTOP_BUILD)
+	NotifyFramesChanged();
+#endif
+}
+
+int WallpaperEngine::zoomPercent() {
+	ensureInitialized();
+	auto &s = State();
+	std::lock_guard lock(s.mutex);
+	return s.framing.zoomPercent;
+}
+
+void WallpaperEngine::setZoomPercent(int percent) {
+	ensureInitialized();
+	const int clamped = std::clamp(percent, kMinZoomPercent, kMaxZoomPercent);
+	{
+		auto &s = State();
+		std::lock_guard lock(s.mutex);
+		if (s.framing.zoomPercent == clamped) {
+			return;
+		}
+		s.framing.zoomPercent = clamped;
+		s.store.setValue(QString::fromUtf8(kKeyWallpaperZoom), clamped);
+		s.store.sync();
+#if defined(SPARK_DESKTOP_BUILD)
+		ClearProcessedCacheLocked(s);
+#endif
+	}
+#if defined(SPARK_DESKTOP_BUILD)
+	NotifyFramesChanged();
+#endif
+}
+
+int WallpaperEngine::offsetXPercent() {
+	ensureInitialized();
+	auto &s = State();
+	std::lock_guard lock(s.mutex);
+	return s.framing.offsetXPercent;
+}
+
+void WallpaperEngine::setOffsetXPercent(int percent) {
+	ensureInitialized();
+	const int clamped = std::clamp(percent, kMinOffsetPercent, kMaxOffsetPercent);
+	{
+		auto &s = State();
+		std::lock_guard lock(s.mutex);
+		if (s.framing.offsetXPercent == clamped) {
+			return;
+		}
+		s.framing.offsetXPercent = clamped;
+		s.store.setValue(QString::fromUtf8(kKeyWallpaperOffsetX), clamped);
+		s.store.sync();
+#if defined(SPARK_DESKTOP_BUILD)
+		ClearProcessedCacheLocked(s);
+#endif
+	}
+#if defined(SPARK_DESKTOP_BUILD)
+	NotifyFramesChanged();
+#endif
+}
+
+int WallpaperEngine::offsetYPercent() {
+	ensureInitialized();
+	auto &s = State();
+	std::lock_guard lock(s.mutex);
+	return s.framing.offsetYPercent;
+}
+
+void WallpaperEngine::setOffsetYPercent(int percent) {
+	ensureInitialized();
+	const int clamped = std::clamp(percent, kMinOffsetPercent, kMaxOffsetPercent);
+	{
+		auto &s = State();
+		std::lock_guard lock(s.mutex);
+		if (s.framing.offsetYPercent == clamped) {
+			return;
+		}
+		s.framing.offsetYPercent = clamped;
+		s.store.setValue(QString::fromUtf8(kKeyWallpaperOffsetY), clamped);
+		s.store.sync();
+#if defined(SPARK_DESKTOP_BUILD)
+		ClearProcessedCacheLocked(s);
+#endif
+	}
+#if defined(SPARK_DESKTOP_BUILD)
+	NotifyFramesChanged();
+#endif
+}
+
+bool WallpaperEngine::ambientMargins() {
+	ensureInitialized();
+	auto &s = State();
+	std::lock_guard lock(s.mutex);
+	return s.framing.ambientMargins;
+}
+
+void WallpaperEngine::setAmbientMargins(bool value) {
+	ensureInitialized();
+	{
+		auto &s = State();
+		std::lock_guard lock(s.mutex);
+		if (s.framing.ambientMargins == value) {
+			return;
+		}
+		s.framing.ambientMargins = value;
+		s.store.setValue(QString::fromUtf8(kKeyWallpaperAmbientMargins), value);
+		s.store.sync();
+#if defined(SPARK_DESKTOP_BUILD)
+		ClearProcessedCacheLocked(s);
+#endif
+	}
+#if defined(SPARK_DESKTOP_BUILD)
+	NotifyFramesChanged();
+#endif
+}
+
+void WallpaperEngine::resetFraming() {
+	ensureInitialized();
+	{
+		auto &s = State();
+		std::lock_guard lock(s.mutex);
+		s.framing = WallpaperFramingParams{};
+		s.scope = WallpaperScope::WholeWindow;
+		s.store.setValue(QString::fromUtf8(kKeyWallpaperFitMode), static_cast<int>(s.framing.fitMode));
+		s.store.setValue(QString::fromUtf8(kKeyWallpaperAspect), static_cast<int>(s.framing.aspect));
+		s.store.setValue(QString::fromUtf8(kKeyWallpaperScope), static_cast<int>(s.scope));
+		s.store.setValue(QString::fromUtf8(kKeyWallpaperZoom), s.framing.zoomPercent);
+		s.store.setValue(QString::fromUtf8(kKeyWallpaperOffsetX), 0);
+		s.store.setValue(QString::fromUtf8(kKeyWallpaperOffsetY), 0);
+		s.store.setValue(QString::fromUtf8(kKeyWallpaperAmbientMargins), true);
+		s.store.sync();
+#if defined(SPARK_DESKTOP_BUILD)
+		ClearProcessedCacheLocked(s);
+#endif
+	}
+#if defined(SPARK_DESKTOP_BUILD)
+	NotifyFramesChanged();
+#endif
+}
+
+QSize WallpaperEngine::sourceResolution() {
+	const auto img = currentSourceImage();
+	return img.isNull() ? QSize() : img.size();
+}
+
 bool WallpaperEngine::hasActiveWallpaper() noexcept {
 	const auto &s = State();
 	return s.hasActiveWallpaperFlag.load(std::memory_order_acquire)
@@ -1778,6 +2185,7 @@ QPixmap WallpaperEngine::acquireWindowPixmap(
 	bool isAnimated = false;
 	int blur = 0;
 	int dim = 0;
+	WallpaperFramingParams framing;
 	uint64_t animGen = 0;
 	uint64_t frameSeq = 0;
 	bool hasAlpha = true;
@@ -1790,6 +2198,7 @@ QPixmap WallpaperEngine::acquireWindowPixmap(
 		}
 		blur = s.blurRadius;
 		dim = s.dimPercent;
+		framing = s.framing;
 		isAnimated = s.isAnimated;
 
 		if (isAnimated) {
@@ -1809,7 +2218,8 @@ QPixmap WallpaperEngine::acquireWindowPixmap(
 				&& s.cachedWinSize == logicalWinSize
 				&& s.cachedDprMilli == dprMilli
 				&& s.cachedBlur == blur
-				&& s.cachedDim == dim) {
+				&& s.cachedDim == dim
+				&& s.cachedFraming == framing) {
 				return s.cachedPixmap;
 			}
 			sourceImage = snap.image;
@@ -1825,20 +2235,21 @@ QPixmap WallpaperEngine::acquireWindowPixmap(
 				&& s.cachedWinSize == logicalWinSize
 				&& s.cachedDprMilli == dprMilli
 				&& s.cachedBlur == blur
-				&& s.cachedDim == dim) {
+				&& s.cachedDim == dim
+				&& s.cachedFraming == framing) {
 				return s.cachedPixmap;
 			}
 			sourceImage = s.staticImage;
 		}
 	}
 
-	// Process outside State().mutex for BOTH static and animated wallpapers.
 	QPixmap processed = BuildProcessedPixmap(
 		sourceImage,
 		logicalWinSize,
 		dpr,
 		blur,
 		dim,
+		framing,
 		!hasAlpha,
 		isAnimated);
 	if (processed.isNull()) {
@@ -1857,9 +2268,81 @@ QPixmap WallpaperEngine::acquireWindowPixmap(
 			s.cachedDprMilli = dprMilli;
 			s.cachedBlur = blur;
 			s.cachedDim = dim;
+			s.cachedFraming = framing;
 		}
 	}
 	return processed;
+#endif
+}
+
+QPixmap WallpaperEngine::renderPreviewPixmap(
+		const QSize &logicalPreviewSize,
+		qreal dpr) {
+#if !defined(SPARK_DESKTOP_BUILD)
+	Q_UNUSED(logicalPreviewSize);
+	Q_UNUSED(dpr);
+	return QPixmap();
+#else
+	if (logicalPreviewSize.isEmpty()) {
+		return QPixmap();
+	}
+	auto &s = State();
+	int blur = 0;
+	int dim = 0;
+	WallpaperFramingParams framing;
+	bool isAnimated = false;
+	bool hasAlpha = true;
+	QImage sourceImage;
+	{
+		std::lock_guard lock(s.mutex);
+		if (!s.wallpaperEnabled) {
+			return QPixmap();
+		}
+		blur = s.blurRadius;
+		dim = s.dimPercent;
+		framing = s.framing;
+		isAnimated = s.isAnimated;
+		if (isAnimated) {
+			if (!s.player || !s.player->isValid()) {
+				return QPixmap();
+			}
+			const auto snap = s.player->snapshotFrame();
+			sourceImage = snap.image;
+			hasAlpha = snap.hasAlpha;
+		} else {
+			sourceImage = s.staticImage;
+			hasAlpha = s.staticImage.hasAlphaChannel();
+		}
+	}
+	if (sourceImage.isNull()) {
+		return QPixmap();
+	}
+	// Scale blur proportionally to the preview height so blur looks faithful to full window.
+	const int previewBlur = (blur > 0)
+		? std::max(1, int(std::lround(blur * std::min(1.0, logicalPreviewSize.height() / 720.0))))
+		: 0;
+	// In NativePixel mode, scale preview proportionally against a reference 1280px desktop width
+	// so the preview accurately shows how big the native wallpaper will appear on screen.
+	QImage effectiveSource = sourceImage;
+	if (framing.fitMode == WallpaperFitMode::NativePixel) {
+		const double ratio = std::clamp(logicalPreviewSize.width() / 1280.0, 0.15, 1.0);
+		const QSize scaledNative(
+			std::max(1, int(std::lround(sourceImage.width() * ratio * std::max(dpr, 1.0)))),
+			std::max(1, int(std::lround(sourceImage.height() * ratio * std::max(dpr, 1.0)))));
+		effectiveSource = sourceImage.scaled(
+			scaledNative,
+			Qt::IgnoreAspectRatio,
+			Qt::SmoothTransformation);
+	}
+	return BuildProcessedPixmap(
+		effectiveSource,
+		logicalPreviewSize,
+		dpr,
+		previewBlur,
+		dim,
+		framing,
+		!hasAlpha,
+		false);
 #endif
 }
 

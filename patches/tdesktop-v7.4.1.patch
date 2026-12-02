@@ -2796,7 +2796,7 @@ index 0dbb90a..509c0f6 100644
  
  void StickersListWidget::refreshMegagroupStickers(GroupStickersPlace place) {
 diff --git a/Telegram/SourceFiles/core/application.cpp b/Telegram/SourceFiles/core/application.cpp
-index 0279ccc..3a4c1a7 100644
+index 0279ccc..38300e7 100644
 --- a/Telegram/SourceFiles/core/application.cpp
 +++ b/Telegram/SourceFiles/core/application.cpp
 @@ -103,16 +103,26 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
@@ -2826,7 +2826,7 @@ index 0279ccc..3a4c1a7 100644
  namespace Core {
  namespace {
  
-@@ -316,7 +326,46 @@ void Application::run() {
+@@ -316,7 +326,49 @@ void Application::run() {
  
  	startLocalStorage();
  
@@ -2856,12 +2856,15 @@ index 0279ccc..3a4c1a7 100644
 +		}
 +	};
 +	applyCustomMonoFont(false);
-+	Spark::SparkSettings::changes(
-+	) | rpl::filter([](const QString &key) {
-+		return (key == u"Media.CustomMonoFont"_q)
-+			|| (key == u"Font.MonoFamily"_q)
-+			|| (key == u"Power.BackupImported"_q);
-+	}) | rpl::on_next([=] {
++	rpl::merge(
++		Spark::FontManager::fontSettingsChanged(),
++		Spark::SparkSettings::changes(
++		) | rpl::filter([](const QString &key) {
++			return (key == u"Media.CustomMonoFont"_q)
++				|| (key == u"Fonts.MonoFamily"_q)
++				|| (key == u"Power.BackupImported"_q);
++		}) | rpl::to_empty
++	) | rpl::on_next([=] {
 +		crl::on_main(this, [=] {
 +			applyCustomMonoFont(true);
 +		});
@@ -2874,15 +2877,12 @@ index 0279ccc..3a4c1a7 100644
  	style::internal::StartFonts();
  
  	Test::ApplyStartupOverrides();
-@@ -326,6 +375,12 @@ void Application::run() {
+@@ -326,6 +378,9 @@ void Application::run() {
  	refreshGlobalProxy(); // Depends on app settings being read.
  
  	if (const auto old = Local::oldSettingsVersion(); old < AppVersion) {
-+// Spark BEGIN: application-run-rust-anchor
-+	// Spark Phase 5: explicit anchor that keeps the spark_rs staticlib and
-+	// its CXX bridge registrations from being dead-stripped by the linker.
++	// Keep spark_rs staticlib linked.
 +	spark_rs::init_runtime();
-+// Spark END: application-run-rust-anchor
 +
  		autoRegisterUrlScheme();
  		Platform::NewVersionLaunched(old);
@@ -6086,6 +6086,91 @@ index dd2fd64..32f3611 100644
  
  	row.paintRipple(p, 0, 0, context.width);
  
+diff --git a/Telegram/SourceFiles/dialogs/ui/dialogs_pill.cpp b/Telegram/SourceFiles/dialogs/ui/dialogs_pill.cpp
+index 168ec00..27d2972 100644
+--- a/Telegram/SourceFiles/dialogs/ui/dialogs_pill.cpp
++++ b/Telegram/SourceFiles/dialogs/ui/dialogs_pill.cpp
+@@ -7,10 +7,13 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
+ */
+ #include "dialogs/ui/dialogs_pill.h"
+ 
++#include "spark/ui/spark_theme_studio.h"
+ #include "ui/widgets/shadow.h"
+ #include "ui/painter.h"
+ #include "styles/style_basic.h"
+ 
++#include <algorithm>
++
+ namespace Dialogs {
+ 
+ void PaintPillBackground(
+@@ -21,7 +24,17 @@ void PaintPillBackground(
+ 	shadow.paint(p, pill, radius);
+ 	{
+ 		auto hq = PainterHighQualityEnabler(p);
+-		p.setBrush(st::dialogsBg);
++		if (Spark::ThemeStudio::hasActiveWallpaper()) {
++			const auto base = st::dialogsBg->c;
++			const int opacityPct = std::clamp(
++				Spark::ThemeStudio::sidebarGlassOpacityPercent() + 8,
++				36,
++				92);
++			const int alpha = std::clamp(opacityPct * 255 / 100, 90, 235);
++			p.setBrush(QColor(base.red(), base.green(), base.blue(), alpha));
++		} else {
++			p.setBrush(st::dialogsBg);
++		}
+ 		p.setPen(Qt::NoPen);
+ 		p.drawRoundedRect(pill, radius, radius);
+ 	}
+diff --git a/Telegram/SourceFiles/dialogs/ui/dialogs_top_bar_suggestion_content.cpp b/Telegram/SourceFiles/dialogs/ui/dialogs_top_bar_suggestion_content.cpp
+index 7b35ceb..0d00dc3 100644
+--- a/Telegram/SourceFiles/dialogs/ui/dialogs_top_bar_suggestion_content.cpp
++++ b/Telegram/SourceFiles/dialogs/ui/dialogs_top_bar_suggestion_content.cpp
+@@ -7,6 +7,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
+ */
+ #include "dialogs/ui/dialogs_top_bar_suggestion_content.h"
+ 
++#include "spark/ui/spark_theme_studio.h"
+ #include "base/call_delayed.h"
+ #include "data/data_authorization.h"
+ #include "dialogs/ui/dialogs_pill.h"
+@@ -113,11 +114,13 @@ int PaintSuggestionBubbleBackground(
+ 		int cornerRadius) {
+ 	const auto &margins = st::dialogsTopBarSuggestionMargins;
+ 	const auto pill = outer - margins;
+-	PaintTopFade(
+-		p,
+-		outer.width(),
+-		margins.top() + pill.height() / 2,
+-		st::dialogsBg->c);
++	if (!Spark::ThemeStudio::hasActiveWallpaper()) {
++		PaintTopFade(
++			p,
++			outer.width(),
++			margins.top() + pill.height() / 2,
++			st::dialogsBg->c);
++	}
+ 	if (pill.isEmpty()) {
+ 		return 0;
+ 	}
+@@ -782,7 +785,15 @@ void MountTopBarSuggestion(MountTopBarSuggestionArgs args) {
+ 			object_ptr<Ui::RpWidget>(innerList)));
+ 		const auto raw = placeholder->get();
+ 		raw->paintOn([raw](QPainter &p) {
+-			p.fillRect(raw->rect(), st::dialogsBg);
++			if (!Spark::ThemeStudio::paintBehindWidget(
++					p,
++					raw,
++					raw->rect(),
++					st::dialogsBg->c,
++					true,
++					Spark::ThemeSurfaceKind::Sidebar)) {
++				p.fillRect(raw->rect(), st::dialogsBg);
++			}
+ 		});
+ 	}
+ 	wrap->setParent(scroll);
 diff --git a/Telegram/SourceFiles/history/history.cpp b/Telegram/SourceFiles/history/history.cpp
 index 32d668f..cb07c15 100644
 --- a/Telegram/SourceFiles/history/history.cpp
@@ -10633,14 +10718,82 @@ index 6d4c457..3344efa 100644
  			auto content = SimilarPeers::MakeSimilarPeersInner(
  				context.parent,
 diff --git a/Telegram/SourceFiles/intro/intro_qr.cpp b/Telegram/SourceFiles/intro/intro_qr.cpp
-index f5b68e7..ba1c9b1 100644
+index f5b68e7..fe4b858 100644
 --- a/Telegram/SourceFiles/intro/intro_qr.cpp
 +++ b/Telegram/SourceFiles/intro/intro_qr.cpp
-@@ -575,7 +575,11 @@ QImage TelegramLogoImage() {
- 		p.setBrush(QrActiveColor());
- 		p.setPen(Qt::NoPen);
- 		p.drawEllipse(QRect(QPoint(), size));
+@@ -22,6 +22,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
+ #include "ui/text/text_utilities.h"
+ #include "ui/image/image_prepare.h"
+ #include "ui/painter.h"
++#include <QtGui/QLinearGradient>
+ #include "main/main_app_config.h"
+ #include "main/main_account.h"
+ #include "ui/boxes/confirm_box.h"
+@@ -58,7 +59,7 @@ namespace {
+ }
+ 
+ [[nodiscard]] QColor QrActiveColor() {
+-	return QColor(0x40, 0xA7, 0xE3); // Default windowBgActive.
++	return QColor(0x6D, 0x7A, 0xFF);
+ }
+ 
+ [[nodiscard]] not_null<Ui::RpWidget*> PrepareQrWidget(
+@@ -156,15 +157,14 @@ namespace {
+ 			(result->height() - size.height()) / 2,
+ 			size.width(),
+ 			size.height());
+-		const auto radius = st::introQrBackgroundRadius;
++		const auto radius = std::max(st::introQrBackgroundRadius, style::ConvertScale(16));
+ 		const auto skip = st::introQrBackgroundSkip;
++		const auto plate = qr.marginsAdded({ skip, skip, skip, skip });
+ 		auto hq = PainterHighQualityEnabler(p);
+-		p.setPen(Qt::NoPen);
++		// Subtle accent halo behind the white scan plate
++		p.setPen(QPen(QColor(139, 92, 246, 155), 2.0));
+ 		p.setBrush(Qt::white);
+-		p.drawRoundedRect(
+-			qr.marginsAdded({ skip, skip, skip, skip }),
+-			radius,
+-			radius);
++		p.drawRoundedRect(plate, radius, radius);
+ 		if (!state->qr.isNull()) {
+ 			if (shown == 1.) {
+ 				state->previous = QImage();
+@@ -307,6 +307,7 @@ void QrWidget::setupControls() {
+ 		this,
+ 		tr::lng_intro_qr_title(),
+ 		st::introQrTitle);
++	title->setTextColorOverride(QColor(242, 245, 255));
+ 	rpl::combine(
+ 		sizeValue(),
+ 		title->widthValue()
+@@ -333,10 +334,12 @@ void QrWidget::setupControls() {
+ 				text(tr::rich),
+ 				st::introQrStep),
+ 			st::introQrStepMargins);
++		label->setTextColorOverride(QColor(196, 205, 228));
+ 		const auto number = Ui::CreateChild<Ui::FlatLabel>(
+ 			steps,
+ 			rpl::single(tr::semibold(QString::number(++index) + ".")),
+ 			st::defaultFlatLabel);
++		number->setTextColorOverride(QColor(139, 148, 255));
+ 		rpl::combine(
+ 			number->widthValue(),
+ 			label->positionValue()
+@@ -572,10 +575,17 @@ QImage TelegramLogoImage() {
+ 	{
+ 		auto p = QPainter(&result);
+ 		auto hq = PainterHighQualityEnabler(p);
+-		p.setBrush(QrActiveColor());
+-		p.setPen(Qt::NoPen);
+-		p.drawEllipse(QRect(QPoint(), size));
 -		st::introQrPlane.paintInCenter(p, QRect(QPoint(), size));
++		QLinearGradient badgeGrad(0, 0, size.width(), size.height());
++		badgeGrad.setColorAt(0.0, QColor(0x58, 0x65, 0xF2));
++		badgeGrad.setColorAt(1.0, QColor(0x8B, 0x5C, 0xF6));
++		p.setBrush(badgeGrad);
++		p.setPen(QPen(Qt::white, 2.0));
++		p.drawEllipse(QRectF(1.0, 1.0, size.width() - 2.0, size.height() - 2.0));
 +		const auto inner = QImage(u":/gui/art/logo_256_no_margin.png"_q).scaled(
 +			size * style::DevicePixelRatio(),
 +			Qt::KeepAspectRatio,
@@ -10731,22 +10884,68 @@ index 7a3fa1e..e3b9135 100644
  
  };
 diff --git a/Telegram/SourceFiles/intro/intro_step.cpp b/Telegram/SourceFiles/intro/intro_step.cpp
-index 7738e3f..2bc5009 100644
+index 7738e3f..d886ef3 100644
 --- a/Telegram/SourceFiles/intro/intro_step.cpp
 +++ b/Telegram/SourceFiles/intro/intro_step.cpp
-@@ -466,16 +466,19 @@ void Step::paintCover(QPainter &p, int top) {
- 	st::introCoverLeft.paint(p, left, coverHeight - st::introCoverLeft.height(), width());
- 	st::introCoverRight.paint(p, width() - right - st::introCoverRight.width(), coverHeight - st::introCoverRight.height(), width());
+@@ -31,6 +31,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
+ #include "ui/wrap/fade_wrap.h"
+ #include "ui/effects/slide_animation.h"
+ #include "ui/ui_utility.h"
++#include "ui/painter.h"
++#include <QtGui/QRadialGradient>
+ #include "data/data_user.h"
+ #include "data/data_auto_download.h"
+ #include "data/data_session.h"
+@@ -77,6 +79,9 @@ Step::Step(
+ 		_hasCover
+ 			? st::introCoverDescription
+ 			: st::introDescription)) {
++	_title->setTextColorOverride(QColor(242, 245, 255));
++	_description->entity()->setTextColorOverride(QColor(172, 182, 208));
++
+ 	hide();
+ 	style::PaletteChanged(
+ 	) | rpl::on_next([=] {
+@@ -433,49 +438,46 @@ void Step::prepareCoverMask() {
+ }
  
--	auto planeLeft = (width() - st::introCoverIcon.width()) / 2 - st::introCoverIconLeft;
--	auto planeTop = top + st::introCoverIconTop;
--	if (top < 0 && !_hasCover) {
--		const auto ratio = float64(st::introPlaneWidth / st::introPlaneHeight);
--		auto deltaLeft = -int(base::SafeRound(ratio * top));
--//		auto deltaTop = top;
--		planeLeft += deltaLeft;
--	//	planeTop += top;
+ void Step::paintCover(QPainter &p, int top) {
+-	auto coverHeight = top + st::introCoverHeight;
+-	if (coverHeight > 0) {
+-		p.drawPixmap(
+-			QRect(0, 0, width(), coverHeight),
+-			_coverMask,
+-			QRect(
+-				0,
+-				-top * style::DevicePixelRatio(),
+-				_coverMask.width(),
+-				coverHeight * style::DevicePixelRatio()));
++	p.save();
++	PainterHighQualityEnabler hq(p);
++
 +	const auto side = st::introQrCenterSize * 2;
++	const auto cx = width() * 0.5;
++	const auto cy = top + st::introCoverIconTop + side * 0.5;
++
++	// Ambient orbital glow crest behind the Spark emblem
++	QRadialGradient halo(QPointF(cx, cy), side * 1.15);
++	halo.setColorAt(0.0, QColor(124, 108, 252, 118));
++	halo.setColorAt(0.45, QColor(56, 189, 248, 38));
++	halo.setColorAt(1.0, QColor(0, 0, 0, 0));
++	p.setPen(Qt::NoPen);
++	p.setBrush(halo);
++	p.drawEllipse(QPointF(cx, cy), side * 1.15, side * 1.15);
++
++	// Crisp circular glass crest
++	const auto crestR = side * 0.62;
++	p.setBrush(QColor(22, 26, 44, 215));
++	p.setPen(QPen(QColor(165, 180, 252, 110), 1.4));
++	p.drawEllipse(QPointF(cx, cy), crestR, crestR);
++
++	p.setBrush(Qt::NoBrush);
++	p.setPen(QPen(QColor(34, 211, 238, 52), 1.0));
++	p.drawEllipse(QPointF(cx, cy), crestR + style::ConvertScale(9), crestR + style::ConvertScale(9));
++
 +	const auto dpr = style::DevicePixelRatio();
 +	static auto cached = QImage();
 +	if (cached.size() != QSize(side * dpr, side * dpr)) {
@@ -10756,13 +10955,385 @@ index 7738e3f..2bc5009 100644
 +			Qt::SmoothTransformation);
 +		cached.setDevicePixelRatio(dpr);
  	}
--	st::introCoverIcon.paint(p, planeLeft, planeTop, width());
 +	p.drawImage(
 +		QPoint((width() - side) / 2, top + st::introCoverIconTop),
 +		cached);
+ 
+-	auto left = 0;
+-	auto right = 0;
+-	if (width() < st::introCoverMaxWidth) {
+-		auto iconsMaxSkip = st::introCoverMaxWidth - st::introCoverLeft.width() - st::introCoverRight.width();
+-		auto iconsSkip = st::introCoverIconsMinSkip + (iconsMaxSkip - st::introCoverIconsMinSkip) * (width() - st::introStepWidth) / (st::introCoverMaxWidth - st::introStepWidth);
+-		auto outside = iconsSkip + st::introCoverLeft.width() + st::introCoverRight.width() - width();
+-		left = -outside / 2;
+-		right = -outside - left;
+-	}
+-	if (top < 0) {
+-		auto shown = float64(coverHeight) / st::introCoverHeight;
+-		const auto leftFull = left + st::introCoverLeft.width();
+-		auto leftShown = int(base::SafeRound(shown * leftFull));
+-		left = leftShown - st::introCoverLeft.width();
+-		const auto rightFull = right + st::introCoverRight.width();
+-		auto rightShown = int(base::SafeRound(shown * rightFull));
+-		right = rightShown - st::introCoverRight.width();
+-	}
+-	st::introCoverLeft.paint(p, left, coverHeight - st::introCoverLeft.height(), width());
+-	st::introCoverRight.paint(p, width() - right - st::introCoverRight.width(), coverHeight - st::introCoverRight.height(), width());
+-
+-	auto planeLeft = (width() - st::introCoverIcon.width()) / 2 - st::introCoverIconLeft;
+-	auto planeTop = top + st::introCoverIconTop;
+-	if (top < 0 && !_hasCover) {
+-		const auto ratio = float64(st::introPlaneWidth / st::introPlaneHeight);
+-		auto deltaLeft = -int(base::SafeRound(ratio * top));
+-//		auto deltaTop = top;
+-		planeLeft += deltaLeft;
+-	//	planeTop += top;
+-	}
+-	st::introCoverIcon.paint(p, planeLeft, planeTop, width());
++	p.restore();
  }
  
  int Step::contentLeft() const {
+diff --git a/Telegram/SourceFiles/intro/intro_widget.cpp b/Telegram/SourceFiles/intro/intro_widget.cpp
+index f19fce5..6a47d8d 100644
+--- a/Telegram/SourceFiles/intro/intro_widget.cpp
++++ b/Telegram/SourceFiles/intro/intro_widget.cpp
+@@ -46,13 +46,225 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
+ #include "api/api_text_entities.h"
+ #include "styles/style_layers.h"
+ #include "styles/style_intro.h"
++#include "ui/painter.h"
+ #include "base/qt/qt_common_adapters.h"
+ 
++#include <QtGui/QLinearGradient>
++#include <QtGui/QPainterPath>
++#include <QtGui/QRadialGradient>
++#include <array>
++#include <cmath>
++
+ namespace Intro {
+ namespace {
+ 
+ using namespace ::Intro::details;
+ 
++[[nodiscard]] QRect ComputeSparkLoginCardRect(
++		const QRect &bounds,
++		int contentTop,
++		bool isQr) {
++	const int w = bounds.width();
++	const int h = bounds.height();
++	const int cardW = std::clamp(
++		style::ConvertScale(isQr ? 448 : 436),
++		std::min(300, std::max(1, w - 24)),
++		std::max(300, w - 40));
++	const int topY = std::max(
++		style::ConvertScale(20),
++		contentTop - style::ConvertScale(isQr ? 18 : 26));
++	const int desiredH = style::ConvertScale(isQr ? 548 : 498);
++	const int cardH = std::min(desiredH, std::max(280, h - topY - style::ConvertScale(20)));
++	return QRect((w - cardW) / 2, topY, cardW, cardH);
++}
++
++void PaintSparkLoginMotionBackdrop(
++		QPainter &p,
++		const QRect &bounds,
++		const QRect &cardRect,
++		double t,
++		const QPointF &smoothPointer,
++		bool isStartCover) {
++	if (bounds.isEmpty()) {
++		return;
++	}
++	p.save();
++	PainterHighQualityEnabler hq(p);
++
++	const double w = double(bounds.width());
++	const double h = double(bounds.height());
++	const double px = smoothPointer.x();
++	const double py = smoothPointer.y();
++
++	QLinearGradient baseGrad(0.0, 0.0, w, h);
++	baseGrad.setColorAt(0.0, QColor(7, 8, 15));
++	baseGrad.setColorAt(0.5, QColor(11, 13, 24));
++	baseGrad.setColorAt(1.0, QColor(6, 7, 13));
++	p.fillRect(bounds, baseGrad);
++
++	struct AuroraLobe {
++		double cxBase, cyBase, rx, ry, freqX, freqY, phase, radiusFrac, parallax;
++		QColor core, mid;
++	};
++	static const std::array<AuroraLobe, 4> kLobes = { {
++		{ 0.24, 0.28, 0.14, 0.11, 0.37, 0.29, 0.0, 0.56, 26.0, QColor(88, 101, 242, 118), QColor(88, 101, 242, 34) },
++		{ 0.78, 0.26, 0.13, 0.14, 0.31, 0.41, 1.8, 0.52, -22.0, QColor(139, 92, 246, 112), QColor(168, 85, 247, 30) },
++		{ 0.72, 0.78, 0.15, 0.10, 0.27, 0.35, 3.4, 0.50, 18.0, QColor(34, 211, 238, 84), QColor(56, 189, 248, 22) },
++		{ 0.26, 0.76, 0.12, 0.12, 0.43, 0.23, 4.9, 0.48, -16.0, QColor(192, 38, 211, 72), QColor(124, 58, 237, 20) },
++	} };
++
++	const double minDim = std::min(w, h);
++	p.setPen(Qt::NoPen);
++	for (const auto &lobe : kLobes) {
++		const double cx = (lobe.cxBase + std::sin(t * lobe.freqX + lobe.phase) * lobe.rx) * w + px * lobe.parallax;
++		const double cy = (lobe.cyBase + std::cos(t * lobe.freqY + lobe.phase * 1.3) * lobe.ry) * h + py * lobe.parallax;
++		const double rad = minDim * lobe.radiusFrac * (0.94 + 0.06 * std::sin(t * 0.6 + lobe.phase));
++		QRadialGradient rg(QPointF(cx, cy), rad);
++		rg.setColorAt(0.0, lobe.core);
++		rg.setColorAt(0.45, lobe.mid);
++		rg.setColorAt(1.0, QColor(lobe.core.red(), lobe.core.green(), lobe.core.blue(), 0));
++		p.setBrush(rg);
++		p.drawEllipse(QPointF(cx, cy), rad, rad);
++	}
++
++	for (int wave = 0; wave < 3; ++wave) {
++		QPainterPath path;
++		const double baseY = h * (0.34 + wave * 0.18);
++		const double amp = 24.0 + wave * 12.0;
++		const double freq = 0.0042 + wave * 0.0011;
++		const double speed = 0.85 + wave * 0.28;
++		const int steps = 28;
++		for (int i = 0; i <= steps; ++i) {
++			const double x = (w * i) / double(steps);
++			const double y = baseY
++				+ std::sin(x * freq + t * speed + wave * 1.7) * amp
++				+ std::cos(x * freq * 0.55 - t * speed * 0.65) * (amp * 0.45)
++				+ py * (8.0 + wave * 4.0);
++			if (i == 0) path.moveTo(x, y);
++			else path.lineTo(x, y);
++		}
++		QLinearGradient waveGrad(0.0, baseY, w, baseY);
++		const QColor c0 = (wave == 1) ? QColor(34, 211, 238, 0) : QColor(139, 92, 246, 0);
++		const QColor c1 = (wave == 1) ? QColor(34, 211, 238, 42) : QColor(129, 140, 248, 46);
++		waveGrad.setColorAt(0.0, c0);
++		waveGrad.setColorAt(0.32, c1);
++		waveGrad.setColorAt(0.68, QColor(168, 85, 247, 36));
++		waveGrad.setColorAt(1.0, c0);
++		p.setBrush(Qt::NoBrush);
++		p.setPen(QPen(QBrush(waveGrad), 1.6 + wave * 0.5));
++		p.drawPath(path);
++	}
++
++	const int spacing = style::ConvertScale(34);
++	const QPointF center(w * 0.5 + px * 10.0, h * 0.5 + py * 10.0);
++	const double maxDist = std::max(1.0, std::hypot(w * 0.5, h * 0.5));
++	p.setPen(Qt::NoPen);
++	for (int gy = spacing / 2; gy < bounds.height(); gy += spacing) {
++		for (int gx = spacing / 2; gx < bounds.width(); gx += spacing) {
++			const double d = std::hypot(gx - center.x(), gy - center.y()) / maxDist;
++			const double fade = std::clamp(1.0 - d * 1.15, 0.0, 1.0);
++			if (fade <= 0.05) continue;
++			p.setBrush(QColor(186, 198, 255, int(std::lround(fade * 26.0))));
++			p.drawEllipse(QPointF(gx, gy), 1.15, 1.15);
++		}
++	}
++
++	const QPointF cardCenter(cardRect.center().x() + px * 6.0, cardRect.center().y() + py * 6.0);
++	const double ringBase = std::max(cardRect.width(), cardRect.height()) * 0.58;
++	p.setBrush(Qt::NoBrush);
++	for (int rIdx = 0; rIdx < 2; ++rIdx) {
++		const double r = ringBase + rIdx * style::ConvertScale(46) + std::sin(t * 0.7 + rIdx) * 6.0;
++		QLinearGradient rg(cardCenter.x() - r, cardCenter.y() - r, cardCenter.x() + r, cardCenter.y() + r);
++		rg.setColorAt(0.0, QColor(99, 102, 241, rIdx == 0 ? 54 : 26));
++		rg.setColorAt(0.5, QColor(34, 211, 238, rIdx == 0 ? 34 : 18));
++		rg.setColorAt(1.0, QColor(168, 85, 247, rIdx == 0 ? 48 : 22));
++		p.setPen(QPen(QBrush(rg), 1.2));
++		p.drawEllipse(cardCenter, r, r * (rIdx == 0 ? 0.92 : 0.86));
++	}
++
++	p.setPen(Qt::NoPen);
++	constexpr int kParticleCount = 26;
++	for (int i = 0; i < kParticleCount; ++i) {
++		const double seed = double(i) * 1.61803398875;
++		const double depth = 0.4 + 0.6 * std::fmod(seed * 2.3, 1.0);
++		const double xFrac = std::fmod(seed * 0.73 + std::sin(t * 0.14 * depth + seed) * 0.03 + 10.0, 1.0);
++		const double yFrac = std::fmod(1.0 - std::fmod(seed * 0.41 + t * (0.018 + depth * 0.022), 1.0) + 1.0, 1.0);
++		const double x = xFrac * w + px * depth * 18.0;
++		const double y = yFrac * h + py * depth * 18.0;
++		const double twinkle = 0.35 + 0.65 * (0.5 + 0.5 * std::sin(t * (1.8 + depth * 1.6) + seed * 5.0));
++		const double sz = (1.3 + depth * 2.4) * twinkle;
++		const int alpha = int(std::lround(twinkle * (75.0 + depth * 95.0)));
++
++		p.setBrush((i % 3 == 0)
++			? QColor(34, 211, 238, alpha)
++			: ((i % 3 == 1) ? QColor(167, 139, 250, alpha) : QColor(235, 242, 255, alpha)));
++
++		if (i % 4 == 0) {
++			QPainterPath star;
++			star.moveTo(x, y - sz * 1.6);
++			star.lineTo(x + sz * 0.45, y - sz * 0.45);
++			star.lineTo(x + sz * 1.6, y);
++			star.lineTo(x + sz * 0.45, y + sz * 0.45);
++			star.lineTo(x, y + sz * 1.6);
++			star.lineTo(x - sz * 0.45, y + sz * 0.45);
++			star.lineTo(x - sz * 1.6, y);
++			star.lineTo(x - sz * 0.45, y - sz * 0.45);
++			star.closeSubpath();
++			p.drawPath(star);
++		} else {
++			p.drawEllipse(QPointF(x, y), sz * 0.75, sz * 0.75);
++		}
++	}
++
++	if (!cardRect.isEmpty()) {
++		const qreal radius = style::ConvertScale(24);
++		for (int s = 3; s >= 1; --s) {
++			const int expand = s * style::ConvertScale(5);
++			p.setPen(Qt::NoPen);
++			p.setBrush(QColor(0, 0, 0, 26 * (4 - s)));
++			p.drawRoundedRect(
++				cardRect.adjusted(-expand, -expand + 4, expand, expand + 6),
++				radius + expand * 0.5,
++				radius + expand * 0.5);
++		}
++
++		QLinearGradient cardBg(cardRect.topLeft(), cardRect.bottomRight());
++		cardBg.setColorAt(0.0, QColor(18, 21, 34, 218));
++		cardBg.setColorAt(0.55, QColor(14, 16, 26, 224));
++		cardBg.setColorAt(1.0, QColor(11, 13, 22, 232));
++		p.setPen(Qt::NoPen);
++		p.setBrush(cardBg);
++		p.drawRoundedRect(cardRect, radius, radius);
++
++		QRadialGradient topAura(
++			QPointF(cardRect.center().x(), cardRect.top() + style::ConvertScale(isStartCover ? 74 : 24)),
++			cardRect.width() * 0.62);
++		topAura.setColorAt(0.0, QColor(112, 102, 245, 58));
++		topAura.setColorAt(0.55, QColor(56, 189, 248, 16));
++		topAura.setColorAt(1.0, QColor(0, 0, 0, 0));
++		QPainterPath cardClip;
++		cardClip.addRoundedRect(QRectF(cardRect), radius, radius);
++		p.save();
++		p.setClipPath(cardClip);
++		p.fillRect(cardRect, topAura);
++		p.restore();
++
++		const double sweep = 0.5 + 0.5 * std::sin(t * 0.9);
++		QLinearGradient rim(
++			QPointF(cardRect.left() + cardRect.width() * (sweep - 0.5), cardRect.top()),
++			QPointF(cardRect.right() - cardRect.width() * (0.5 - sweep), cardRect.bottom()));
++		rim.setColorAt(0.0, QColor(139, 92, 246, 130));
++		rim.setColorAt(0.35, QColor(255, 255, 255, 62));
++		rim.setColorAt(0.7, QColor(34, 211, 238, 74));
++		rim.setColorAt(1.0, QColor(255, 255, 255, 20));
++		p.setBrush(Qt::NoBrush);
++		p.setPen(QPen(QBrush(rim), 1.25));
++		p.drawRoundedRect(QRectF(cardRect).adjusted(0.6, 0.6, -0.6, -0.6), radius, radius);
++	}
++
++	p.restore();
++}
++
+ [[nodiscard]] QString ComputeNewAccountCountry() {
+ 	if (const auto parent
+ 		= Core::App().domain().maybeLastOrSomeAuthedAccount()) {
+@@ -164,6 +376,25 @@ Widget::Widget(
+ 	getStep()->showFast();
+ 	setInnerFocus();
+ 
++	_loginMotionTimer.setInterval(33);
++	QObject::connect(&_loginMotionTimer, &QTimer::timeout, this, [this] {
++		if (!isVisible() || anim::Disabled() || window()->isMinimized()) {
++			return;
++		}
++		const auto now = crl::now();
++		const double dt = (_lastMotionTickMs > 0)
++			? std::clamp(double(now - _lastMotionTickMs) / 1000.0, 0.008, 0.08)
++			: 0.033;
++		_lastMotionTickMs = now;
++		_loginMotionTime += dt;
++		_loginSmoothPointer += (_loginPointerNorm - _loginSmoothPointer) * 0.08;
++		update();
++	});
++	if (!anim::Disabled()) {
++		_lastMotionTickMs = crl::now();
++		_loginMotionTimer.start();
++	}
++
+ 	cSetPasswordRecovered(false);
+ 
+ 	if (!Core::UpdaterDisabled()) {
+@@ -806,7 +1037,45 @@ void Widget::paintEvent(QPaintEvent *e) {
+ 		_showAnimation->paintContents(p);
+ 		return;
+ 	}
+-	p.fillRect(e->rect(), st::windowBg);
++	const bool isCover = !_stepHistory.empty() && getStep()->hasCover();
++	const int contentTop = !_stepHistory.empty()
++		? getStep()->contentTop()
++		: std::max(st::introStepTopMin, (height() - st::introHeight) / 2);
++	const QRect cardRect = ComputeSparkLoginCardRect(
++		rect(),
++		contentTop,
++		!isCover);
++	PaintSparkLoginMotionBackdrop(
++		p,
++		rect(),
++		cardRect,
++		_loginMotionTime,
++		_loginSmoothPointer,
++		isCover);
++}
++
++void Widget::mouseMoveEvent(QMouseEvent *e) {
++	if (width() > 0 && height() > 0) {
++		const double nx = (e->position().x() / double(width())) * 2.0 - 1.0;
++		const double ny = (e->position().y() / double(height())) * 2.0 - 1.0;
++		_loginPointerNorm = QPointF(
++			std::clamp(nx, -1.0, 1.0),
++			std::clamp(ny, -1.0, 1.0));
++	}
++	RpWidget::mouseMoveEvent(e);
++}
++
++void Widget::showEvent(QShowEvent *e) {
++	RpWidget::showEvent(e);
++	if (!anim::Disabled() && !_loginMotionTimer.isActive()) {
++		_lastMotionTickMs = crl::now();
++		_loginMotionTimer.start();
++	}
++}
++
++void Widget::hideEvent(QHideEvent *e) {
++	_loginMotionTimer.stop();
++	RpWidget::hideEvent(e);
+ }
+ 
+ void Widget::resizeEvent(QResizeEvent *e) {
+diff --git a/Telegram/SourceFiles/intro/intro_widget.h b/Telegram/SourceFiles/intro/intro_widget.h
+index 76c455c..61f409a 100644
+--- a/Telegram/SourceFiles/intro/intro_widget.h
++++ b/Telegram/SourceFiles/intro/intro_widget.h
+@@ -14,6 +14,9 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
+ #include "core/core_cloud_password.h"
+ #include "media/player/media_player_float.h"
+ 
++#include <QtCore/QPointF>
++#include <QtCore/QTimer>
++
+ namespace Main {
+ class Account;
+ } // namespace Main
+@@ -122,6 +125,9 @@ protected:
+ 	void paintEvent(QPaintEvent *e) override;
+ 	void resizeEvent(QResizeEvent *e) override;
+ 	void keyPressEvent(QKeyEvent *e) override;
++	void mouseMoveEvent(QMouseEvent *e) override;
++	void showEvent(QShowEvent *e) override;
++	void hideEvent(QHideEvent *e) override;
+ 
+ private:
+ 	void setupStep();
+@@ -216,6 +222,12 @@ private:
+ 	bool _nextShown = true;
+ 	Ui::Animations::Simple _nextShownAnimation;
+ 
++	double _loginMotionTime = 0.0;
++	QPointF _loginPointerNorm = QPointF(0.0, 0.0);
++	QPointF _loginSmoothPointer = QPointF(0.0, 0.0);
++	QTimer _loginMotionTimer;
++	crl::time _lastMotionTickMs = 0;
++
+ 	mtpRequestId _resetRequest = 0;
+ 
+ };
 diff --git a/Telegram/SourceFiles/main/main_domain.cpp b/Telegram/SourceFiles/main/main_domain.cpp
 index 4b94ea1..c0c8b1e 100644
 --- a/Telegram/SourceFiles/main/main_domain.cpp

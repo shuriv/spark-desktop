@@ -230,9 +230,7 @@ private:
 
 } // namespace
 
-// ---------------------------------------------------------------------------
 // MemorySnapshotCache
-// ---------------------------------------------------------------------------
 
 MemorySnapshotCache &MemorySnapshotCache::instance() {
 	static MemorySnapshotCache cache;
@@ -405,9 +403,7 @@ MemorySnapshotCache::Stats MemorySnapshotCache::stats() const {
 	};
 }
 
-// ---------------------------------------------------------------------------
 // Database
-// ---------------------------------------------------------------------------
 
 void Database::DbDeleter::operator()(sqlite3 *db) const noexcept {
 	if (db) {
@@ -582,9 +578,7 @@ void Database::drain() {
 	_writer.drain();
 }
 
-// ---------------------------------------------------------------------------
 // StorageQueue
-// ---------------------------------------------------------------------------
 
 StorageQueue &StorageQueue::instance() {
 	static StorageQueue queue;
@@ -1085,9 +1079,7 @@ void StorageQueue::upsertMessageIndex(
 
 #undef SPARK_ENQUEUE
 
-// ---------------------------------------------------------------------------
 // Storage facade
-// ---------------------------------------------------------------------------
 
 MsgId Storage::getLocalReadMaxId(
 		AccountId accountId,

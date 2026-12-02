@@ -95,11 +95,9 @@ private:
 } // namespace Spark
 
 #if defined(SPARK_HIDDEN_MODULE_LLAMA)
-// ---------------------------------------------------------------------------
 // C ABI exported by the hidden-visibility spark_llama_engine shared module.
 // The main application (compiled with SPARK_HIDDEN_MODULE_LLAMA=1) calls these
 // instead of linking a second ggml copy. All parameters are plain C types.
-// ---------------------------------------------------------------------------
 extern "C" {
 
 // Generate `prompt` with `model`. Each UTF-8 token piece is delivered through

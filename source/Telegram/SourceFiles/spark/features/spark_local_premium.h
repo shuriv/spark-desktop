@@ -62,7 +62,7 @@ public:
 		std::uint64_t backgroundEmojiId);
 	static void clearAll(AccountId accountId);
 
-	// ---- Local Per-Chat Custom Wallpapers ----------------------------------
+	// Local Per-Chat Custom Wallpapers
 	[[nodiscard]] static LocalChatWallpaper chatWallpaper(
 		AccountId accountId,
 		PeerId peerId);
@@ -73,13 +73,13 @@ public:
 	static void clearChatWallpaper(AccountId accountId, PeerId peerId);
 	[[nodiscard]] static rpl::producer<PeerId> chatWallpaperChanged();
 
-	// ---- Custom Application / Taskbar / Tray Icon Switcher -----------------
+	// Custom Application / Taskbar / Tray Icon Switcher
 	[[nodiscard]] static AppIconPreset appIconPreset();
 	static void setAppIconPreset(AppIconPreset preset);
 	[[nodiscard]] static QImage customAppIconImage();
 	[[nodiscard]] static std::uint64_t customAppIconRevision() noexcept;
 
-	// ---- Auto-Status by Active Windows Process -----------------------------
+	// Auto-Status by Active Windows Process
 	[[nodiscard]] static bool autoStatusByAppEnabled();
 	static void setAutoStatusByAppEnabled(bool enabled);
 	[[nodiscard]] static QString detectedActivityStatus();

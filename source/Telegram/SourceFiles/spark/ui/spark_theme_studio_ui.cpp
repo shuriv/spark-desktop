@@ -37,6 +37,7 @@
 #include <QtCore/QPointer>
 #include <QtCore/QSaveFile>
 #include <QtCore/QTimer>
+#include <QtGui/QMouseEvent>
 #include <QtGui/QPainterPath>
 
 #include <crl/crl_on_main.h>
@@ -95,7 +96,7 @@ struct ThemePreset final {
 	std::array<uint32_t, SurfaceTheme::kRoleCount> rgb;
 };
 
-// 6 restrained, high-contrast desktop presets (zero neon/gimmick themes).
+// 6 restrained, high-contrast desktop presets .
 constexpr std::array<ThemePreset, 6> kCuratedPresets = { {
 	{
 		"Discord Frost",
@@ -375,7 +376,7 @@ void ShowThemeStudioBox(
 			const auto container = box->verticalLayout();
 			const auto hoveredRole = box->lifetime().make_state<rpl::variable<int>>(-1);
 
-			// ---- Inline WCAG Contrast Readability Warning ----
+			// Inline WCAG Contrast Readability Warning
 			{
 				auto warnInner = object_ptr<::Ui::VerticalLayout>(container);
 				const auto warnText = box->lifetime().make_state<rpl::variable<QString>>(QString());
@@ -408,16 +409,63 @@ void ShowThemeStudioBox(
 				SurfaceTheme::changes() | rpl::on_next(syncWarning, warnWrap->lifetime());
 			}
 
-			// ---- Live Layered Mini-Preview (Highlights Hovered Role & Composer Style) ----
+			// Live proportional preview (16:9 desktop mockup, drag to adjust wallpaper focal point)
 			{
+				const int previewH = style::ConvertScale(232);
 				const auto preview = container->add(
 					object_ptr<::Ui::RpWidget>(container),
 					st::boxRowPadding + QMargins(0, 4, 0, 8));
-				preview->resize(st::boxWideWidth, 148);
-				preview->setMinimumHeight(148);
+				preview->resize(st::boxWideWidth, previewH);
+				preview->setMinimumHeight(previewH);
+				preview->setCursor(style::cur_pointer);
+
+				struct PreviewDragState {
+					bool dragging = false;
+					QPoint startPos;
+					int startOx = 0;
+					int startOy = 0;
+					crl::time lastFramePaintMs = 0;
+				};
+				const auto drag = preview->lifetime().make_state<PreviewDragState>();
+
+				preview->events() | rpl::on_next([=](not_null<QEvent*> ev) {
+					if (!WallpaperEngine::hasActiveWallpaper()) {
+						drag->dragging = false;
+						return;
+					}
+					if (ev->type() == QEvent::MouseButtonPress) {
+						const auto *me = static_cast<QMouseEvent*>(ev.get());
+						if (me->button() == Qt::LeftButton) {
+							drag->dragging = true;
+							drag->startPos = me->pos();
+							drag->startOx = WallpaperEngine::offsetXPercent();
+							drag->startOy = WallpaperEngine::offsetYPercent();
+						}
+					} else if (ev->type() == QEvent::MouseMove && drag->dragging) {
+						const auto *me = static_cast<QMouseEvent*>(ev.get());
+						const int dx = me->pos().x() - drag->startPos.x();
+						const int dy = me->pos().y() - drag->startPos.y();
+						const int w = std::max(1, preview->width());
+						const int h = std::max(1, preview->height());
+						WallpaperEngine::setOffsetXPercent(
+							std::clamp(drag->startOx + (dx * 220) / w, -100, 100));
+						WallpaperEngine::setOffsetYPercent(
+							std::clamp(drag->startOy + (dy * 220) / h, -100, 100));
+						preview->update();
+					} else if (ev->type() == QEvent::MouseButtonRelease) {
+						drag->dragging = false;
+					}
+				}, preview->lifetime());
 
 				SurfaceTheme::changes() | rpl::on_next([=] {
 					preview->update();
+				}, preview->lifetime());
+				WallpaperEngine::framesChanged() | rpl::on_next([=] {
+					const auto now = crl::now();
+					if (now - drag->lastFramePaintMs >= 33) {
+						drag->lastFramePaintMs = now;
+						preview->update();
+					}
 				}, preview->lifetime());
 				hoveredRole->changes() | rpl::on_next([=](int) {
 					preview->update();
@@ -431,69 +479,128 @@ void ShowThemeStudioBox(
 					clipPath.addRoundedRect(bounds, st::roundRadiusLarge, st::roundRadiusLarge);
 					p.setClipPath(clipPath);
 
-					if (WallpaperEngine::hasActiveWallpaper()) {
-						const auto *topWin = preview->window();
-						const auto winSize = (topWin && !topWin->size().isEmpty())
-							? topWin->size()
-							: QSize(1280, 720);
-						const auto pix = WallpaperEngine::acquireWindowPixmap(
-							winSize,
-							preview->devicePixelRatioF());
-						if (!pix.isNull()) {
-							p.drawPixmap(bounds, pix, pix.rect());
+					const int railW = std::max(24, bounds.width() / 16);
+					const int sideW = std::max(96, bounds.width() / 4);
+					const int chatLeft = railW + sideW;
+					const int chatW = std::max(60, bounds.width() - chatLeft);
+					const int hdrH = 26;
+					const int pinH = 16;
+					const int compH = 34;
+
+					const QRect railRect(0, 0, railW, bounds.height());
+					const QRect sideRect(railW, 0, sideW, bounds.height());
+					const QRect hdrRect(chatLeft, 0, chatW, hdrH);
+					const QRect pinRect(chatLeft, hdrH, chatW, pinH);
+					const QRect chatRect(chatLeft, hdrH + pinH, chatW, bounds.height() - hdrH - pinH - compH);
+					const QRect compArea(chatLeft, bounds.height() - compH, chatW, compH);
+					const QRect fullChatCol(chatLeft, 0, chatW, bounds.height());
+
+					const bool hasWp = WallpaperEngine::hasActiveWallpaper();
+					const bool chatOnly = (WallpaperEngine::scope() == WallpaperScope::ChatOnly);
+
+					p.fillRect(bounds, st::windowBg);
+					if (hasWp) {
+						if (chatOnly) {
+							const auto pix = WallpaperEngine::renderPreviewPixmap(
+								fullChatCol.size(),
+								preview->devicePixelRatioF());
+							if (!pix.isNull()) {
+								p.drawPixmap(fullChatCol.topLeft(), pix);
+							}
 						} else {
-							p.fillRect(bounds, st::windowBg);
+							const auto pix = WallpaperEngine::renderPreviewPixmap(
+								bounds.size(),
+								preview->devicePixelRatioF());
+							if (!pix.isNull()) {
+								p.drawPixmap(bounds.topLeft(), pix);
+							}
 						}
-					} else {
-						p.fillRect(bounds, st::windowBgOver);
 					}
 
 					const auto alphaOf = [](int pct) {
 						return std::clamp(pct * 255 / 100, 0, 255);
 					};
 					const auto withA = [&](const QColor &c, int pct) {
-						return QColor(c.red(), c.green(), c.blue(), alphaOf(pct));
+						return QColor(c.red(), c.green(), c.blue(), hasWp ? alphaOf(pct) : 255);
 					};
 
-					const QRect railRect(0, 0, 26, bounds.height());
-					const QRect sideRect(26, 0, 112, bounds.height());
-					const QRect hdrRect(138, 0, bounds.width() - 138, 24);
-					const QRect pinRect(138, 24, bounds.width() - 138, 16);
-					const QRect chatRect(138, 40, bounds.width() - 138, bounds.height() - 72);
-					const QRect compArea(138, bounds.height() - 32, bounds.width() - 138, 32);
+					p.fillRect(railRect, (hasWp && !chatOnly) ? withA(st::sideBarBg->c, SurfaceTheme::folderRailGlassOpacityPercent()) : st::sideBarBg->c);
+					p.fillRect(sideRect, (hasWp && !chatOnly) ? withA(st::dialogsBg->c, SurfaceTheme::sidebarGlassOpacityPercent()) : st::dialogsBg->c);
+					p.fillRect(hdrRect, (hasWp && !chatOnly) ? withA(st::topBarBg->c, SurfaceTheme::headerGlassOpacityPercent()) : st::topBarBg->c);
+					p.fillRect(pinRect, (hasWp && !chatOnly) ? withA(st::historyPinnedBg->c, SurfaceTheme::headerGlassOpacityPercent()) : st::historyPinnedBg->c);
+					if (hasWp) {
+						const int chatAlpha = std::clamp(SurfaceTheme::chatGlassOpacityPercent() * 255 / 140, 10, 175);
+						const auto bg = st::windowBg->c;
+						p.fillRect(chatRect, QColor(bg.red(), bg.green(), bg.blue(), chatAlpha));
+					} else {
+						p.fillRect(chatRect, st::windowBgOver);
+					}
 
-					p.fillRect(railRect, withA(st::sideBarBg->c, SurfaceTheme::folderRailGlassOpacityPercent()));
-					p.fillRect(sideRect, withA(st::dialogsBg->c, SurfaceTheme::sidebarGlassOpacityPercent()));
-					p.fillRect(hdrRect, withA(st::topBarBg->c, SurfaceTheme::headerGlassOpacityPercent()));
-					p.fillRect(pinRect, withA(st::historyPinnedBg->c, SurfaceTheme::headerGlassOpacityPercent()));
-					p.fillRect(chatRect, withA(st::windowBg->c, SurfaceTheme::chatGlassOpacityPercent()));
+					// Subtle panel dividers
+					p.fillRect(railW, 0, 1, bounds.height(), QColor(255, 255, 255, 18));
+					p.fillRect(chatLeft, 0, 1, bounds.height(), QColor(255, 255, 255, 18));
 
-					// Search pill & active chat row
+					// Folder rail dots
 					p.setPen(Qt::NoPen);
+					for (int i = 0; i < 4; ++i) {
+						p.setBrush(i == 0 ? st::windowBgActive->c : QColor(255, 255, 255, 42));
+						p.drawRoundedRect(QRect((railW - 10) / 2, 12 + i * 24, 10, 10), 4, 4);
+					}
+
+					// Search bar & chat list rows
 					p.setBrush(st::filterInputInactiveBg);
-					p.drawRoundedRect(QRect(32, 6, 100, 14), 7, 7);
+					p.drawRoundedRect(QRect(railW + 7, 7, sideW - 14, 15), 7, 7);
 					p.setBrush(st::dialogsBgActive);
-					p.drawRoundedRect(QRect(32, 28, 100, 22), 6, 6);
+					p.drawRoundedRect(QRect(railW + 6, 30, sideW - 12, 26), 6, 6);
+					for (int i = 0; i < 3; ++i) {
+						p.setBrush(QColor(255, 255, 255, 20));
+						p.drawRoundedRect(QRect(railW + 6, 62 + i * 30, sideW - 12, 24), 6, 6);
+					}
 
-					// Mini unread divider + bubbles
-					p.setBrush(st::historyUnreadBarBg);
-					p.drawRoundedRect(QRect(148, 45, bounds.width() - 158, 12), 4, 4);
+					// Header title bar indicator & pinned accent
+					p.setBrush(QColor(255, 255, 255, 45));
+					p.drawRoundedRect(QRect(chatLeft + 10, 9, 68, 7), 3, 3);
+					p.setBrush(st::windowBgActive);
+					p.drawRoundedRect(QRect(chatLeft + 10, hdrH + 4, 2, 8), 1, 1);
+
+					// Compact realistic message bubbles
+					const int bTop = hdrH + pinH + 16;
 					p.setBrush(st::msgInBg);
-					p.drawRoundedRect(QRect(148, 62, 118, 20), 7, 7);
+					p.drawRoundedRect(QRect(chatLeft + 12, bTop, std::min(138, chatW / 2), 22), 8, 8);
 					p.setBrush(st::msgOutBg);
-					p.drawRoundedRect(QRect(bounds.width() - 122, 86, 112, 20), 7, 7);
+					p.drawRoundedRect(QRect(bounds.width() - std::min(126, chatW / 2) - 12, bTop + 30, std::min(126, chatW / 2), 22), 8, 8);
+					p.setBrush(st::msgInBg);
+					p.drawRoundedRect(QRect(chatLeft + 12, bTop + 60, std::min(96, chatW / 3), 22), 8, 8);
 
-					// Mini composer reflecting FloatingPill vs DockedBar
+					// Composer preview reflecting FloatingPill vs DockedBar
 					if (SurfaceTheme::composerStyle() == ComposerStyle::FloatingPill) {
-						const QRect pill = compArea.adjusted(8, 3, -8, -5);
+						const QRect pill = compArea.adjusted(10, 4, -10, -6);
 						p.setBrush(withA(st::historyComposeAreaBg->c, SurfaceTheme::composerGlassOpacityPercent()));
-						p.setPen(QPen(QColor(255, 255, 255, 32), 1.0));
-						p.drawRoundedRect(pill, 10, 10);
+						p.setPen(QPen(QColor(255, 255, 255, 36), 1.0));
+						p.drawRoundedRect(pill, 11, 11);
 					} else {
 						p.fillRect(compArea, withA(st::historyComposeAreaBg->c, SurfaceTheme::composerGlassOpacityPercent()));
 						p.setPen(Qt::NoPen);
 						p.setBrush(st::filterInputInactiveBg);
-						p.drawRoundedRect(compArea.adjusted(8, 5, -8, -5), 8, 8);
+						p.drawRoundedRect(compArea.adjusted(10, 6, -10, -6), 8, 8);
+					}
+
+					// Resolution & framing badge when wallpaper is active
+					if (hasWp) {
+						const QSize res = WallpaperEngine::sourceResolution();
+						QString badgeText = res.isValid()
+							? QStringLiteral("%1×%2 · %3%").arg(res.width()).arg(res.height()).arg(WallpaperEngine::zoomPercent())
+							: QStringLiteral("%1%").arg(WallpaperEngine::zoomPercent());
+						QFont bf = st::normalFont->f;
+						bf.setPixelSize(style::ConvertScale(10));
+						p.setFont(bf);
+						const int bw = QFontMetrics(bf).horizontalAdvance(badgeText) + 14;
+						const QRect badgeRect(bounds.width() - bw - 8, 5, bw, 17);
+						p.setPen(Qt::NoPen);
+						p.setBrush(QColor(0, 0, 0, 145));
+						p.drawRoundedRect(badgeRect, 8, 8);
+						p.setPen(QColor(240, 244, 255));
+						p.drawText(badgeRect, Qt::AlignCenter, badgeText);
 					}
 
 					// Highlight hovered role region
@@ -501,11 +608,11 @@ void ShowThemeStudioBox(
 					QRect hlRect;
 					if (hl == int(UiElementColorRole::FolderRailBg)) hlRect = railRect;
 					else if (hl == int(UiElementColorRole::SidebarBg)) hlRect = sideRect;
-					else if (hl == int(UiElementColorRole::SidebarActiveBg)) hlRect = QRect(32, 28, 100, 22);
-					else if (hl == int(UiElementColorRole::HeaderBg)) hlRect = QRect(138, 0, bounds.width() - 138, 40);
+					else if (hl == int(UiElementColorRole::SidebarActiveBg)) hlRect = QRect(railW + 6, 30, sideW - 12, 26);
+					else if (hl == int(UiElementColorRole::HeaderBg)) hlRect = QRect(chatLeft, 0, chatW, hdrH + pinH);
 					else if (hl == int(UiElementColorRole::ComposerBg)) hlRect = compArea.adjusted(4, 2, -4, -3);
-					else if (hl == int(UiElementColorRole::IncomingBubbleBg)) hlRect = QRect(148, 62, 118, 20);
-					else if (hl == int(UiElementColorRole::OutgoingBubbleBg)) hlRect = QRect(bounds.width() - 122, 86, 112, 20);
+					else if (hl == int(UiElementColorRole::IncomingBubbleBg)) hlRect = QRect(chatLeft + 12, bTop, std::min(138, chatW / 2), 22);
+					else if (hl == int(UiElementColorRole::OutgoingBubbleBg)) hlRect = QRect(bounds.width() - std::min(126, chatW / 2) - 12, bTop + 30, std::min(126, chatW / 2), 22);
 					if (!hlRect.isEmpty()) {
 						p.setBrush(Qt::NoBrush);
 						p.setPen(QPen(st::windowBgActive->c, 2.0));
@@ -522,7 +629,7 @@ void ShowThemeStudioBox(
 				}, preview->lifetime());
 			}
 
-			// ---- Section 1: Curated Presets & Composer Style ----
+			// Curated Presets & Composer Style
 			::Ui::AddSubsectionTitle(
 				container,
 				Spark::TrValue("Theme Presets", "Пресеты тем", "Design-Vorlagen"));
@@ -656,7 +763,7 @@ void ShowThemeStudioBox(
 				});
 			}
 
-			// Auto-Palette from Wallpaper (no cringe emoji prefix)
+			// Auto-Palette from Wallpaper
 			{
 				const auto magicBtn = ::Settings::AddButtonWithIcon(
 					container,
@@ -697,7 +804,7 @@ void ShowThemeStudioBox(
 				});
 			}
 
-			// ---- Section 2: Whole-App Wallpaper & 5 Glass Layers ----
+			// Whole-App Wallpaper & 5 Glass Layers
 			::Ui::AddSkip(container);
 			::Ui::AddDivider(container);
 			::Ui::AddSkip(container);
@@ -780,6 +887,136 @@ void ShowThemeStudioBox(
 				)->setClickedCallback([] {
 					WallpaperEngine::clearWallpaper();
 				});
+
+				// Helper for one-click pill selector strips (Scope, Fit Mode, Aspect Ratio)
+				const auto addPillRow = [&](
+						rpl::producer<QString> title,
+						std::vector<std::pair<QString, int>> items,
+						Fn<int()> readVal,
+						Fn<void(int)> writeVal) {
+					container->add(
+						object_ptr<::Ui::FlatLabel>(
+							container,
+							std::move(title),
+							st::settingsExperimentalTitle),
+						st::settingsExperimentalTitlePadding);
+
+					const int count = int(items.size());
+					const int cols = (count <= 3) ? count : ((count + 1) / 2);
+					const int rows = (count + cols - 1) / cols;
+					constexpr int kPillH = 30;
+					constexpr int kGap = 6;
+					const int gridH = rows * kPillH + (rows - 1) * kGap;
+
+					const auto strip = container->add(
+						object_ptr<::Ui::RpWidget>(container),
+						st::boxRowPadding + QMargins(0, 2, 0, 6));
+					strip->setMinimumHeight(gridH);
+					strip->resize(st::boxWideWidth, gridH);
+
+					auto btns = std::make_shared<std::vector<::Ui::AbstractButton*>>();
+					btns->reserve(count);
+					for (int idx = 0; idx < count; ++idx) {
+						const auto [label, val] = items[idx];
+						const auto btn = ::Ui::CreateChild<::Ui::AbstractButton>(strip);
+						btn->setPointerCursor(true);
+						btns->push_back(btn);
+						btn->setClickedCallback([=] {
+							writeVal(val);
+						});
+						rpl::merge(
+							SurfaceTheme::changes(),
+							WallpaperEngine::framesChanged()
+						) | rpl::on_next([=] {
+							btn->update();
+						}, btn->lifetime());
+						btn->paintRequest() | rpl::on_next([=](QRect) {
+							Painter p(btn);
+							auto hq = PainterHighQualityEnabler(p);
+							const auto b = btn->rect();
+							const bool active = (readVal() == val);
+							const bool over = btn->isOver() || btn->isDown();
+							const QColor fill = active
+								? st::windowBgActive->c
+								: (over ? st::windowBgOver->c.lighter(115) : st::windowBgOver->c);
+							p.setPen(active
+								? Qt::NoPen
+								: QPen(st::windowShadowFg->c, 1.0));
+							p.setBrush(fill);
+							p.drawRoundedRect(QRectF(b).adjusted(0.5, 0.5, -0.5, -0.5), 8, 8);
+							p.setFont(active ? st::normalFont->bold() : st::normalFont);
+							p.setPen(active ? QColor(255, 255, 255) : st::windowFg->c);
+							p.drawText(b.adjusted(6, 0, -6, 0), Qt::AlignCenter, st::normalFont->elided(label, std::max(20, b.width() - 12)));
+						}, btn->lifetime());
+					}
+
+					strip->widthValue() | rpl::on_next([=](int w) {
+						const int colW = std::max(56, (w - kGap * (cols - 1)) / cols);
+						for (int idx = 0; idx < count; ++idx) {
+							const int r = idx / cols;
+							const int c = idx % cols;
+							(*btns)[idx]->setGeometry(
+								c * (colW + kGap),
+								r * (kPillH + kGap),
+								colW,
+								kPillH);
+						}
+					}, strip->lifetime());
+				};
+
+				addPillRow(
+					Spark::TrValue("Wallpaper Area", "Область обоев", "Hintergrundbereich"),
+					{
+						{ Spark::Tr("Whole Window", "Всё окно", "Ganzes Fenster"), int(WallpaperScope::WholeWindow) },
+						{ Spark::Tr("Chat Area Only", "Только область чата", "Nur Chatbereich"), int(WallpaperScope::ChatOnly) },
+					},
+					[] { return int(WallpaperEngine::scope()); },
+					[](int v) { WallpaperEngine::setScope(static_cast<WallpaperScope>(v)); });
+
+				addPillRow(
+					Spark::TrValue("Scaling & Sharpness", "Масштабирование и чёткость", "Skalierung & Schärfe"),
+					{
+						{ Spark::Tr("Smart Fit (Sharp)", "Под разрешение", "Smart (Scharf)"), int(WallpaperFitMode::AdaptiveSharp) },
+						{ Spark::Tr("Fill Screen", "Заполнить", "Ausfüllen"), int(WallpaperFitMode::Cover) },
+						{ Spark::Tr("Fit Whole", "Вписать целиком", "Einpassen"), int(WallpaperFitMode::Contain) },
+						{ Spark::Tr("Original 1:1", "Оригинал 1:1", "Original 1:1"), int(WallpaperFitMode::NativePixel) },
+						{ Spark::Tr("Stretch", "Растянуть", "Strecken"), int(WallpaperFitMode::Stretch) },
+					},
+					[] { return int(WallpaperEngine::fitMode()); },
+					[](int v) { WallpaperEngine::setFitMode(static_cast<WallpaperFitMode>(v)); });
+
+				addPillRow(
+					Spark::TrValue("Frame Aspect Ratio", "Пропорции кадра", "Seitenverhältnis"),
+					{
+						{ Spark::Tr("Auto", "Авто", "Auto"), int(WallpaperAspectPreset::Auto) },
+						{ QStringLiteral("16:9"), int(WallpaperAspectPreset::Ratio16x9) },
+						{ QStringLiteral("16:10"), int(WallpaperAspectPreset::Ratio16x10) },
+						{ QStringLiteral("4:3"), int(WallpaperAspectPreset::Ratio4x3) },
+						{ QStringLiteral("1:1"), int(WallpaperAspectPreset::Ratio1x1) },
+						{ QStringLiteral("9:16"), int(WallpaperAspectPreset::Ratio9x16) },
+					},
+					[] { return int(WallpaperEngine::aspectPreset()); },
+					[](int v) { WallpaperEngine::setAspectPreset(static_cast<WallpaperAspectPreset>(v)); });
+
+				const auto ambToggle = ::Settings::AddButtonWithIcon(
+					container,
+					Spark::TrValue(
+						"Ambient Blur Margins (instead of black bars)",
+						"Размытые края вместо чёрных полос",
+						"Weichgezeichnete Ränder statt Balken"),
+					st::settingsButton,
+					{ &st::menuIconCustomize });
+				ambToggle->toggleOn(
+					rpl::single(WallpaperEngine::ambientMargins())
+					| rpl::then(WallpaperEngine::framesChanged() | rpl::map([] {
+						return WallpaperEngine::ambientMargins();
+					}))
+					| rpl::distinct_until_changed());
+				ambToggle->toggledChanges() | rpl::filter([](bool v) {
+					return v != WallpaperEngine::ambientMargins();
+				}) | rpl::on_next([](bool v) {
+					WallpaperEngine::setAmbientMargins(v);
+				}, ambToggle->lifetime());
 			}
 
 			const auto addSlider = [&](
@@ -801,35 +1038,56 @@ void ShowThemeStudioBox(
 					st::settingsScale,
 					st::settingsScaleLabel,
 					st::normalFont->spacew * 2,
-					st::settingsScaleLabel.style.font->width(u"100%"_q + suffix),
+					st::settingsScaleLabel.style.font->width(u"-100%"_q + suffix),
 					true);
 				target->add(std::move(swl.widget), st::settingsBigScalePadding);
 				const auto slider = swl.slider;
 				const auto label = swl.label;
 				const int count = (maxVal - minVal) + 1;
 				const int initial = std::clamp(read(), minVal, maxVal);
+				const auto lastVal = std::make_shared<int>(initial);
 				label->setText(u"%1%2"_q.arg(initial).arg(suffix));
 				slider->setPseudoDiscrete(
 					count,
 					[minVal](int idx) { return minVal + idx; },
 					initial,
 					[=](int v) {
+						*lastVal = v;
 						label->setText(u"%1%2"_q.arg(v).arg(suffix));
 						write(v);
 					},
 					[=](int v) {
+						*lastVal = v;
 						label->setText(u"%1%2"_q.arg(v).arg(suffix));
 						write(v);
 					});
-				SurfaceTheme::changes() | rpl::on_next([=] {
+				rpl::merge(
+					SurfaceTheme::changes(),
+					WallpaperEngine::framesChanged()
+				) | rpl::on_next([=] {
 					if (slider->isChanging()) {
 						return;
 					}
 					const int cur = std::clamp(read(), minVal, maxVal);
-					label->setText(u"%1%2"_q.arg(cur).arg(suffix));
-					slider->setValue((cur - minVal) / float64(count - 1));
+					if (*lastVal != cur) {
+						*lastVal = cur;
+						label->setText(u"%1%2"_q.arg(cur).arg(suffix));
+						slider->setValue((cur - minVal) / float64(count - 1));
+					}
 				}, slider->lifetime());
 			};
+
+			addSlider(container, Spark::TrValue("Wallpaper Zoom", "Масштаб обоев", "Zoom"), 50, 200, QStringLiteral("%"), [] { return WallpaperEngine::zoomPercent(); }, [](int v) { WallpaperEngine::setZoomPercent(v); });
+			addSlider(container, Spark::TrValue("Horizontal Offset", "Смещение по горизонтали", "Horizontaler Versatz"), -100, 100, QStringLiteral("%"), [] { return WallpaperEngine::offsetXPercent(); }, [](int v) { WallpaperEngine::setOffsetXPercent(v); });
+			addSlider(container, Spark::TrValue("Vertical Offset", "Смещение по вертикали", "Vertikaler Versatz"), -100, 100, QStringLiteral("%"), [] { return WallpaperEngine::offsetYPercent(); }, [](int v) { WallpaperEngine::setOffsetYPercent(v); });
+			::Settings::AddButtonWithIcon(
+				container,
+				Spark::TrValue("Reset Wallpaper Framing", "Сбросить кадрирование обоев", "Ausschnitt zurücksetzen"),
+				st::settingsButtonLight,
+				{ &st::menuIconRestore }
+			)->setClickedCallback([] {
+				WallpaperEngine::resetFraming();
+			});
 
 			addSlider(container, Spark::TrValue("Wallpaper Dimming", "Затемнение обоев", "Abdunklung"), 0, 90, QStringLiteral("%"), [] { return WallpaperEngine::dimPercent(); }, [](int v) { WallpaperEngine::setDimPercent(v); });
 			addSlider(container, Spark::TrValue("Backdrop Blur", "Размытие обоев", "Unschärfe"), 0, 30, QStringLiteral(" px"), [] { return WallpaperEngine::blurRadius(); }, [](int v) { WallpaperEngine::setBlurRadius(v); });
@@ -839,7 +1097,7 @@ void ShowThemeStudioBox(
 			addSlider(container, Spark::TrValue("Chat Canvas Opacity", "Прозрачность области чата", "Chatbereich Deckkraft"), 10, 98, QStringLiteral("%"), [] { return SurfaceTheme::chatGlassOpacityPercent(); }, [](int v) { SurfaceTheme::setChatGlassOpacityPercent(v); });
 			addSlider(container, Spark::TrValue("Composer Opacity", "Прозрачность поля ввода", "Eingabefeld Deckkraft"), 10, 98, QStringLiteral("%"), [] { return SurfaceTheme::composerGlassOpacityPercent(); }, [](int v) { SurfaceTheme::setComposerGlassOpacityPercent(v); });
 
-			// ---- Section 3: Advanced Per-Surface Colors (12 Semantic Roles in 4 Groups) ----
+			// Advanced Per-Surface Colors (12 Semantic Roles in 4 Groups
 			::Ui::AddSkip(container);
 			::Ui::AddDivider(container);
 			::Ui::AddSkip(container);
@@ -961,7 +1219,7 @@ void ShowThemeStudioBox(
 				advWrap->toggle(*advExpanded, anim::type::normal);
 			});
 
-			// ---- Section 4: Export & Import (.sparktheme.json v3) ----
+			// Export & Import (.sparktheme.json v3
 			::Ui::AddSkip(container);
 			::Ui::AddDivider(container);
 			::Ui::AddSkip(container);

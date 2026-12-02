@@ -871,7 +871,7 @@ void ScheduleVisualDumpMode(const QString &outputDir) {
 					if (auto *win = Core::App().activeWindow()) {
 						win->hideLayer(anim::type::instant);
 					}
-					// Step A4: OLED Midnight modal isolation + uniform colors + rounded inputs + slider audit
+					// Step A4: OLED Midnight modal isolation + uniform colors + rounded inputs + slider
 					std::array<std::optional<QColor>, SurfaceTheme::kRoleCount> oledMidnight = {
 						QColor(0x06, 0x07, 0x0A), // SidebarBg
 						QColor(0x14, 0x22, 0x30), // SidebarActiveBg

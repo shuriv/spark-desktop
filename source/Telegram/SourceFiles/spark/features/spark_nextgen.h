@@ -60,7 +60,7 @@ struct PeerCrmTagRecord {
 
 void ensureInitialized();
 
-// #4 Inbox Triage / Snooze Chat
+// Inbox Triage / Snooze Chat
 void snoozeChat(
 	AccountId accountId,
 	PeerId peerId,
@@ -74,7 +74,7 @@ void unsnoozeChat(AccountId accountId, PeerId peerId);
 [[nodiscard]] bool hideSnoozedInChatList();
 void setHideSnoozedInChatList(bool enabled);
 
-// #5 Punto RU<->EN Keyboard Layout Switcher & Smart Snippets
+// Punto RU<->EN Keyboard Layout Switcher & Smart Snippets
 [[nodiscard]] bool puntoShortcutEnabled();
 void setPuntoShortcutEnabled(bool enabled);
 [[nodiscard]] QString flipRuEnKeyboardLayout(const QString &text);
@@ -90,13 +90,13 @@ void removeTextSnippet(const QString &trigger);
 	const QString &myName,
 	bool *expandedOut = nullptr);
 
-// #14 Microphone / Outgoing Voice Post-Processing
+// Microphone / Outgoing Voice Post-Processing
 [[nodiscard]] bool autoTrimVoiceSilence();
 void setAutoTrimVoiceSilence(bool enabled);
 [[nodiscard]] int voicePitchSemitones(); // -6 .. +6, 0 = normal
 void setVoicePitchSemitones(int semitones);
 
-// #17 Selective Smart Streamer Blur & Auto-OBS/Streaming Software Detection
+// Selective Smart Streamer Blur & Auto-OBS/Streaming Software Detection
 [[nodiscard]] bool selectiveStreamerBlur();
 void setSelectiveStreamerBlur(bool enabled);
 [[nodiscard]] bool autoDetectStreamingApps();
@@ -110,18 +110,18 @@ void setStreamerBlurChatMedia(bool enabled);
 void setStreamerWhitelisted(AccountId accountId, PeerId peerId, bool whitelisted);
 [[nodiscard]] QVector<PeerId> streamerWhitelistedPeers(AccountId accountId);
 
-// #19 Link X-Ray (IDN Homograph / Punycode / Spoofed Domain Shield)
+// Link X-Ray (IDN Homograph / Punycode / Spoofed Domain Shield
 [[nodiscard]] bool linkXrayEnabled();
 void setLinkXrayEnabled(bool enabled);
 [[nodiscard]] UrlSafetyReport inspectUrlSafety(
 	const QString &targetUrl,
 	const QString &visibleText = QString());
 
-// #20 Outgoing File Metadata Scrubber (EXIF / GPS / XMP)
+// Outgoing File Metadata Scrubber (EXIF / GPS / XMP
 [[nodiscard]] bool stripOutgoingMetadata();
 void setStripOutgoingMetadata(bool enabled);
 
-// #21 Peer Identity & @username / Name Change History
+// Peer Identity & @username / Name Change History
 [[nodiscard]] bool peerIdentityLogEnabled();
 void setPeerIdentityLogEnabled(bool enabled);
 void recordPeerIdentityChange(
@@ -135,7 +135,7 @@ void recordPeerIdentityChange(
 	PeerId peerId,
 	int limit = 100);
 
-// #23 Colored Peer CRM Tags & Pinned Sticky Note Bar
+// Colored Peer CRM Tags & Pinned Sticky Note Bar
 [[nodiscard]] bool showStickyNoteBarInChat();
 void setShowStickyNoteBarInChat(bool enabled);
 [[nodiscard]] PeerCrmTagInfo peerCrmTag(AccountId accountId, PeerId peerId);
@@ -147,18 +147,18 @@ void setPeerCrmTag(
 void clearPeerCrmTag(AccountId accountId, PeerId peerId);
 [[nodiscard]] QVector<PeerCrmTagRecord> listAllCrmTags(AccountId accountId = 0);
 
-// #30 Account Persona Shield
+// Account Persona Shield
 [[nodiscard]] bool personaShieldEnabled();
 void setPersonaShieldEnabled(bool enabled);
 [[nodiscard]] bool confirmPublicGroupSend();
 void setConfirmPublicGroupSend(bool enabled);
 
-// #32 Code Block Diff Clipboard Slot
+// Code Block Diff Clipboard Slot
 void setPinnedDiffCodeSnippet(const QString &code, const QString &sourceLabel);
 [[nodiscard]] QString pinnedDiffCodeSnippet();
 [[nodiscard]] QString pinnedDiffCodeLabel();
 
-// #35 Local Authenticated Named-Pipe IPC (\\.\pipe\spark_desktop)
+// Local Authenticated Named-Pipe IPC (\\.\pipe\spark_desktop
 [[nodiscard]] bool localIpcEnabled();
 void setLocalIpcEnabled(bool enabled);
 [[nodiscard]] QString localIpcPipeName();

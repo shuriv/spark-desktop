@@ -1,5 +1,5 @@
-// Spark Desktop - Offline Windows Image OCR (#7), Morning Briefing Unread Digest (#9),
-// and Built-in AI Model Hub & Benchmark (#11).
+// Spark Desktop - Offline Windows Image OCR , Morning Briefing Unread Digest
+// and Built-in AI Model Hub & Benchmark .
 #include "spark/ui/spark_nextgen_ui.h"
 
 #include "spark/ai/spark_embedding_engine.h"
@@ -933,7 +933,7 @@ struct UnreadCollectionResult {
 
 } // namespace
 
-// #7 Local Offline Image OCR (Windows.Media.Ocr)
+// Local Offline Image OCR (Windows.Media.Ocr
 void ShowImageOcrResultBox(
 		Window::SessionController *controller,
 		const QImage &image,
@@ -1252,7 +1252,7 @@ void ShowImageOcrResultBox(
 	ShowSparkBox(controller, fallbackParent, std::move(box));
 }
 
-// #11 Built-in AI Model Hub & Hardware Speed Benchmark (Expanded On-Demand Catalog)
+// Built-in AI Model Hub & Hardware Speed Benchmark (Expanded On-Demand Catalog
 void ShowAiModelHubBox(
 		Window::SessionController *controller,
 		QWidget *fallbackParent) {
@@ -1978,7 +1978,7 @@ void ShowAiModelHubBox(
 	ShowSparkBox(controller, fallbackParent, std::move(box));
 }
 
-// #9 Morning Briefing Cross-Chat Unread Digest
+// Morning Briefing Cross-Chat Unread Digest
 void ShowMorningBriefingBox(Window::SessionController *controller) {
 	if (!controller || SparkSettings::streamerMode()) {
 		return;

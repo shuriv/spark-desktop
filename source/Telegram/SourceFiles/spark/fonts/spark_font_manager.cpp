@@ -75,7 +75,7 @@ void EnsureLoadedLocked(FontState &s) {
 	s.uiFamily = s.store.value(QString::fromUtf8(kKeyUiFont)).toString().trimmed();
 	s.monoFamily = s.store.value(QString::fromUtf8(kKeyMonoFont)).toString().trimmed();
 	if (s.monoFamily.isEmpty()) {
-		// Migrate legacy monospace setting from Batch 3 if present.
+		// Migrate legacy monospace setting from if present.
 		const auto legacyMono = MediaRadar::customMonoFontFamily().trimmed();
 		if (!legacyMono.isEmpty()) {
 			s.monoFamily = legacyMono;

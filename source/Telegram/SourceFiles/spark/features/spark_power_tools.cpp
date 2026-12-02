@@ -305,9 +305,7 @@ void recomputeNextReminderLocked(PowerState &s) {
 	return value;
 }
 
-// ---------------------------------------------------------------------------
-// Recursive-descent math expression parser (#37)
-// ---------------------------------------------------------------------------
+// Recursive-descent math expression parser
 class MathParser final {
 public:
 	explicit MathParser(std::string input)
@@ -826,9 +824,7 @@ private:
 
 } // namespace
 
-// ---------------------------------------------------------------------------
 // Lifecycle / cache loading
-// ---------------------------------------------------------------------------
 
 void PowerTools::ensureLoaded() {
 	if (!Database::instance().isOpen()) {
@@ -985,9 +981,7 @@ void PowerTools::reloadFromDatabase() {
 	}
 }
 
-// ---------------------------------------------------------------------------
 // Settings toggles & selectors
-// ---------------------------------------------------------------------------
 
 bool PowerTools::localPremiumBadge() {
 	return readSetting<bool>(QStringLiteral("Power.LocalPremiumBadge"), false);
@@ -1140,9 +1134,7 @@ void PowerTools::setSpamFilterEnabled(bool value) {
 	notifyFilterRulesChanged();
 }
 
-// ---------------------------------------------------------------------------
-// Local Shadowban & Regex/Keyword Spam Filters (#20, #28)
-// ---------------------------------------------------------------------------
+// Local Shadowban & Regex/Keyword Spam Filters
 
 bool PowerTools::isPeerShadowbanned(AccountId accountId, PeerId peerId) {
 	if (!accountId || !peerId || !isShadowbanFeatureEnabled()) {
@@ -1418,9 +1410,7 @@ void PowerTools::notifyFilterRulesChanged() {
 	state().filterRulesChangedStream.fire({});
 }
 
-// ---------------------------------------------------------------------------
-// Private Local Message Bookmarks (#47)
-// ---------------------------------------------------------------------------
+// Private Local Message Bookmarks
 
 bool PowerTools::isBookmarked(
 		AccountId accountId,
@@ -1586,9 +1576,7 @@ rpl::producer<> PowerTools::bookmarksChanged() {
 	return state().bookmarksChangedStream.events();
 }
 
-// ---------------------------------------------------------------------------
-// Private Per-Chat Sticky Notes (#44)
-// ---------------------------------------------------------------------------
+// Private Per-Chat Sticky Notes
 
 bool PowerTools::hasPeerNote(AccountId accountId, PeerId peerId) {
 	if (!accountId || !peerId) {
@@ -1655,9 +1643,7 @@ void PowerTools::setPeerNote(
 	}
 }
 
-// ---------------------------------------------------------------------------
-// Local Remind-Me Message Timers (#41)
-// ---------------------------------------------------------------------------
+// Local Remind-Me Message Timers
 
 std::int64_t PowerTools::addReminder(const ReminderEntry &entry) {
 	if (!entry.accountId || !entry.peerId) {
@@ -1797,9 +1783,7 @@ void PowerTools::removeReminder(std::int64_t id) {
 	}
 }
 
-// ---------------------------------------------------------------------------
-// Persistent Outbound Activity (#36, runtime-only opt-in)
-// ---------------------------------------------------------------------------
+// Persistent Outbound Activity , runtime-only opt-in
 
 PersistentActivityMode PowerTools::persistentActivity(
 		AccountId accountId,
@@ -1861,9 +1845,7 @@ void PowerTools::clearPersistentActivitiesForAccount(AccountId accountId) {
 	}
 }
 
-// ---------------------------------------------------------------------------
-// Inline Math & Expression Evaluator (#37)
-// ---------------------------------------------------------------------------
+// Inline Math & Expression Evaluator
 
 MathEvalResult PowerTools::evaluateMathExpression(const QString &expression) {
 	auto trimmed = expression.trimmed();
@@ -1874,9 +1856,7 @@ MathEvalResult PowerTools::evaluateMathExpression(const QString &expression) {
 	return parser.evaluate();
 }
 
-// ---------------------------------------------------------------------------
-// Single-File Backup & Restore (#27)
-// ---------------------------------------------------------------------------
+// Single-File Backup & Restore
 
 QByteArray PowerTools::exportBackupJson(AccountId accountId) {
 	SparkSettings::sync();

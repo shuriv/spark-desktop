@@ -337,9 +337,7 @@ void pushHitToRingLocked(RadarState &s, RadarHit hit) {
 
 } // namespace
 
-// ---------------------------------------------------------------------------
 // Lifecycle / cache loading
-// ---------------------------------------------------------------------------
 
 void MediaRadar::ensureLoaded() {
 	if (state().loaded.load(std::memory_order_acquire)) {
@@ -469,9 +467,7 @@ void MediaRadar::reloadFromDatabase() {
 	}
 }
 
-// ---------------------------------------------------------------------------
-// #9 Appearance Material & Custom Monospace Font
-// ---------------------------------------------------------------------------
+// Appearance Material & Custom Monospace Font
 
 WindowBackdropMaterial MediaRadar::windowBackdropMaterial() {
 	const auto raw = readSetting<int>(
@@ -499,9 +495,7 @@ void MediaRadar::setCustomMonoFontFamily(const QString &family) {
 		family.trimmed());
 }
 
-// ---------------------------------------------------------------------------
-// #43 Parallel Chunk Download Concurrency
-// ---------------------------------------------------------------------------
+// Parallel Chunk Download Concurrency
 
 DownloadSpeedPreset MediaRadar::downloadSpeedPreset() {
 	auto &s = state();
@@ -558,9 +552,7 @@ int MediaRadar::startWaitedParts() {
 	return 4;
 }
 
-// ---------------------------------------------------------------------------
-// #30 Extra Local Favorite Stickers & GIFs
-// ---------------------------------------------------------------------------
+// Extra Local Favorite Stickers & GIFs
 
 bool MediaRadar::isLocalFavorite(
 		AccountId accountId,
@@ -697,9 +689,7 @@ rpl::producer<> MediaRadar::localFavoritesChanged() {
 	return state().localFavoritesChangedStream.events();
 }
 
-// ---------------------------------------------------------------------------
-// #34 Mention & Keyword Radar Unified Feed
-// ---------------------------------------------------------------------------
+// Mention & Keyword Radar Unified Feed
 
 bool MediaRadar::radarEnabled() {
 	auto &s = state();

@@ -795,12 +795,10 @@ QString LlamaEngine::buildDigestPrompt(
 } // namespace Spark
 
 #if defined(SPARK_AI_MODULE_TU)
-// ---------------------------------------------------------------------------
 // Hidden SHARED-module C ABI. These are the only symbols marked with default
 // visibility; every internal ggml_* / llama_* symbol stays hidden so the two
 // modules can be loaded side by side. Only the module TU compiles this block;
 // the application TU declares (dllimport) and calls these functions instead.
-// ---------------------------------------------------------------------------
 extern "C" {
 
 SPARK_AI_EXPORT int spark_ai_llama_generate(

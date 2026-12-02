@@ -150,6 +150,10 @@ constexpr int kDefaultComposerGlassOpacity = 84;
 	return BlendColors(base, dark ? QColor(255, 255, 255) : QColor(0, 0, 0), dark ? 0.09 : 0.06);
 }
 
+[[nodiscard]] QColor DeriveOpaqueHoverColor(const QColor &base) {
+	return DeriveHoverColor(ForceOpaque(base));
+}
+
 [[nodiscard]] QColor DeriveRippleColor(const QColor &base) {
 	const bool dark = (base.lightnessF() < 0.5);
 	return BlendColors(base, dark ? QColor(255, 255, 255) : QColor(0, 0, 0), dark ? 0.15 : 0.11);
@@ -209,28 +213,31 @@ struct PaletteTarget final {
 	QColor (*derive)(const QColor &);
 };
 
-// 87 verified upstream style::main_palette targets mapped from 12 semantic roles.
-// ElevatedSurfaceBg owns windowBg, boxBg, mainMenuBg, and menuBg so Settings, MainMenu,
-// and Spark modals stay 100% cohesive with zero black-on-blue zebra striping.
-constexpr std::size_t kPaletteTargetCount = 87;
+constexpr std::size_t kPaletteTargetCount = 101;
 
 const std::array<PaletteTarget, kPaletteTargetCount> &PaletteTargets() {
 	static const std::array<PaletteTarget, kPaletteTargetCount> kTargets = { {
-		// 0: FolderRailBg (3)
+		// FolderRailBg
 		{ UiElementColorRole::FolderRailBg, "sideBarBg", []() -> QColor { return st::sideBarBg->c; }, &IdentityTransform },
 		{ UiElementColorRole::FolderRailBg, "sideBarBgActive", []() -> QColor { return st::sideBarBgActive->c; }, &DeriveHoverColor },
 		{ UiElementColorRole::FolderRailBg, "sideBarBgRipple", []() -> QColor { return st::sideBarBgRipple->c; }, &DeriveRippleColor },
-		// 1: SidebarBg (3)
+		// SidebarBg
 		{ UiElementColorRole::SidebarBg, "dialogsBg", []() -> QColor { return st::dialogsBg->c; }, &IdentityTransform },
 		{ UiElementColorRole::SidebarBg, "dialogsBgOver", []() -> QColor { return st::dialogsBgOver->c; }, &DeriveHoverColor },
 		{ UiElementColorRole::SidebarBg, "dialogsRippleBg", []() -> QColor { return st::dialogsRippleBg->c; }, &DeriveRippleColor },
-		// 2: SidebarActiveBg (2)
+		// SidebarActiveBg
 		{ UiElementColorRole::SidebarActiveBg, "dialogsBgActive", []() -> QColor { return st::dialogsBgActive->c; }, &IdentityTransform },
 		{ UiElementColorRole::SidebarActiveBg, "dialogsRippleBgActive", []() -> QColor { return st::dialogsRippleBgActive->c; }, &DeriveRippleColor },
-		// 3: HeaderBg (4)
+		// HeaderBg & Window Title Bar (including right-side minimize/maximize/close controls)
 		{ UiElementColorRole::HeaderBg, "topBarBg", []() -> QColor { return st::topBarBg->c; }, &IdentityTransform },
-		{ UiElementColorRole::HeaderBg, "titleBg", []() -> QColor { return st::titleBg->c; }, &IdentityTransform },
-		{ UiElementColorRole::HeaderBg, "titleBgActive", []() -> QColor { return st::titleBgActive->c; }, &IdentityTransform },
+		{ UiElementColorRole::HeaderBg, "titleBg", []() -> QColor { return st::titleBg->c; }, &ForceOpaque },
+		{ UiElementColorRole::HeaderBg, "titleBgActive", []() -> QColor { return st::titleBgActive->c; }, &ForceOpaque },
+		{ UiElementColorRole::HeaderBg, "titleButtonBg", []() -> QColor { return st::titleButtonBg->c; }, &ForceOpaque },
+		{ UiElementColorRole::HeaderBg, "titleButtonBgActive", []() -> QColor { return st::titleButtonBgActive->c; }, &ForceOpaque },
+		{ UiElementColorRole::HeaderBg, "titleButtonBgOver", []() -> QColor { return st::titleButtonBgOver->c; }, &DeriveOpaqueHoverColor },
+		{ UiElementColorRole::HeaderBg, "titleButtonBgActiveOver", []() -> QColor { return st::titleButtonBgActiveOver->c; }, &DeriveOpaqueHoverColor },
+		{ UiElementColorRole::HeaderBg, "titleButtonCloseBg", []() -> QColor { return st::titleButtonCloseBg->c; }, &ForceOpaque },
+		{ UiElementColorRole::HeaderBg, "titleButtonCloseBgActive", []() -> QColor { return st::titleButtonCloseBgActive->c; }, &ForceOpaque },
 		{ UiElementColorRole::HeaderBg, "historyPinnedBg", []() -> QColor { return st::historyPinnedBg->c; }, &IdentityTransform },
 		// 4: ComposerBg (5)
 		{ UiElementColorRole::ComposerBg, "historyComposeAreaBg", []() -> QColor { return st::historyComposeAreaBg->c; }, &IdentityTransform },
@@ -301,7 +308,10 @@ const std::array<PaletteTarget, kPaletteTargetCount> &PaletteTargets() {
 		{ UiElementColorRole::PrimaryTextFg, "historyTextInFg", []() -> QColor { return st::historyTextInFg->c; }, &ForceOpaque },
 		{ UiElementColorRole::PrimaryTextFg, "historyTextOutFg", []() -> QColor { return st::historyTextOutFg->c; }, &ForceOpaque },
 		{ UiElementColorRole::PrimaryTextFg, "historyComposeAreaFg", []() -> QColor { return st::historyComposeAreaFg->c; }, &ForceOpaque },
-		// 11: SecondaryTextFg (13)
+		{ UiElementColorRole::PrimaryTextFg, "titleButtonFgOver", []() -> QColor { return st::titleButtonFgOver->c; }, &ForceOpaque },
+		{ UiElementColorRole::PrimaryTextFg, "titleButtonFgActiveOver", []() -> QColor { return st::titleButtonFgActiveOver->c; }, &ForceOpaque },
+		{ UiElementColorRole::PrimaryTextFg, "titleFgActive", []() -> QColor { return st::titleFgActive->c; }, &ForceOpaque },
+		// SecondaryTextFg
 		{ UiElementColorRole::SecondaryTextFg, "windowSubTextFg", []() -> QColor { return st::windowSubTextFg->c; }, &ForceOpaque },
 		{ UiElementColorRole::SecondaryTextFg, "windowSubTextFgOver", []() -> QColor { return st::windowSubTextFgOver->c; }, &ForceOpaque },
 		{ UiElementColorRole::SecondaryTextFg, "dialogsTextFg", []() -> QColor { return st::dialogsTextFg->c; }, &ForceOpaque },
@@ -315,6 +325,11 @@ const std::array<PaletteTarget, kPaletteTargetCount> &PaletteTargets() {
 		{ UiElementColorRole::SecondaryTextFg, "sideBarTextFg", []() -> QColor { return st::sideBarTextFg->c; }, &ForceOpaque },
 		{ UiElementColorRole::SecondaryTextFg, "sideBarIconFg", []() -> QColor { return st::sideBarIconFg->c; }, &ForceOpaque },
 		{ UiElementColorRole::SecondaryTextFg, "boxTitleAdditionalFg", []() -> QColor { return st::boxTitleAdditionalFg->c; }, &ForceOpaque },
+		{ UiElementColorRole::SecondaryTextFg, "titleButtonFg", []() -> QColor { return st::titleButtonFg->c; }, &ForceOpaque },
+		{ UiElementColorRole::SecondaryTextFg, "titleButtonFgActive", []() -> QColor { return st::titleButtonFgActive->c; }, &ForceOpaque },
+		{ UiElementColorRole::SecondaryTextFg, "titleButtonCloseFg", []() -> QColor { return st::titleButtonCloseFg->c; }, &ForceOpaque },
+		{ UiElementColorRole::SecondaryTextFg, "titleButtonCloseFgActive", []() -> QColor { return st::titleButtonCloseFgActive->c; }, &ForceOpaque },
+		{ UiElementColorRole::SecondaryTextFg, "titleFg", []() -> QColor { return st::titleFg->c; }, &ForceOpaque },
 	} };
 	return kTargets;
 }
@@ -368,9 +383,7 @@ void UpdateAllWindows() {
 		if (!widget || !widget->isVisible() || widget->isMinimized()) {
 			return;
 		}
-		if (const auto body = widget->bodyWidget()) {
-			RepaintVisibleSubtree(body, false);
-		}
+		RepaintVisibleSubtree(widget, false);
 		widget->update();
 	});
 }
@@ -1284,6 +1297,13 @@ QByteArray SurfaceTheme::exportThemeToJsonBytes() {
 	}
 	root.insert(QStringLiteral("wallpaperDimPercent"), WallpaperEngine::dimPercent());
 	root.insert(QStringLiteral("wallpaperBlurRadius"), WallpaperEngine::blurRadius());
+	root.insert(QStringLiteral("wallpaperFitMode"), static_cast<int>(WallpaperEngine::fitMode()));
+	root.insert(QStringLiteral("wallpaperAspectPreset"), static_cast<int>(WallpaperEngine::aspectPreset()));
+	root.insert(QStringLiteral("wallpaperScope"), static_cast<int>(WallpaperEngine::scope()));
+	root.insert(QStringLiteral("wallpaperZoomPercent"), WallpaperEngine::zoomPercent());
+	root.insert(QStringLiteral("wallpaperOffsetXPercent"), WallpaperEngine::offsetXPercent());
+	root.insert(QStringLiteral("wallpaperOffsetYPercent"), WallpaperEngine::offsetYPercent());
+	root.insert(QStringLiteral("wallpaperAmbientMargins"), WallpaperEngine::ambientMargins());
 	root.insert(QStringLiteral("surfaceGlassOpacityPercent"), surfaceGlassOpacityPercent());
 	root.insert(QStringLiteral("folderRailGlassOpacityPercent"), folderRailGlassOpacityPercent());
 	root.insert(QStringLiteral("sidebarGlassOpacityPercent"), sidebarGlassOpacityPercent());
@@ -1399,6 +1419,27 @@ bool SurfaceTheme::importThemeFromJsonBytes(
 	if (const auto v = obj.value(QStringLiteral("wallpaperBlurRadius")); v.isDouble()) {
 		WallpaperEngine::setBlurRadius(v.toInt());
 	}
+	if (const auto v = obj.value(QStringLiteral("wallpaperFitMode")); v.isDouble()) {
+		WallpaperEngine::setFitMode(static_cast<WallpaperFitMode>(v.toInt()));
+	}
+	if (const auto v = obj.value(QStringLiteral("wallpaperAspectPreset")); v.isDouble()) {
+		WallpaperEngine::setAspectPreset(static_cast<WallpaperAspectPreset>(v.toInt()));
+	}
+	if (const auto v = obj.value(QStringLiteral("wallpaperScope")); v.isDouble()) {
+		WallpaperEngine::setScope(static_cast<WallpaperScope>(v.toInt()));
+	}
+	if (const auto v = obj.value(QStringLiteral("wallpaperZoomPercent")); v.isDouble()) {
+		WallpaperEngine::setZoomPercent(v.toInt());
+	}
+	if (const auto v = obj.value(QStringLiteral("wallpaperOffsetXPercent")); v.isDouble()) {
+		WallpaperEngine::setOffsetXPercent(v.toInt());
+	}
+	if (const auto v = obj.value(QStringLiteral("wallpaperOffsetYPercent")); v.isDouble()) {
+		WallpaperEngine::setOffsetYPercent(v.toInt());
+	}
+	if (const auto v = obj.value(QStringLiteral("wallpaperAmbientMargins")); v.isBool()) {
+		WallpaperEngine::setAmbientMargins(v.toBool());
+	}
 
 	const auto wpPathVal = obj.value(QStringLiteral("wallpaperPath"));
 	const auto wpEnabledVal = obj.value(QStringLiteral("wallpaperEnabled"));
@@ -1463,8 +1504,6 @@ bool SurfaceTheme::paintBehindWidget(
 	if (!topWin || topWin->size().isEmpty()) {
 		return false;
 	}
-	// Never slice main-window wallpaper coordinates behind detached Qt::Popup windows
-	// or modal Settings/LayerStack/BoxContent overlays (prevents video holes through sliders).
 	if (topWin->windowType() == Qt::Popup || topWin->windowType() == Qt::ToolTip) {
 		return false;
 	}
@@ -1480,13 +1519,39 @@ bool SurfaceTheme::paintBehindWidget(
 		}
 	}
 
+	const bool chatOnly = (WallpaperEngine::scope() == WallpaperScope::ChatOnly);
+	if (chatOnly
+		&& surface != ThemeSurfaceKind::Chat
+		&& surface != ThemeSurfaceKind::Composer) {
+		return false;
+	}
+
 	const auto dpr = topWin->devicePixelRatioF();
-	const auto pixmap = WallpaperEngine::acquireWindowPixmap(topWin->size(), dpr);
+	const QWidget *refWidget = topWin;
+	if (chatOnly) {
+		// Anchor wallpaper to the chat column container so chat and composer align seamlessly.
+		refWidget = widget;
+		for (const QWidget *cur = widget; cur && cur != topWin; cur = cur->parentWidget()) {
+			if (cur->width() >= widget->width()
+				&& cur->width() < topWin->width() - 120
+				&& cur->height() >= widget->height()) {
+				refWidget = cur;
+			}
+		}
+	}
+
+	const auto refSize = refWidget->size();
+	if (refSize.isEmpty()) {
+		return false;
+	}
+	const auto pixmap = WallpaperEngine::acquireWindowPixmap(refSize, dpr);
 	if (pixmap.isNull()) {
 		return false;
 	}
 
-	const auto offset = widget->mapTo(topWin, QPoint(0, 0));
+	const auto offset = (refWidget == widget)
+		? QPoint(0, 0)
+		: widget->mapTo(refWidget, QPoint(0, 0));
 	const auto pixDpr = std::max(pixmap.devicePixelRatio(), 1.0);
 	const auto srcRect = QRectF(
 		(clip.x() + offset.x()) * pixDpr,
@@ -1497,10 +1562,11 @@ bool SurfaceTheme::paintBehindWidget(
 	p.drawPixmap(QRectF(clip), pixmap, srcRect);
 
 	if (applySurfaceGlassTint) {
+		const auto winOffset = widget->mapTo(topWin, QPoint(0, 0));
 		const int opacityPercent = ResolveGlassOpacityForWidget(
 			widget,
 			topWin,
-			offset,
+			winOffset,
 			baseTintColor,
 			surface);
 		const int alpha = std::clamp(opacityPercent * 255 / 100, 0, 255);
