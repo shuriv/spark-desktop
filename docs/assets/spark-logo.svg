@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128" fill="none">
+  <defs>
+    <linearGradient id="bg" x1="16" y1="8" x2="112" y2="120" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#181F33"/>
+      <stop offset="55%" stop-color="#10141F"/>
+      <stop offset="100%" stop-color="#0B0E17"/>
+    </linearGradient>
+    <radialGradient id="aura" cx="64" cy="60" r="52" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#6E82FF" stop-opacity="0.34"/>
+      <stop offset="55%" stop-color="#7B61FF" stop-opacity="0.12"/>
+      <stop offset="100%" stop-color="#0B0E17" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="rim" x1="12" y1="8" x2="116" y2="120" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#A5B4FC" stop-opacity="0.52"/>
+      <stop offset="50%" stop-color="#6366F1" stop-opacity="0.24"/>
+      <stop offset="100%" stop-color="#C4B5FD" stop-opacity="0.45"/>
+    </linearGradient>
+    <linearGradient id="star" x1="32" y1="22" x2="96" y2="106" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="52%" stop-color="#E0EAFF"/>
+      <stop offset="100%" stop-color="#93B4FF"/>
+    </linearGradient>
+    <linearGradient id="orbit" x1="20" y1="100" x2="108" y2="28" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#7C9BFF"/>
+      <stop offset="50%" stop-color="#9BA8FF"/>
+      <stop offset="100%" stop-color="#C4B5FD"/>
+    </linearGradient>
+  </defs>
+  <rect x="4" y="4" width="120" height="120" rx="28" fill="url(#bg)"/>
+  <rect x="4" y="4" width="120" height="120" rx="28" fill="url(#aura)"/>
+  <rect x="4.75" y="4.75" width="118.5" height="118.5" rx="27.25" stroke="url(#rim)" stroke-width="1.5"/>
+  <g transform="translate(12 12) scale(6.5)">
+    <path d="M9.6 4.5 C12.4 2.7 14.8 2.8 14.4 4.6 C14.1 6.0 12.6 7.5 10.9 8.7 C12.1 7.2 13.0 5.8 13.1 4.9 C13.2 4.1 11.7 4.0 9.6 4.5 Z" fill="url(#orbit)" opacity="0.95"/>
+    <path d="M6.4 11.5 C3.6 13.3 1.2 13.2 1.6 11.4 C1.9 10.0 3.4 8.5 5.1 7.3 C3.9 8.8 3.0 10.2 2.9 11.1 C2.8 11.9 4.3 12.0 6.4 11.5 Z" fill="url(#orbit)" opacity="0.95"/>
+    <path d="M8 1.2 C8.75 5.65 10.35 7.25 14.8 8 C10.35 8.75 8.75 10.35 8 14.8 C7.25 10.35 5.65 8.75 1.2 8 C5.65 7.25 7.25 5.65 8 1.2 Z" fill="url(#star)"/>
+  </g>
+</svg>
