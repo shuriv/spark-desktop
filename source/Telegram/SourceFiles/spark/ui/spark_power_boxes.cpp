@@ -31,15 +31,20 @@
 #include "data/data_types.h"
 #include "data/data_user.h"
 #include "history/history.h"
+#include "history/history_inner_widget.h"
 #include "history/history_item.h"
 #include "history/view/history_view_element.h"
+#include "history/view/history_view_list_widget.h"
 #include "main/main_session.h"
 #include "settings/settings_common.h"
+#include "spark/ui/spark_theme_studio.h"
 #include "storage/localimageloader.h"
 #include "storage/storage_media_prepare.h"
 #include "ui/abstract_button.h"
 #include "ui/boxes/confirm_box.h"
 #include "ui/chat/attach/attach_prepare.h"
+#include "ui/chat/chat_style.h"
+#include "ui/chat/chat_theme.h"
 #include "ui/image/image.h"
 #include "ui/layers/generic_box.h"
 #include "ui/painter.h"
@@ -55,9 +60,11 @@
 #include "ui/widgets/labels.h"
 #include "ui/widgets/popup_menu.h"
 #include "ui/wrap/vertical_layout.h"
+#include "window/section_widget.h"
 #include "window/window_controller.h"
 #include "window/window_session_controller.h"
 #include "styles/style_boxes.h"
+#include "styles/style_chat.h"
 #include "styles/style_chat_helpers.h"
 #include "styles/style_layers.h"
 #include "styles/style_menu_icons.h"
@@ -892,6 +899,256 @@ render('');
 	return text;
 }
 
+[[nodiscard]] QImage CaptureClientMessageShot(
+		not_null<Window::SessionController*> controller,
+		const std::vector<not_null<HistoryItem*>> &items,
+		bool includeBackground,
+		bool roundedCorners) {
+	if (items.empty()) {
+		return {};
+	}
+
+	HistoryInner *matchedInner = nullptr;
+	HistoryView::ListWidget *matchedList = nullptr;
+	if (const auto body = controller->widget()->bodyWidget()) {
+		for (auto *w : body->findChildren<QWidget*>()) {
+			if (!matchedInner) {
+				if (auto *inner = dynamic_cast<HistoryInner*>(w)) {
+					if (inner->viewByItem(items.front())) {
+						matchedInner = inner;
+						break;
+					}
+				}
+			}
+			if (!matchedList) {
+				if (auto *list = dynamic_cast<HistoryView::ListWidget*>(w)) {
+					if (list->viewByPosition(items.front()->position())) {
+						matchedList = list;
+					}
+				}
+			}
+		}
+	}
+
+	struct ResolvedRow {
+		not_null<HistoryItem*> item;
+		not_null<HistoryView::Element*> view;
+		int yInInner = -1;
+	};
+	std::vector<ResolvedRow> rows;
+	rows.reserve(items.size());
+	for (const auto &item : items) {
+		HistoryView::Element *view = nullptr;
+		int yInInner = -1;
+		if (matchedInner) {
+			view = matchedInner->viewByItem(item);
+			yInInner = matchedInner->itemTop(item);
+		} else if (matchedList) {
+			view = matchedList->viewByPosition(item->position());
+		}
+		if (!view) {
+			view = item->mainView();
+		}
+		if (view && view->height() > 0) {
+			rows.push_back({ item, not_null<HistoryView::Element*>(view), yInInner });
+		}
+	}
+	if (rows.empty()) {
+		return {};
+	}
+
+	const auto chatTheme = matchedInner
+		? matchedInner->theme().get()
+		: (matchedList
+			? matchedList->delegate()->listChatTheme().get()
+			: controller->defaultChatTheme().get());
+	const int canvasW = matchedInner
+		? matchedInner->width()
+		: (matchedList
+			? matchedList->width()
+			: std::max(style::ConvertScale(560), rows.front().view->width()));
+	if (canvasW <= 0) {
+		return {};
+	}
+
+	// Stack the selected message views cleanly and compute their exact tight bounding rect.
+	std::vector<int> rowOffsets;
+	rowOffsets.reserve(rows.size());
+	int totalH = 0;
+	int minX = canvasW;
+	int maxX = 0;
+	int minY = std::numeric_limits<int>::max();
+	int maxY = 0;
+	const bool singleItem = (rows.size() == 1);
+
+	for (size_t i = 0; i < rows.size(); ++i) {
+		const auto view = rows[i].view;
+		const int h = view->height();
+		rowOffsets.push_back(totalH);
+
+		const int skipDateTop = singleItem ? std::max(0, view->displayedDateHeight()) : 0;
+		const QRect g = view->innerGeometry();
+		if (g.isValid() && !g.isEmpty()) {
+			minX = std::min(minX, g.left());
+			maxX = std::max(maxX, g.right() + 1);
+			minY = std::min(minY, totalH + std::max(skipDateTop, std::min(g.top(), view->marginTop())));
+		} else {
+			minX = 0;
+			maxX = canvasW;
+			minY = std::min(minY, totalH + skipDateTop);
+		}
+		maxY = std::max(maxY, totalH + h);
+
+		const bool needsAvatar = view->hasFromPhoto()
+			&& (view->displayFromPhoto()
+				|| (i + 1 == rows.size())
+				|| (rows[i + 1].item->displayFrom() != rows[i].item->displayFrom()));
+		if (needsAvatar && rows[i].item->displayFrom()) {
+			minX = std::min(minX, st::historyPhotoLeft);
+		}
+
+		totalH += h;
+	}
+
+	if (minX >= maxX || minY >= maxY) {
+		minX = 0;
+		maxX = canvasW;
+		minY = 0;
+		maxY = totalH;
+	}
+
+	const int padX = style::ConvertScale(includeBackground ? 20 : 12);
+	const int padY = style::ConvertScale(includeBackground ? 18 : 10);
+	const int cropLeft = std::max(0, minX - padX);
+	const int cropRight = std::min(canvasW, maxX + padX);
+	const int cropTop = std::max(0, minY - padY);
+	const int cropBottom = std::min(totalH, maxY + padY);
+	const int cropW = std::max(style::ConvertScale(120), cropRight - cropLeft);
+	const int cropH = std::max(style::ConvertScale(48), cropBottom - cropTop);
+
+	const auto dpr = style::DevicePixelRatio();
+	QImage image(
+		cropW * dpr,
+		cropH * dpr,
+		QImage::Format_ARGB32_Premultiplied);
+	image.setDevicePixelRatio(dpr);
+	image.fill(Qt::transparent);
+
+	Painter p(&image);
+	p.setRenderHint(QPainter::Antialiasing, true);
+	p.setRenderHint(QPainter::SmoothPixmapTransform, true);
+
+	if (roundedCorners && includeBackground) {
+		QPainterPath clipPath;
+		const qreal r = style::ConvertScale(14);
+		clipPath.addRoundedRect(QRectF(0, 0, cropW, cropH), r, r);
+		p.setClipPath(clipPath);
+	}
+
+	if (includeBackground) {
+		bool paintedLiveWallpaper = false;
+		if (Spark::ThemeStudio::hasActiveWallpaper()) {
+			if (matchedInner && rows.front().yInInner >= 0) {
+				const QRect innerRect(
+					cropLeft,
+					rows.front().yInInner + cropTop,
+					cropW,
+					cropH);
+				const auto topWin = matchedInner->window();
+				const auto winPt = topWin
+					? matchedInner->mapTo(topWin, innerRect.topLeft())
+					: QPoint(-1, -1);
+				if (topWin
+					&& winPt.x() >= 0
+					&& winPt.y() >= 0
+					&& winPt.x() + cropW <= topWin->width()
+					&& winPt.y() + cropH <= topWin->height()) {
+					p.save();
+					p.translate(-innerRect.topLeft());
+					paintedLiveWallpaper = Spark::ThemeStudio::paintBehindWidget(
+						p,
+						matchedInner,
+						innerRect,
+						st::windowBg->c,
+						true,
+						Spark::ThemeSurfaceKind::Chat);
+					p.restore();
+				}
+			}
+			if (!paintedLiveWallpaper) {
+				const auto pix = Spark::WallpaperEngine::acquireWindowPixmap(
+					QSize(std::max(cropW, canvasW), std::max(cropH, style::ConvertScale(420))),
+					dpr);
+				if (!pix.isNull()) {
+					const auto pixDpr = std::max(pix.devicePixelRatio(), 1.0);
+					const QRectF src(
+						0,
+						0,
+						std::min<qreal>(pix.width(), cropW * pixDpr),
+						std::min<qreal>(pix.height(), cropH * pixDpr));
+					p.drawPixmap(QRectF(0, 0, cropW, cropH), pix, src);
+					paintedLiveWallpaper = true;
+				}
+			}
+		}
+		if (!paintedLiveWallpaper) {
+			Window::SectionWidget::PaintBackground(
+				p,
+				chatTheme,
+				QSize(std::max(cropW, canvasW), std::max(cropH, style::ConvertScale(600))),
+				QRect(0, 0, cropW, cropH),
+				true);
+		}
+	}
+
+	auto context = controller->preparePaintContext({
+		.theme = chatTheme,
+		.clip = QRect(0, 0, canvasW, totalH),
+		.visibleAreaPositionGlobal = QPoint(0, 0),
+		.visibleAreaTop = 0,
+		.visibleAreaWidth = canvasW,
+		.visibleAreaHeight = std::max(cropH, totalH),
+	});
+	context.paused = true;
+	context.selection = {};
+	context.fullMessageSelected = false;
+	context.messageSelection = nullptr;
+	context.highlight = {};
+
+	for (size_t i = 0; i < rows.size(); ++i) {
+		const auto item = rows[i].item;
+		const auto view = rows[i].view;
+		const int drawY = rowOffsets[i] - cropTop;
+
+		p.save();
+		p.translate(-cropLeft, drawY);
+		context.clip = QRect(cropLeft, -drawY, cropW, cropH);
+		context.outbg = view->hasOutLayout();
+		view->draw(p, context);
+		p.restore();
+
+		const bool drawAvatar = view->hasFromPhoto()
+			&& (view->displayFromPhoto()
+				|| (i + 1 == rows.size())
+				|| (rows[i + 1].item->displayFrom() != item->displayFrom()));
+		if (drawAvatar) {
+			if (const auto from = item->displayFrom()) {
+				auto upView = from->createUserpicView();
+				const int upTop = drawY + view->height() - st::msgPhotoSize - view->marginBottom();
+				from->paintUserpicLeft(
+					p,
+					upView,
+					st::historyPhotoLeft - cropLeft,
+					upTop,
+					canvasW,
+					st::msgPhotoSize);
+			}
+		}
+	}
+
+	return image;
+}
+
 } // namespace
 
 void ShowMessageShotBox(
@@ -907,58 +1164,59 @@ void ShowMessageShotForItems(
 		return;
 	}
 
+	// Capture literal client-side renders BEFORE the modal layer opens over the chat.
+	const QImage capturedBgRounded = CaptureClientMessageShot(controller, items, true, true);
+	const QImage capturedBgSquare = CaptureClientMessageShot(controller, items, true, false);
+	const QImage capturedTransparent = CaptureClientMessageShot(controller, items, false, false);
+	const bool hasLiveCapture = !capturedBgRounded.isNull();
+
 	struct ShotState {
 		std::vector<ShotItemSnapshot> snapshots;
-		ShotStyle style = ShotStyle::MidnightAurora;
-		bool showSenderAndAvatar = true;
-		bool showTimestamp = true;
+		QImage liveBgRounded;
+		QImage liveBgSquare;
+		QImage liveTransparent;
+		bool hasLiveCapture = false;
+		bool includeBackground = true;
+		bool roundedCorners = true;
 		QImage rendered;
 	};
 
-	auto box = Box([controller, items = std::move(items)](not_null<::Ui::GenericBox*> box) {
+	auto box = Box([controller, items = std::move(items), capturedBgRounded, capturedBgSquare, capturedTransparent, hasLiveCapture](
+			not_null<::Ui::GenericBox*> box) {
 		const auto state = box->lifetime().make_state<ShotState>();
-		state->snapshots.reserve(items.size());
+		state->liveBgRounded = capturedBgRounded;
+		state->liveBgSquare = capturedBgSquare;
+		state->liveTransparent = capturedTransparent;
+		state->hasLiveCapture = hasLiveCapture;
+
 		bool hasPendingPhoto = false;
-		for (const auto &item : items) {
-			const auto from = item->from();
-			from->loadUserpic();
-			PhotoData *photo = nullptr;
-			if (const auto media = item->media()) {
-				photo = media->photo();
-				if (photo) {
-					const auto mv = photo->createMediaView();
-					if (!mv || !mv->image(Data::PhotoSize::Large)) {
-						photo->load(item->fullId());
-						hasPendingPhoto = true;
+		if (!hasLiveCapture) {
+			state->snapshots.reserve(items.size());
+			for (const auto &item : items) {
+				const auto from = item->from();
+				from->loadUserpic();
+				PhotoData *photo = nullptr;
+				if (const auto media = item->media()) {
+					photo = media->photo();
+					if (photo) {
+						const auto mv = photo->createMediaView();
+						if (!mv || !mv->image(Data::PhotoSize::Large)) {
+							photo->load(item->fullId());
+							hasPendingPhoto = true;
+						}
 					}
 				}
+				state->snapshots.push_back(ShotItemSnapshot{
+					.from = from,
+					.userpicView = from->createUserpicView(),
+					.senderName = from->name(),
+					.text = item->originalText().text,
+					.richText = item->originalText(),
+					.date = item->date(),
+					.photo = photo,
+					.fullId = item->fullId(),
+				});
 			}
-			QString replyAuthor;
-			QString replySnippet;
-			if (const auto replyId = item->replyToId()) {
-				const auto replyFull = FullMsgId(item->history()->peer->id, replyId);
-				if (const auto replied = item->history()->owner().message(replyFull)) {
-					replyAuthor = replied->from()
-						? replied->from()->name()
-						: replied->history()->peer->name();
-					replySnippet = replied->originalText().text.simplified().left(140);
-					if (replySnippet.isEmpty() && replied->media()) {
-						replySnippet = Spark::Tr("[Media]", "[Медиа]", "[Medien]");
-					}
-				}
-			}
-			state->snapshots.push_back(ShotItemSnapshot{
-				.from = from,
-				.userpicView = from->createUserpicView(),
-				.senderName = from->name(),
-				.text = item->originalText().text,
-				.richText = item->originalText(),
-				.replyAuthor = std::move(replyAuthor),
-				.replySnippet = std::move(replySnippet),
-				.date = item->date(),
-				.photo = photo,
-				.fullId = item->fullId(),
-			});
 		}
 
 		box->setTitle(Spark::TrValue(
@@ -969,23 +1227,27 @@ void ShowMessageShotForItems(
 
 		const auto layout = box->verticalLayout();
 		::Ui::AddSkip(layout);
-		::Ui::AddSubsectionTitle(
-			layout,
-			Spark::TrValue(
-				"Card Preview",
-				"Предпросмотр карточки",
-				"Kartenvorschau"));
 
 		const auto previewWidget = box->addRow(
 			object_ptr<::Ui::RpWidget>(box),
 			st::boxRowPadding);
 
 		const auto rebuildRender = [=] {
-			state->rendered = RenderMessageShotImage(
-				state->snapshots,
-				state->style,
-				state->showSenderAndAvatar,
-				state->showTimestamp);
+			if (state->hasLiveCapture) {
+				if (!state->includeBackground) {
+					state->rendered = state->liveTransparent;
+				} else {
+					state->rendered = state->roundedCorners
+						? state->liveBgRounded
+						: state->liveBgSquare;
+				}
+			} else {
+				state->rendered = RenderMessageShotImage(
+					state->snapshots,
+					ShotStyle::TelegramTheme,
+					true,
+					true);
+			}
 			const auto availW = (std::max)(
 				240,
 				st::boxWideWidth
@@ -996,7 +1258,7 @@ void ShowMessageShotForItems(
 				? static_cast<int>(std::ceil(
 					imgSize.height() * (availW / imgSize.width())))
 				: 160;
-			const auto cappedH = std::clamp(scaledH, 100, 360);
+			const auto cappedH = std::clamp(scaledH, 100, 380);
 			previewWidget->resize(availW, cappedH);
 			previewWidget->setMinimumHeight(cappedH);
 			previewWidget->setMaximumHeight(cappedH);
@@ -1010,6 +1272,7 @@ void ShowMessageShotForItems(
 			if (state->rendered.isNull()) {
 				return;
 			}
+			PainterHighQualityEnabler hq(p);
 			p.setRenderHint(QPainter::SmoothPixmapTransform, true);
 			const auto bounds = previewWidget->rect();
 			const auto imgSize = state->rendered.deviceIndependentSize().toSize();
@@ -1021,92 +1284,60 @@ void ShowMessageShotForItems(
 				bounds.y() + (bounds.height() - fitted.height()) / 2,
 				fitted.width(),
 				fitted.height());
+			if (!state->includeBackground) {
+				// Subtle dark checkerboard behind transparent PNG preview
+				const int cell = style::ConvertScale(8);
+				p.save();
+				QPainterPath clip;
+				clip.addRoundedRect(QRectF(target), 10.0, 10.0);
+				p.setClipPath(clip);
+				for (int y = target.top(); y < target.bottom(); y += cell) {
+					for (int x = target.left(); x < target.right(); x += cell) {
+						const bool alt = (((x - target.left()) / cell) + ((y - target.top()) / cell)) % 2 == 0;
+						p.fillRect(QRect(x, y, cell, cell), alt ? QColor(36, 39, 48) : QColor(26, 28, 35));
+					}
+				}
+				p.restore();
+			}
 			p.drawImage(target, state->rendered);
 		});
 
-		::Ui::AddSkip(layout);
-		::Ui::AddSubsectionTitle(
-			layout,
-			Spark::TrValue(
-				"Card Style",
-				"Стиль карточки",
-				"Kartenstil"));
-
-		const auto styleGroup = std::make_shared<::Ui::RadioenumGroup<ShotStyle>>(
-			state->style);
-		const auto addStyleRadio = [&](ShotStyle value, const QString &label) {
-			box->addRow(
-				object_ptr<::Ui::Radioenum<ShotStyle>>(
+		if (state->hasLiveCapture) {
+			::Ui::AddSkip(layout);
+			const auto bgToggle = box->addRow(
+				object_ptr<::Ui::Checkbox>(
 					box,
-					styleGroup,
-					value,
-					label,
+					Spark::Tr(
+						"Include chat background",
+						"Включать фон чата",
+						"Chat-Hintergrund einschließen"),
+					state->includeBackground,
 					st::defaultCheckbox),
 				st::boxRowPadding);
-		};
-		addStyleRadio(
-			ShotStyle::MidnightAurora,
-			Spark::Tr(
-				"Midnight Aurora",
-				"Полуночное сияние",
-				"Mitternachts-Aurora"));
-		addStyleRadio(
-			ShotStyle::TelegramTheme,
-			Spark::Tr(
-				"Telegram Theme",
-				"Тема Telegram",
-				"Telegram-Design"));
-		addStyleRadio(
-			ShotStyle::MinimalSlate,
-			Spark::Tr(
-				"Minimal Slate",
-				"Минимализм (светлый)",
-				"Schlichtes Schiefergrau"));
+			const auto roundToggle = box->addRow(
+				object_ptr<::Ui::Checkbox>(
+					box,
+					Spark::Tr(
+						"Rounded corners",
+						"Скруглённые углы",
+						"Abgerundete Ecken"),
+					state->roundedCorners,
+					st::defaultCheckbox),
+				st::boxRowPadding);
 
-		styleGroup->setChangedCallback([=](ShotStyle next) {
-			state->style = next;
-			rebuildRender();
-		});
+			bgToggle->checkedChanges(
+			) | rpl::on_next([=](bool checked) {
+				state->includeBackground = checked;
+				roundToggle->setDisabled(!checked);
+				rebuildRender();
+			}, bgToggle->lifetime());
 
-		::Ui::AddSkip(layout);
-		::Ui::AddSubsectionTitle(
-			layout,
-			Spark::TrValue(
-				"Card Options",
-				"Параметры карточки",
-				"Kartenoptionen"));
-
-		const auto senderToggle = box->addRow(
-			object_ptr<::Ui::Checkbox>(
-				box,
-				Spark::Tr(
-					"Show Sender & Avatar",
-					"Показывать отправителя и аватар",
-					"Absender & Avatar anzeigen"),
-				state->showSenderAndAvatar,
-				st::defaultCheckbox),
-			st::boxRowPadding);
-		senderToggle->checkedChanges(
-		) | rpl::on_next([=](bool checked) {
-			state->showSenderAndAvatar = checked;
-			rebuildRender();
-		}, senderToggle->lifetime());
-
-		const auto timeToggle = box->addRow(
-			object_ptr<::Ui::Checkbox>(
-				box,
-				Spark::Tr(
-					"Show Timestamp",
-					"Показывать время",
-					"Zeitstempel anzeigen"),
-				state->showTimestamp,
-				st::defaultCheckbox),
-			st::boxRowPadding);
-		timeToggle->checkedChanges(
-		) | rpl::on_next([=](bool checked) {
-			state->showTimestamp = checked;
-			rebuildRender();
-		}, timeToggle->lifetime());
+			roundToggle->checkedChanges(
+			) | rpl::on_next([=](bool checked) {
+				state->roundedCorners = checked;
+				rebuildRender();
+			}, roundToggle->lifetime());
+		}
 
 		rebuildRender();
 
@@ -1120,8 +1351,8 @@ void ShowMessageShotForItems(
 		box->addLeftButton(
 			Spark::TrValue(
 				"Copy Image",
-				"Копировать изображение",
-				"Bild kopieren"),
+				"Копировать",
+				"Kopieren"),
 			[=] {
 				rebuildRender();
 				if (state->rendered.isNull()) {

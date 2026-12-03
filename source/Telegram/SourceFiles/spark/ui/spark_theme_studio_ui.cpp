@@ -736,6 +736,157 @@ void ShowThemeStudioBox(
 				}, grid->lifetime());
 			}
 
+			// Accent Color (Telegram native colorizer + Spark AccentColor sync)
+			{
+				::Ui::AddSkip(container, st::boxLittleSkip);
+				::Ui::AddSubsectionTitle(
+					container,
+					Spark::TrValue(
+						"Accent Color",
+						"Акцентный цвет",
+						"Akzentfarbe"));
+
+				static constexpr std::array<uint32_t, 9> kAccentSwatches = {
+					0x5865F2u, // Spark Indigo
+					0x38BDF8u, // Sky Blue
+					0x22C55Eu, // Emerald
+					0xA855F7u, // Violet
+					0xEC4899u, // Pink
+					0xEF4444u, // Crimson
+					0xF97316u, // Amber
+					0x14B8A6u, // Teal
+					0x94A3B8u, // Slate
+				};
+				constexpr int kDotSize = 26;
+				constexpr int kRowH = 34;
+				const auto swatchRow = container->add(
+					object_ptr<::Ui::RpWidget>(container),
+					st::boxRowPadding + QMargins(0, 2, 0, 4));
+				swatchRow->setMinimumHeight(kRowH);
+				swatchRow->resize(st::boxWideWidth, kRowH);
+
+				auto dotBtns = std::make_shared<std::vector<::Ui::AbstractButton*>>();
+				dotBtns->reserve(kAccentSwatches.size() + 1);
+				for (const uint32_t rgb : kAccentSwatches) {
+					const QColor swatchColor = RgbHexColor(rgb);
+					const auto dot = ::Ui::CreateChild<::Ui::AbstractButton>(swatchRow);
+					dot->setPointerCursor(true);
+					dotBtns->push_back(dot);
+					dot->setClickedCallback([swatchColor] {
+						SurfaceTheme::applyTelegramAccentColor(swatchColor);
+					});
+					SurfaceTheme::changes() | rpl::on_next([dot] {
+						dot->update();
+					}, dot->lifetime());
+					dot->paintRequest() | rpl::on_next([=](QRect) {
+						Painter p(dot);
+						auto hq = PainterHighQualityEnabler(p);
+						const auto cur = SurfaceTheme::currentTelegramAccentColor();
+						const bool selected = (std::abs(cur.red() - swatchColor.red()) <= 6
+							&& std::abs(cur.green() - swatchColor.green()) <= 6
+							&& std::abs(cur.blue() - swatchColor.blue()) <= 6);
+						const QRectF r = QRectF(dot->rect()).adjusted(2.0, 2.0, -2.0, -2.0);
+						p.setPen(Qt::NoPen);
+						p.setBrush(swatchColor);
+						p.drawEllipse(r);
+						if (selected) {
+							p.setPen(QPen(QColor(255, 255, 255), 2.2));
+							p.setBrush(Qt::NoBrush);
+							p.drawEllipse(r.adjusted(2.5, 2.5, -2.5, -2.5));
+						} else if (dot->isOver()) {
+							p.setPen(QPen(QColor(255, 255, 255, 160), 1.4));
+							p.setBrush(Qt::NoBrush);
+							p.drawEllipse(r.adjusted(0.8, 0.8, -0.8, -0.8));
+						}
+					}, dot->lifetime());
+				}
+
+				// Custom rainbow accent color picker dot (opens native ColorEditor)
+				const auto customDot = ::Ui::CreateChild<::Ui::AbstractButton>(swatchRow);
+				customDot->setPointerCursor(true);
+				dotBtns->push_back(customDot);
+				customDot->setClickedCallback([=] {
+					const QColor initial = SurfaceTheme::currentTelegramAccentColor();
+					ShowStudioBox(
+						controller,
+						container.get(),
+						Box([=](not_null<::Ui::GenericBox*> colorBox) {
+							colorBox->setTitle(Spark::TrValue(
+								"Accent Color",
+								"Акцентный цвет",
+								"Akzentfarbe"));
+							const auto editor = colorBox->addRow(object_ptr<ColorEditor>(
+								colorBox,
+								ColorEditor::Mode::RGBA,
+								initial));
+							const auto apply = [=] {
+								SurfaceTheme::applyTelegramAccentColor(editor->color());
+								colorBox->closeBox();
+							};
+							editor->submitRequests() | rpl::on_next(apply, editor->lifetime());
+							colorBox->addButton(
+								Spark::TrValue("Apply", "Применить", "Anwenden"),
+								apply);
+							colorBox->addButton(
+								Spark::TrValue("Cancel", "Отмена", "Abbrechen"),
+								[=] { colorBox->closeBox(); });
+						}));
+				});
+				customDot->paintRequest() | rpl::on_next([=](QRect) {
+					Painter p(customDot);
+					auto hq = PainterHighQualityEnabler(p);
+					const auto b = QRectF(customDot->rect()).adjusted(2.0, 2.0, -2.0, -2.0);
+					const auto c = b.center();
+					const double rad = b.width() * 0.34;
+					static constexpr std::array<uint32_t, 6> kRing = {
+						0xEF4444u, 0xF59E0Bu, 0x22C55Eu, 0x38BDF8u, 0x6366F1u, 0xEC4899u
+					};
+					p.setPen(QPen(st::windowShadowFg->c, 1.0));
+					p.setBrush(st::windowBgOver->c);
+					p.drawEllipse(b);
+					p.setPen(Qt::NoPen);
+					for (int i = 0; i < 6; ++i) {
+						const double ang = i * (3.14159265358979323846 / 3.0);
+						p.setBrush(RgbHexColor(kRing[i]));
+						p.drawEllipse(QPointF(c.x() + std::cos(ang) * rad, c.y() + std::sin(ang) * rad), 2.5, 2.5);
+					}
+					p.setBrush(QColor(255, 255, 255));
+					p.drawEllipse(c, 2.2, 2.2);
+				}, customDot->lifetime());
+
+				swatchRow->widthValue() | rpl::on_next([=](int w) {
+					const int n = int(dotBtns->size());
+					const int gap = std::clamp((w - n * kDotSize) / std::max(1, n - 1), 6, 16);
+					int x = 0;
+					for (int i = 0; i < n; ++i) {
+						(*dotBtns)[i]->setGeometry(x, (kRowH - kDotSize) / 2, kDotSize, kDotSize);
+						x += kDotSize + gap;
+					}
+				}, swatchRow->lifetime());
+
+				if (SurfaceTheme::systemAccentColorSupported()) {
+					const auto sysBtn = ::Settings::AddButtonWithIcon(
+						container,
+						Spark::TrValue(
+							"Use Windows system accent color",
+							"Системный акцентный цвет Windows",
+							"Windows-Systemakzentfarbe verwenden"),
+						st::settingsButton,
+						{ &st::menuIconPalette });
+					sysBtn->toggleOn(
+						rpl::single(SurfaceTheme::systemAccentColorEnabled())
+						| rpl::then(SurfaceTheme::changes() | rpl::map([] {
+							return SurfaceTheme::systemAccentColorEnabled();
+						}))
+					)->toggledChanges(
+					) | rpl::on_next([](bool checked) {
+						if (SurfaceTheme::systemAccentColorEnabled() != checked) {
+							SurfaceTheme::setSystemAccentColorEnabled(checked);
+						}
+					}, sysBtn->lifetime());
+				}
+			}
+
 			// Switchable Chat Composer Geometry (Floating Pill / Docked Bar)
 			{
 				const auto styleBtn = ::Settings::AddButtonWithLabel(

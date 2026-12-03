@@ -20,6 +20,7 @@
     "Telegram/SourceFiles/api/api_views.cpp",
     "Telegram/SourceFiles/apiwrap.cpp",
     "Telegram/SourceFiles/boxes/about_box.cpp",
+    "Telegram/SourceFiles/boxes/peer_list_box.cpp",
     "Telegram/SourceFiles/boxes/peers/edit_peer_color_box.cpp",
     "Telegram/SourceFiles/boxes/send_files_box.cpp",
     "Telegram/SourceFiles/boxes/send_files_box.h",
@@ -42,6 +43,7 @@
     "Telegram/SourceFiles/data/data_forum_topic.cpp",
     "Telegram/SourceFiles/data/data_histories.cpp",
     "Telegram/SourceFiles/data/data_media_types.cpp",
+    "Telegram/SourceFiles/data/data_peer.cpp",
     "Telegram/SourceFiles/data/data_replies_list.cpp",
     "Telegram/SourceFiles/data/data_saved_sublist.cpp",
     "Telegram/SourceFiles/data/data_session.cpp",
@@ -55,7 +57,9 @@
     "Telegram/SourceFiles/dialogs/dialogs_widget.h",
     "Telegram/SourceFiles/dialogs/ui/dialogs_layout.cpp",
     "Telegram/SourceFiles/dialogs/ui/dialogs_pill.cpp",
+    "Telegram/SourceFiles/dialogs/ui/dialogs_suggestions.cpp",
     "Telegram/SourceFiles/dialogs/ui/dialogs_top_bar_suggestion_content.cpp",
+    "Telegram/SourceFiles/dialogs/ui/top_peers_strip.cpp",
     "Telegram/SourceFiles/history/history.cpp",
     "Telegram/SourceFiles/history/history_inner_widget.cpp",
     "Telegram/SourceFiles/history/history_item.h",
@@ -86,9 +90,11 @@
     "Telegram/SourceFiles/info/profile/info_profile_values.cpp",
     "Telegram/SourceFiles/info/profile/tabs/adapters/info_profile_tab_peer_lists.cpp",
     "Telegram/SourceFiles/intro/intro_qr.cpp",
+    "Telegram/SourceFiles/intro/intro_qr.h",
     "Telegram/SourceFiles/intro/intro_start.cpp",
     "Telegram/SourceFiles/intro/intro_start.h",
     "Telegram/SourceFiles/intro/intro_step.cpp",
+    "Telegram/SourceFiles/intro/intro_step.h",
     "Telegram/SourceFiles/intro/intro_widget.cpp",
     "Telegram/SourceFiles/intro/intro_widget.h",
     "Telegram/SourceFiles/main/main_domain.cpp",
@@ -105,9 +111,11 @@
     "Telegram/SourceFiles/platform/win/text_recognition_win.h",
     "Telegram/SourceFiles/platform/win/tray_win.cpp",
     "Telegram/SourceFiles/platform/win/windows_app_user_model_id.cpp",
+    "Telegram/SourceFiles/settings/sections/settings_advanced.cpp",
     "Telegram/SourceFiles/settings/sections/settings_information.cpp",
     "Telegram/SourceFiles/settings/sections/settings_main.cpp",
     "Telegram/SourceFiles/settings/sections/settings_notifications.cpp",
+    "Telegram/SourceFiles/settings/settings_intro.cpp",
     "Telegram/SourceFiles/storage/download_manager_mtproto.cpp",
     "Telegram/SourceFiles/storage/localimageloader.cpp",
     "Telegram/SourceFiles/storage/storage_domain.cpp",
@@ -146,38 +154,43 @@
     },
     {
       "path": "patches/tdesktop-v7.4.1.patch",
-      "bytes": 539098,
-      "sha256": "153d4f99c8d484c38eb27847ba5b7701d9bb626ad1fafa1664cddcf0fdd2a11b"
+      "bytes": 561549,
+      "sha256": "f2541e9d0c0569ef526c48eff4f1956c1efe29b7c9ae5aca69723607ec47c11d"
+    },
+    {
+      "path": "source/Telegram/Resources/spark/login_screen.html",
+      "bytes": 101282,
+      "sha256": "4fc514f21612ac2ea0918937971eaaf5241194e2fdd1f4db12fe3cb8bccca2ef"
     },
     {
       "path": "source/Telegram/Resources/spark/logo_256.png",
-      "bytes": 54947,
-      "sha256": "43693f6c5ed69feba0584cacc9ee569ef22ae82b4e0e6d7d557abf5c2a374667"
+      "bytes": 24749,
+      "sha256": "2f0cbda937b31c8ac6cfbb2b0fbfb106925bf32a3e7618407ffe1e29745e5f34"
     },
     {
       "path": "source/Telegram/Resources/spark/logo_256_no_margin.png",
-      "bytes": 67361,
-      "sha256": "111a0748080f64d205da0cdd0ac86df256f1abc685e16bce4ef832a499c8f8d1"
+      "bytes": 10493,
+      "sha256": "63314b5000dd7f429ba3d4159f7c6c8d1c004bc1aeaf918a935e181d2d9f5594"
     },
     {
       "path": "source/Telegram/Resources/spark/spark.ico",
-      "bytes": 71655,
-      "sha256": "6497d59f93522c1a9594135c06b3f925463273e28814a31d10cd37f26b492f01"
+      "bytes": 54589,
+      "sha256": "df111226dc952ea2bf515305ad292954f40228469c9efc80c07928de9b1d0f1c"
     },
     {
       "path": "source/Telegram/Resources/spark/tray_monochrome.svg",
-      "bytes": 565,
-      "sha256": "c4c3d05abb901e6cf3e5dedd9a9f5285d77f525339f72aa9327d09a907dac0f1"
+      "bytes": 544,
+      "sha256": "b92bdef3faadd3b4ace8c7ea38064d9ca153a44e325ca4e944d18fc1b6dff463"
     },
     {
       "path": "source/Telegram/Resources/spark/tray_monochrome_attention.svg",
-      "bytes": 616,
-      "sha256": "4ceb6219738448b84276f8a59073cc758ca0bf28c0eb3d85836aaaac6c5675c0"
+      "bytes": 592,
+      "sha256": "b5f3f40cf6a6e37d2d5cac88a2e907f0ef4432a236a0cb6659547a0c08f362b1"
     },
     {
       "path": "source/Telegram/Resources/spark/tray_monochrome_mute.svg",
-      "bytes": 646,
-      "sha256": "d51caeafea59b6c5f0650756dbefc781a57ef329301b7af6d18515b7109b516e"
+      "bytes": 628,
+      "sha256": "0bc6bcd0e92007f36259971e96786521b139d6f441dd0c7b033f683e5a102619"
     },
     {
       "path": "source/Telegram/SourceFiles/spark/AGENTS.md",
@@ -331,13 +344,13 @@
     },
     {
       "path": "source/Telegram/SourceFiles/spark/features/spark_unified_inbox.cpp",
-      "bytes": 8172,
-      "sha256": "125f26a49d279676ab3098380ad4277584e185d363d0a7fdee4e3020971e4f74"
+      "bytes": 8869,
+      "sha256": "475b153d513f1c860d54f131a77280077f69d0a03fcd965a46b903fa7e153d9c"
     },
     {
       "path": "source/Telegram/SourceFiles/spark/features/spark_unified_inbox.h",
-      "bytes": 1224,
-      "sha256": "980fe90780a0225a95ea5465f176b817ec58212a634cf849d7dfc44698be7afb"
+      "bytes": 1244,
+      "sha256": "12fb78c0579dc474aad9760efda507caf8930de63d9e30e072e57144f93e965a"
     },
     {
       "path": "source/Telegram/SourceFiles/spark/features/spark_url_sanitizer.cpp",
@@ -521,8 +534,8 @@
     },
     {
       "path": "source/Telegram/SourceFiles/spark/plugins/spark_plugin_engine.cpp",
-      "bytes": 81939,
-      "sha256": "a280aae4b0c62fe6b554856dfb053e0f5f5639f0a7daf1dfd6551e08f2e34a39"
+      "bytes": 82452,
+      "sha256": "cfc406ed3d5268bc0c83b07abe7d2133b64919b9cbaa067c7aa4d10c11e0469e"
     },
     {
       "path": "source/Telegram/SourceFiles/spark/plugins/spark_plugin_engine.h",
@@ -686,13 +699,13 @@
     },
     {
       "path": "source/Telegram/SourceFiles/spark/theme/spark_surface_theme.cpp",
-      "bytes": 61598,
-      "sha256": "3a06e19f74d961fcfd92a39c96379518e895ac10583f2f9db24714f1102bf15f"
+      "bytes": 69061,
+      "sha256": "e7bf350d6171664efe58cf6ef15b01bb8b5efb03af747945bad9c35d5ca6d8f1"
     },
     {
       "path": "source/Telegram/SourceFiles/spark/theme/spark_surface_theme.h",
-      "bytes": 4344,
-      "sha256": "978bf0a2204fe011cda161ed3089b27d2fbdc92b138461680b6efb3d8e9398e5"
+      "bytes": 4715,
+      "sha256": "586f5cc52c01d735a0e97f2be3158a785923cf31bb7c7524a0d3cb7ead2c9795"
     },
     {
       "path": "source/Telegram/SourceFiles/spark/theme/spark_wallpaper_engine.cpp",
@@ -706,8 +719,8 @@
     },
     {
       "path": "source/Telegram/SourceFiles/spark/ui/command_palette_box.cpp",
-      "bytes": 162019,
-      "sha256": "9fa074988840b173f8da91af62514f4ce407d1c49b7c209818d8da98553aa445"
+      "bytes": 162187,
+      "sha256": "256f2086c72e17df34636e6554900b6ef34cd2c0f9a50efe9358db5ae175e8e9"
     },
     {
       "path": "source/Telegram/SourceFiles/spark/ui/command_palette_box.h",
@@ -716,8 +729,8 @@
     },
     {
       "path": "source/Telegram/SourceFiles/spark/ui/plugin_settings_box.cpp",
-      "bytes": 126172,
-      "sha256": "ff84ff33a2bcdd93b9f06de16205563778483923205eb5d1a4ae9cb03d613cf7"
+      "bytes": 127289,
+      "sha256": "b1ccef115a42a17bb8451795a934d7fa01eee219ec6b5a4366eebd2d967f1fa3"
     },
     {
       "path": "source/Telegram/SourceFiles/spark/ui/plugin_settings_box.h",
@@ -726,8 +739,8 @@
     },
     {
       "path": "source/Telegram/SourceFiles/spark/ui/revisions_box.cpp",
-      "bytes": 21953,
-      "sha256": "2f63fcaa54e65cc5ec15447a23a320198d9dad75afb8b94b1a4f2c8b40a65871"
+      "bytes": 22122,
+      "sha256": "142a1e2dd638d010b03c64fba352ed7aa034055ee55c71e1ffc1c64fee1ef105"
     },
     {
       "path": "source/Telegram/SourceFiles/spark/ui/revisions_box.h",
@@ -766,8 +779,8 @@
     },
     {
       "path": "source/Telegram/SourceFiles/spark/ui/spark_multiaccount_dev_box.cpp",
-      "bytes": 64266,
-      "sha256": "5c066bad64d88268d71a18b3f58104d264f4429ba676f1d9c51cb876fabc9347"
+      "bytes": 68540,
+      "sha256": "ca0b6fa35ab58378296de4b767f52a25a73b388ba4dbe7e1c04a0241a61f49c9"
     },
     {
       "path": "source/Telegram/SourceFiles/spark/ui/spark_nextgen_ui.h",
@@ -776,8 +789,8 @@
     },
     {
       "path": "source/Telegram/SourceFiles/spark/ui/spark_power_boxes.cpp",
-      "bytes": 97381,
-      "sha256": "9a6a0ffc30aeb3065babae2a6f4b1f7beba2b1b88ad30ba8074671519dbe5743"
+      "bytes": 104509,
+      "sha256": "5820b168cd5314b1221b2a5c3f4f49339f274f8005bdb783b308afa065db683b"
     },
     {
       "path": "source/Telegram/SourceFiles/spark/ui/spark_power_boxes.h",
@@ -796,8 +809,8 @@
     },
     {
       "path": "source/Telegram/SourceFiles/spark/ui/spark_settings_box.cpp",
-      "bytes": 161956,
-      "sha256": "ad85de97a39d76aab9daf5b6f9f922c8a827e1407520c4249542e413d0db6ab8"
+      "bytes": 161787,
+      "sha256": "3f433cea790b1cbe45778a0d6268999a905d5ff712dd0ede8a4ae1205ff6d604"
     },
     {
       "path": "source/Telegram/SourceFiles/spark/ui/spark_settings_box.h",
@@ -816,8 +829,8 @@
     },
     {
       "path": "source/Telegram/SourceFiles/spark/ui/spark_theme_studio_ui.cpp",
-      "bytes": 50975,
-      "sha256": "caf9bf8160d5fcaff5525c8f85b5fa11860ef258f50d11a313665787996cf13b"
+      "bytes": 56617,
+      "sha256": "619c8476d970670bc86e785144d507ba82cc13ca9cd0ae6f6b2f6958050c9397"
     },
     {
       "path": "source/Telegram/SourceFiles/spark/ui/spark_theme_studio_ui.h",

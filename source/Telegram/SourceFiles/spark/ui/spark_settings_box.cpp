@@ -4161,34 +4161,23 @@ void AddSparkStarIcon(
 		const auto w = float64(badge->width());
 		const auto h = float64(badge->height());
 		const auto side = std::min(w, h);
-		const auto tileSide = std::max(14.0, side * (isDrawerMenu ? 0.90 : 0.88));
+		const auto tileSide = std::max(14.0, side * (isDrawerMenu ? 0.94 : 0.92));
 		const auto tileRect = QRectF(
 			(w - tileSide) * 0.5,
 			(h - tileSide) * 0.5,
 			tileSide,
 			tileSide);
-		const auto radius = tileSide * 0.24;
 
-		p.setBrush(QColor(16, 20, 29));
-		p.setPen(QPen(QColor(54, 72, 98), 1.0));
-		p.drawRoundedRect(tileRect.adjusted(0.5, 0.5, -0.5, -0.5), radius, radius);
-
-		static const auto kSparkMark = QImage(u":/gui/art/logo_256_no_margin.png"_q);
-		if (!kSparkMark.isNull()) {
-			const auto innerSide = std::max(
-				8,
-				int(std::lround(tileSide * 0.84 * style::DevicePixelRatio())));
-			const auto scaled = kSparkMark.scaled(
-				QSize(innerSide, innerSide),
+		static const auto kSparkLogo = QImage(u":/gui/art/logo_256.png"_q);
+		if (!kSparkLogo.isNull()) {
+			const auto px = std::max(
+				12,
+				int(std::lround(tileSide * style::DevicePixelRatio())));
+			const auto scaled = kSparkLogo.scaled(
+				QSize(px, px),
 				Qt::KeepAspectRatio,
 				Qt::SmoothTransformation);
-			const auto drawSide = tileSide * 0.84;
-			const auto dstRect = QRectF(
-				(w - drawSide) * 0.5,
-				(h - drawSide) * 0.5,
-				drawSide,
-				drawSide);
-			p.drawImage(dstRect, scaled);
+			p.drawImage(tileRect, scaled);
 		} else {
 			const auto mainStar = MakeFourPointStarPath(
 				tileRect.center(),
@@ -4228,11 +4217,19 @@ void SparkSettingsBox::prepare() {
 		[=] { closeBox(); });
 
 	auto content = object_ptr<::Ui::VerticalLayout>(this);
+	const auto rawContent = content.data();
 	BuildSparkSettingsContent(
-		content.data(),
+		rawContent,
 		ResolveSessionController(this, _accountId),
 		_accountId);
+	rawContent->resizeToWidth(st::boxWideWidth);
 	setInnerWidget(std::move(content));
+	widthValue(
+	) | rpl::on_next([rawContent](int w) {
+		if (w > 0) {
+			rawContent->resizeToWidth(w);
+		}
+	}, rawContent->lifetime());
 }
 
 void SparkSettingsBox::Show(QWidget *parent, AccountId accountId) {

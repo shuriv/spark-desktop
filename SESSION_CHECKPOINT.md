@@ -1,6 +1,6 @@
 # Spark — живой checkpoint / seamless handoff
 
-Обновлено: 2026-12-02, Asia/Yekaterinburg. Координатор: `lead`.
+Обновлено: 2026-12-04, Asia/Yekaterinburg. Координатор: `lead`.
 
 ## Прямой запрос и неизменяемые правила
 
@@ -262,6 +262,30 @@ Native job **`pwsh-fc23cec7496845d6` completed/collected exit0**,19-object plan.
 - **Next Actions:**
   1. Wait for `shur1v`'s custom `.sparktheme.json` export and bake it in as Spark's built-in default theme.
   2. Add `shur1v`'s real screenshots to `docs/assets/screenshots/` and uncomment the gallery table in `README.md` / `README.ru.md`.
+
+## SPARK 3.4 13-ITEM UX, BRANDING, CLIENT MESSAGE SHOT & 1-TO-1 WEBVIEW2 LOGIN BATCH (2026-12-04)
+
+- **All 13 User Requests Implemented & Verified:**
+  1. **Client-Side Message Shot (`spark_power_boxes.cpp`):** Replaced synthetic card templates with `CaptureClientMessageShot`, rendering the exact live `HistoryView::Element::draw` + sender userpic + active chat wallpaper / Spark live wallpaper (or alpha-transparent PNG + optional rounded corners) at native HiDPI DPR before opening the modal.
+  2. **Theme Palette, Accent Colorizer, Music Bar, Unconfirmed Auth & Search Glass (`spark_surface_theme.{h,cpp}`, `spark_theme_studio_ui.cpp`, `media_player_widget.cpp`, `dialogs_top_bar_suggestion_content.cpp`, `dialogs_suggestions.cpp`, `top_peers_strip.cpp`, `peer_list_box.cpp`):**
+     - Expanded `PaletteTargets()` from `101` to `128` keys covering music player (`mediaPlayer*`), emoji/sticker panel (`emojiPan*`, `emojiIcon*`, `stickerPan*`), search headers (`searchedBar*`), light buttons, verified badges, and call bar.
+     - Added Telegram's native **Accent Color** swatches + `ColorEditor` + **Windows system accent color** toggle directly inside Spark Theme Studio (`SurfaceTheme::applyTelegramAccentColor` + `Core::App().settings().themesAccentColors()`).
+     - Wired `Media::Player::Widget`, `CreateUnconfirmedAuthContent`, `Dialogs::Suggestions`, `TopPeersStrip`, and non-modal `PeerListContent` rows to seamless live wallpaper glass.
+  3. **All App / Tray / Service Chat Icons & Branding (`generate_spark_icons.py`, `tray_win.cpp`, `main_window.cpp`, `spark_settings_box.cpp`, `data_peer.cpp`, `data_user.cpp`, `settings_advanced.cpp`):**
+     - Regenerated `logo_256.png`, `logo_256_no_margin.png`, `spark.ico`, and all 3 monochrome tray SVGs from exact `logo_with_background.svg` & `logo_without_background.svg` Bezier vectors (`generate_spark_icons.py --verify` `0` mismatches); updated `docs/assets/spark-logo.svg` & `docs/assets/spark-logo-nobg.svg`.
+     - Service notifications user (`777000`) always displays `"Spark"` and `logo_without_background.svg` (`Window::LogoNoMargin()`); updated Windows Send-to menu label to Spark.
+  4. **Blank Modals Fixed & Android-Only Plugin Compatibility Badges (`command_palette_box.cpp`, `plugin_settings_box.cpp`, `revisions_box.cpp`, `spark_settings_box.cpp`, `spark_plugin_engine.cpp`):**
+     - Fixed missing `resizeToWidth` / `widthValue()` binding on `setInnerWidget` layouts in all 5 `BoxContent` dialogs so Command Palette (`Spark AI & Search`) and Plugin Manager render reliably instead of blank boxes.
+     - Broadened Android UI/Xposed AST detection (`org.telegram.ui`, `android.view/widget/graphics/animation`, `androidx.`, `dalvik.`, `hook_method`) and surfaced explicit **«Несовместимо со Spark» / `Incompatible with Spark`** badges + disabled toggles for incompatible plugins.
+  5. **Login Settings Cleanup (`settings_intro.cpp`):** Removed `SetupDefaultThemes(window, result)` from pre-login Settings.
+  6. **Unified Inbox Redesign with Real Avatars (`spark_unified_inbox.{h,cpp}`, `spark_multiaccount_dev_box.cpp`):** Populated real peer userpics (`PeerData::paintUserpic` at native DPR) in `InboxEntry::peerAvatar`, redesigned `UnifiedInboxCanvas` to clean native Telegram chat rows (hiding redundant single-account chips/bars when `accounts.size() <= 1`), and replaced stacked checkboxes with horizontal filter pills (`All` / `@Mentions` / `Muted`).
+  7. **1-to-1 `login-screen.html` via Edge WebView2 (`Telegram/Resources/spark/login_screen.html`, `telegram.qrc`, `intro_widget.{h,cpp}`, `intro_qr.{h,cpp}`, `intro_start.h`, `intro_step.h`):**
+     - Embedded exact `login-screen.html` (WebGL2 `GradientASCII` horizon shader + Canvas2D `TechText` `"Spark"` + Spark glyph + `Proceed →` dissolve + frameless white-rounded-dot QR with centered Spark SVG emblem) served via `lib_webview` `navigateToData("spark/login.html")` (`http://desktop-app-resource/`).
+     - Wired live `MTPauth_ExportLoginToken` -> `Qr::Encode(..., Qr::Redundancy::Quartile)` -> `window.sparkSetQr(size, bits)`, `Log in by phone` -> `PhoneWidget`, `Settings` -> Intro Settings (auto-hiding WebView2 HWND on layers/non-QR steps), and deferred WebView2 creation + child `QWindow` sync to post-`showEvent` so it matches the full `800×600` client area at `(560,220,1360,820)` with zero offset clipping.
+- **Build, Candidate & Verification Evidence:**
+  - Guarded MSVC 14.44 build ([guard-build-20261203T230559517757Z.log](<.buildenv/native-build/guard-build-20261203T230559517757Z.log>)) exit `0` (`LTO=OFF`, zero `/FORCE`, `.ninja_deps` `VALID`).
+  - Staged [spark34-final candidate](<dist/Spark-alpha-20261204-spark34-final/Spark.exe>) (`287,652,352` bytes, SHA256 `7d1dac544a6ac46c7fdb3f177224f149a9f005c8e877ee57477d335cd9cf458f`), preserving `dist/Spark-alpha-20261202-spark33-polish` and `tdata/` untouched.
+  - `verify_candidate_runtime.py` PASS (`936` runtime files, `3` pinned models, portable Python imports `PASS`); `verify_spark_visual.ps1` **VISUAL_DUMP_PASS** (`8` PNGs + modal wallpaper isolation + corrupt GIF rejection + crash-sentinel rollback); isolated live WebView2 login smoke PASS (`Spark Login WebView: ready.`, `Chrome_WidgetWin_1` `800×600` aligned `1:1` inside `MainWindow`, visually verified via Vision in `.audit/spark34-visual-dump/11_webview_final_capture.png`); `43/43` Python unit tests PASS; `export_current_sources.py --verify` (`158` source files, `133` tracked changed files, `0` mismatches, `secrets_exported: false`).
 
 ## Следующие действия по порядку
 

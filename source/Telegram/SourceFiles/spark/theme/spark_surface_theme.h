@@ -89,6 +89,13 @@ public:
 	// Re-applies active overrides into style::main_palette (never mutates colors.palette).
 	static void applyPaletteOverrides(bool notifyNow = false);
 
+	// Telegram native accent colorizer sync (colors music player, emoji panel, etc.)
+	static void applyTelegramAccentColor(const QColor &color);
+	[[nodiscard]] static QColor currentTelegramAccentColor();
+	[[nodiscard]] static bool systemAccentColorSupported();
+	[[nodiscard]] static bool systemAccentColorEnabled();
+	static void setSystemAccentColorEnabled(bool enabled);
+
 	// 5 grouped glass opacity layers
 	[[nodiscard]] static int surfaceGlassOpacityPercent();
 	static void setSurfaceGlassOpacityPercent(int percent);

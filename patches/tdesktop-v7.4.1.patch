@@ -46,10 +46,10 @@ index e13027f..bb61cc7 100644
 +    set_property(TARGET Telegram PROPERTY MSVC_DEBUG_INFORMATION_FORMAT "$<$<CONFIG:Debug>:Embedded>")
 +endif()
 diff --git a/Telegram/Resources/qrc/telegram/telegram.qrc b/Telegram/Resources/qrc/telegram/telegram.qrc
-index 5799e66..9ac2cf3 100644
+index 5799e66..8c4e7b4 100644
 --- a/Telegram/Resources/qrc/telegram/telegram.qrc
 +++ b/Telegram/Resources/qrc/telegram/telegram.qrc
-@@ -5,8 +5,8 @@
+@@ -5,8 +5,9 @@
      <file alias="art/bg_initial.jpg">../../art/bg_initial.jpg</file>
      <file alias="art/business_logo.png">../../art/business_logo.png</file>
      <file alias="art/affiliate_logo.png">../../art/affiliate_logo.png</file>
@@ -57,10 +57,11 @@ index 5799e66..9ac2cf3 100644
 -    <file alias="art/logo_256_no_margin.png">../../art/logo_256_no_margin.png</file>
 +    <file alias="art/logo_256.png">../../spark/logo_256.png</file>
 +    <file alias="art/logo_256_no_margin.png">../../spark/logo_256_no_margin.png</file>
++    <file alias="spark/login_screen.html">../../spark/login_screen.html</file>
      <file alias="art/themeimage.jpg">../../art/themeimage.jpg</file>
      <file alias="art/round_placeholder.jpg">../../art/round_placeholder.jpg</file>
      <file alias="art/cocoon.webp">../../art/cocoon.webp</file>
-@@ -57,9 +57,9 @@
+@@ -57,9 +58,9 @@
      <file alias="icons/premium/superscript.svg">../../icons/premium/superscript.svg</file>
      <file alias="icons/premium/bold.svg">../../icons/premium/bold.svg</file>
      <file alias="icons/premium/code.svg">../../icons/premium/code.svg</file>
@@ -1194,6 +1195,58 @@ index 31c60aa..af00506 100644
  
  	auto layout = box->verticalLayout();
  
+diff --git a/Telegram/SourceFiles/boxes/peer_list_box.cpp b/Telegram/SourceFiles/boxes/peer_list_box.cpp
+index f0a3ef7..c4e8e87 100644
+--- a/Telegram/SourceFiles/boxes/peer_list_box.cpp
++++ b/Telegram/SourceFiles/boxes/peer_list_box.cpp
+@@ -6,6 +6,7 @@ For license and copyright information please follow this link:
+ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
+ */
+ #include "boxes/peer_list_box.h"
++#include "spark/ui/spark_theme_studio.h"
+ 
+ #include "boxes/peer_list_section_headers.h"
+ #include "boxes/peer_list_section_index.h"
+@@ -1691,7 +1692,15 @@ void PeerListContent::paintEvent(QPaintEvent *e) {
+ 	const auto yFrom = clip.y() - rowsTopCached;
+ 	const auto yTo = clip.y() + clip.height() - rowsTopCached;
+ 	const auto count = shownRowsCount();
+-	if (_mode != Mode::Custom) {
++	const bool sparkGlass = Spark::ThemeStudio::paintBehindWidget(
++		p,
++		this,
++		clip,
++		_st.item.button.textBg->c,
++		true,
++		Spark::ThemeSurfaceKind::Sidebar);
++	setProperty("sparkGlassActive", sparkGlass);
++	if (_mode != Mode::Custom && !sparkGlass) {
+ 		auto fill = QRegion(clip);
+ 		if (count > 0 && !sectionsShown()) {
+ 			const auto [from, to] = Ui::RowsInRange(
+@@ -2125,7 +2134,21 @@ void PeerListContent::paintRowContent(
+ 		}
+ 	});
+ 
+-	p.fillRect(0, 0, outerWidth, _rowHeight, bg);
++	if (property("sparkGlassActive").toBool()) {
++		if (selected) {
++			auto hq = PainterHighQualityEnabler(p);
++			auto hoverColor = bg->c;
++			hoverColor.setAlpha(118);
++			p.setPen(Qt::NoPen);
++			p.setBrush(hoverColor);
++			p.drawRoundedRect(
++				QRect(6, 2, std::max(0, outerWidth - 12), std::max(0, _rowHeight - 4)),
++				8,
++				8);
++		}
++	} else {
++		p.fillRect(0, 0, outerWidth, _rowHeight, bg);
++	}
+ 	row->paintRipple(p, st, 0, 0, outerWidth);
+ 	row->paintUserpic(
+ 		p,
 diff --git a/Telegram/SourceFiles/boxes/peers/edit_peer_color_box.cpp b/Telegram/SourceFiles/boxes/peers/edit_peer_color_box.cpp
 index e02684b..d8c454a 100644
 --- a/Telegram/SourceFiles/boxes/peers/edit_peer_color_box.cpp
@@ -3608,6 +3661,67 @@ index 28a481c..12aa7c7 100644
  			&& entry.shown
  			&& entry.roundview
  			&& !entry.pending) {
+diff --git a/Telegram/SourceFiles/data/data_peer.cpp b/Telegram/SourceFiles/data/data_peer.cpp
+index 33a0313..1859a9c 100644
+--- a/Telegram/SourceFiles/data/data_peer.cpp
++++ b/Telegram/SourceFiles/data/data_peer.cpp
+@@ -309,9 +309,11 @@ void PeerData::updateNameDelayed(
+ 		const QString &newName,
+ 		const QString &newNameOrPhone,
+ 		const QString &newUsername) {
+-	if (_name == newName && _nameVersion > 1) {
++	const auto effectiveName = isNotificationsUser() ? u"Spark"_q : newName;
++	const auto effectiveNameOrPhone = isNotificationsUser() ? u"Spark"_q : newNameOrPhone;
++	if (_name == effectiveName && _nameVersion > 1) {
+ 		if (isUser()) {
+-			if (asUser()->nameOrPhone == newNameOrPhone
++			if (asUser()->nameOrPhone == effectiveNameOrPhone
+ 				&& asUser()->editableUsername() == newUsername) {
+ 				return;
+ 			}
+@@ -323,7 +325,7 @@ void PeerData::updateNameDelayed(
+ 			return;
+ 		}
+ 	}
+-	_name = newName;
++	_name = effectiveName;
+ 	invalidateEmptyUserpic();
+ 
+ 	auto flags = UpdateFlag::None | UpdateFlag::None;
+@@ -338,7 +340,7 @@ void PeerData::updateNameDelayed(
+ 			asUser()->setUsername(newUsername);
+ 			flags |= UpdateFlag::Username;
+ 		}
+-		asUser()->setNameOrPhone(newNameOrPhone);
++		asUser()->setNameOrPhone(effectiveNameOrPhone);
+ 	} else if (isChannel()) {
+ 		if (asChannel()->editableUsername() != newUsername) {
+ 			asChannel()->setUsername(newUsername);
+@@ -414,6 +416,12 @@ void PeerData::setUserpicPhoto(const MTPPhoto &data) {
+ }
+ 
+ QImage *PeerData::userpicCloudImage(Ui::PeerUserpicView &view) const {
++	if (isNotificationsUser()) {
++		static auto result = Window::LogoNoMargin().scaledToWidth(
++			kUserpicSize,
++			Qt::SmoothTransformation);
++		return &result;
++	}
+ 	if (!_userpic.isCurrentView(view.cloud)) {
+ 		if (!_userpic.empty()) {
+ 			view.cloud = _userpic.createView();
+@@ -426,11 +434,6 @@ QImage *PeerData::userpicCloudImage(Ui::PeerUserpicView &view) const {
+ 	if (const auto image = view.cloud.get(); image && !image->isNull()) {
+ 		_userpicEmpty = nullptr;
+ 		return image;
+-	} else if (isNotificationsUser()) {
+-		static auto result = Window::LogoNoMargin().scaledToWidth(
+-			kUserpicSize,
+-			Qt::SmoothTransformation);
+-		return &result;
+ 	}
+ 	return nullptr;
+ }
 diff --git a/Telegram/SourceFiles/data/data_replies_list.cpp b/Telegram/SourceFiles/data/data_replies_list.cpp
 index 6d4de8b..c4fc8c8 100644
 --- a/Telegram/SourceFiles/data/data_replies_list.cpp
@@ -4780,7 +4894,7 @@ index f384c2d..c8f10c5 100644
  	~Stories();
  
 diff --git a/Telegram/SourceFiles/data/data_user.cpp b/Telegram/SourceFiles/data/data_user.cpp
-index a912e38..f2c85fb 100644
+index a912e38..3be2916 100644
 --- a/Telegram/SourceFiles/data/data_user.cpp
 +++ b/Telegram/SourceFiles/data/data_user.cpp
 @@ -43,6 +43,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
@@ -4791,7 +4905,7 @@ index a912e38..f2c85fb 100644
  
  namespace {
  
-@@ -410,6 +411,8 @@ void UserData::setName(
+@@ -410,9 +411,14 @@ void UserData::setName(
  		const QString &newLastName,
  		const QString &newPhoneName,
  		const QString &newUsername) {
@@ -4799,8 +4913,15 @@ index a912e38..f2c85fb 100644
 +	const auto wasNameVersion = nameVersion();
  	bool changeName = !newFirstName.isEmpty() || !newLastName.isEmpty();
  
- 	if (changeName && newFirstName.trimmed().isEmpty()) {
-@@ -423,6 +426,16 @@ void UserData::setName(
+-	if (changeName && newFirstName.trimmed().isEmpty()) {
++	if (isNotificationsUser()) {
++		firstName = u"Spark"_q;
++		lastName = QString();
++	} else if (changeName && newFirstName.trimmed().isEmpty()) {
+ 		firstName = newLastName;
+ 		lastName = QString();
+ 	} else {
+@@ -423,6 +429,16 @@ void UserData::setName(
  	}
  	const auto newFullName = langFullName(firstName, lastName);
  	updateNameDelayed(newFullName, newPhoneName, newUsername);
@@ -4817,7 +4938,7 @@ index a912e38..f2c85fb 100644
  }
  
  void UserData::setUsernames(const Data::Usernames &newUsernames) {
-@@ -431,6 +444,16 @@ void UserData::setUsernames(const Data::Usernames &newUsernames) {
+@@ -431,6 +447,16 @@ void UserData::setUsernames(const Data::Usernames &newUsernames) {
  	_username.setUsernames(newUsernames);
  	const auto nowUsername = username();
  	const auto nowUsernames = usernames();
@@ -6123,8 +6244,100 @@ index 168ec00..27d2972 100644
  		p.setPen(Qt::NoPen);
  		p.drawRoundedRect(pill, radius, radius);
  	}
+diff --git a/Telegram/SourceFiles/dialogs/ui/dialogs_suggestions.cpp b/Telegram/SourceFiles/dialogs/ui/dialogs_suggestions.cpp
+index 0ce6515..c7f0de9 100644
+--- a/Telegram/SourceFiles/dialogs/ui/dialogs_suggestions.cpp
++++ b/Telegram/SourceFiles/dialogs/ui/dialogs_suggestions.cpp
+@@ -6,6 +6,7 @@ For license and copyright information please follow this link:
+ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
+ */
+ #include "dialogs/ui/dialogs_suggestions.h"
++#include "spark/ui/spark_theme_studio.h"
+ 
+ #include "api/api_chat_participants.h"
+ #include "api/api_peer_search.h"
+@@ -929,7 +930,14 @@ void Suggestions::ObjectListController::setupPlainDivider(
+ 		label->moveToLeft(x, y, size.width());
+ 	}, raw->lifetime());
+ 	raw->paintRequest() | rpl::on_next([=](QRect clip) {
+-		QPainter(raw).fillRect(clip, st::searchedBarBg);
++		auto p = QPainter(raw);
++		if (Spark::ThemeStudio::hasActiveWallpaper()) {
++			auto c = st::searchedBarBg->c;
++			c.setAlpha(115);
++			p.fillRect(clip, c);
++		} else {
++			p.fillRect(clip, st::searchedBarBg);
++		}
+ 	}, raw->lifetime());
+ 
+ 	delegate()->peerListSetAboveWidget(std::move(result));
+@@ -997,7 +1005,14 @@ void Suggestions::ObjectListController::setupExpandDivider(
+ 	}, raw->lifetime());
+ 
+ 	raw->paintRequest() | rpl::on_next([=](QRect clip) {
+-		QPainter(raw).fillRect(clip, st::searchedBarBg);
++		auto p = QPainter(raw);
++		if (Spark::ThemeStudio::hasActiveWallpaper()) {
++			auto c = st::searchedBarBg->c;
++			c.setAlpha(115);
++			p.fillRect(clip, c);
++		} else {
++			p.fillRect(clip, st::searchedBarBg);
++		}
+ 	}, raw->lifetime());
+ 
+ 	delegate()->peerListSetAboveWidget(std::move(result));
+@@ -1118,7 +1133,14 @@ void RecentsController::setupDivider() {
+ 		label->moveToLeft(x, y, size.width());
+ 	}, raw->lifetime());
+ 	raw->paintRequest() | rpl::on_next([=](QRect clip) {
+-		QPainter(raw).fillRect(clip, st::searchedBarBg);
++		auto p = QPainter(raw);
++		if (Spark::ThemeStudio::hasActiveWallpaper()) {
++			auto c = st::searchedBarBg->c;
++			c.setAlpha(115);
++			p.fillRect(clip, c);
++		} else {
++			p.fillRect(clip, st::searchedBarBg);
++		}
+ 	}, raw->lifetime());
+ 
+ 	delegate()->peerListSetAboveWidget(std::move(result));
+@@ -3197,11 +3219,27 @@ std::vector<Suggestions::Key> Suggestions::TabKeysFor(
+ 
+ void Suggestions::paintEvent(QPaintEvent *e) {
+ 	const auto opacity = shownOpacity();
+-	auto color = st::windowBg->c;
+-	color.setAlphaF(color.alphaF() * opacity);
+-
+ 	auto p = QPainter(this);
+-	p.fillRect(e->rect(), color);
++	if (Spark::ThemeStudio::hasActiveWallpaper()) {
++		p.setOpacity(opacity);
++		if (!Spark::ThemeStudio::paintBehindWidget(
++				p,
++				this,
++				e->rect(),
++				st::dialogsBg->c,
++				true,
++				Spark::ThemeSurfaceKind::Sidebar)) {
++			auto color = st::windowBg->c;
++			color.setAlphaF(color.alphaF() * opacity);
++			p.setOpacity(1.);
++			p.fillRect(e->rect(), color);
++		}
++		p.setOpacity(1.);
++	} else {
++		auto color = st::windowBg->c;
++		color.setAlphaF(color.alphaF() * opacity);
++		p.fillRect(e->rect(), color);
++	}
+ 	if (!_cache.isNull()) {
+ 		const auto slide = st::topPeers.height + st::searchedBarHeight;
+ 		p.setOpacity(opacity);
 diff --git a/Telegram/SourceFiles/dialogs/ui/dialogs_top_bar_suggestion_content.cpp b/Telegram/SourceFiles/dialogs/ui/dialogs_top_bar_suggestion_content.cpp
-index 7b35ceb..0d00dc3 100644
+index 7b35ceb..7c1d2c3 100644
 --- a/Telegram/SourceFiles/dialogs/ui/dialogs_top_bar_suggestion_content.cpp
 +++ b/Telegram/SourceFiles/dialogs/ui/dialogs_top_bar_suggestion_content.cpp
 @@ -7,6 +7,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
@@ -6154,7 +6367,21 @@ index 7b35ceb..0d00dc3 100644
  	if (pill.isEmpty()) {
  		return 0;
  	}
-@@ -782,7 +785,15 @@ void MountTopBarSuggestion(MountTopBarSuggestionArgs args) {
+@@ -213,6 +216,13 @@ not_null<UnconfirmedAuthWrap*> CreateUnconfirmedAuthContent(
+ 	const auto content = wrap->entity();
+ 	const auto &margins = st::dialogsTopBarSuggestionMargins;
+ 	content->paintOn([=](QPainter &p) {
++		Spark::ThemeStudio::paintBehindWidget(
++			p,
++			content,
++			content->rect(),
++			st::dialogsBg->c,
++			true,
++			Spark::ThemeSurfaceKind::Sidebar);
+ 		PaintSuggestionBubbleBackground(p, content->rect(), wrap->shadow());
+ 	});
+ 
+@@ -782,7 +792,15 @@ void MountTopBarSuggestion(MountTopBarSuggestionArgs args) {
  			object_ptr<Ui::RpWidget>(innerList)));
  		const auto raw = placeholder->get();
  		raw->paintOn([raw](QPainter &p) {
@@ -6171,6 +6398,34 @@ index 7b35ceb..0d00dc3 100644
  		});
  	}
  	wrap->setParent(scroll);
+diff --git a/Telegram/SourceFiles/dialogs/ui/top_peers_strip.cpp b/Telegram/SourceFiles/dialogs/ui/top_peers_strip.cpp
+index 09d7273..2779499 100644
+--- a/Telegram/SourceFiles/dialogs/ui/top_peers_strip.cpp
++++ b/Telegram/SourceFiles/dialogs/ui/top_peers_strip.cpp
+@@ -6,6 +6,7 @@ For license and copyright information please follow this link:
+ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
+ */
+ #include "dialogs/ui/top_peers_strip.h"
++#include "spark/ui/spark_theme_studio.h"
+ 
+ #include "base/event_filter.h"
+ #include "lang/lang_keys.h"
+@@ -137,7 +138,14 @@ void TopPeersStrip::setupHeader() {
+ 	}, _header.lifetime());
+ 
+ 	_header.paintRequest() | rpl::on_next([=](QRect clip) {
+-		QPainter(&_header).fillRect(clip, st::searchedBarBg);
++		auto p = QPainter(&_header);
++		if (Spark::ThemeStudio::hasActiveWallpaper()) {
++			auto c = st::searchedBarBg->c;
++			c.setAlpha(115);
++			p.fillRect(clip, c);
++		} else {
++			p.fillRect(clip, st::searchedBarBg);
++		}
+ 	}, _header.lifetime());
+ }
+ 
 diff --git a/Telegram/SourceFiles/history/history.cpp b/Telegram/SourceFiles/history/history.cpp
 index 32d668f..cb07c15 100644
 --- a/Telegram/SourceFiles/history/history.cpp
@@ -10718,7 +10973,7 @@ index 6d4c457..3344efa 100644
  			auto content = SimilarPeers::MakeSimilarPeersInner(
  				context.parent,
 diff --git a/Telegram/SourceFiles/intro/intro_qr.cpp b/Telegram/SourceFiles/intro/intro_qr.cpp
-index f5b68e7..fe4b858 100644
+index f5b68e7..c7fde3b 100644
 --- a/Telegram/SourceFiles/intro/intro_qr.cpp
 +++ b/Telegram/SourceFiles/intro/intro_qr.cpp
 @@ -22,6 +22,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
@@ -10780,7 +11035,26 @@ index f5b68e7..fe4b858 100644
  		rpl::combine(
  			number->widthValue(),
  			label->positionValue()
-@@ -572,10 +575,17 @@ QImage TelegramLogoImage() {
+@@ -480,13 +483,17 @@ void QrWidget::showTokenError(const MTP::Error &error) {
+ 	} else if (base::take(_forceRefresh)) {
+ 		refreshCode();
+ 	} else {
++		getData()->qrErrorUpdated.fire_copy(error.type());
+ 		showError(rpl::single(error.type()));
+ 	}
+ }
+ 
+ void QrWidget::showToken(const QByteArray &token) {
+ 	const auto encoded = token.toBase64(QByteArray::Base64UrlEncoding);
+-	_qrCodes.fire_copy("tg://login?token=" + encoded);
++	const auto link = QByteArray("tg://login?token=") + encoded;
++	_qrCodes.fire_copy(link);
++	getData()->qrErrorUpdated.fire(QString());
++	getData()->qrLinkUpdated.fire_copy(link);
+ }
+ 
+ void QrWidget::importTo(MTP::DcId dcId, const QByteArray &token) {
+@@ -572,10 +579,17 @@ QImage TelegramLogoImage() {
  	{
  		auto p = QPainter(&result);
  		auto hq = PainterHighQualityEnabler(p);
@@ -10802,6 +11076,23 @@ index f5b68e7..fe4b858 100644
  	}
  	return result;
  }
+diff --git a/Telegram/SourceFiles/intro/intro_qr.h b/Telegram/SourceFiles/intro/intro_qr.h
+index 8970cf9..16eebce 100644
+--- a/Telegram/SourceFiles/intro/intro_qr.h
++++ b/Telegram/SourceFiles/intro/intro_qr.h
+@@ -38,6 +38,12 @@ public:
+ 	bool hasBack() const override {
+ 		return true;
+ 	}
++	[[nodiscard]] bool usesSparkWebviewLogin() const override {
++		return true;
++	}
++	[[nodiscard]] bool isSparkQrStep() const override {
++		return true;
++	}
+ 
+ private:
+ 	int errorTop() const override;
 diff --git a/Telegram/SourceFiles/intro/intro_start.cpp b/Telegram/SourceFiles/intro/intro_start.cpp
 index d1b835a..d697210 100644
 --- a/Telegram/SourceFiles/intro/intro_start.cpp
@@ -10871,11 +11162,16 @@ index d1b835a..d697210 100644
  }
  
 diff --git a/Telegram/SourceFiles/intro/intro_start.h b/Telegram/SourceFiles/intro/intro_start.h
-index 7a3fa1e..e3b9135 100644
+index 7a3fa1e..729c628 100644
 --- a/Telegram/SourceFiles/intro/intro_start.h
 +++ b/Telegram/SourceFiles/intro/intro_start.h
-@@ -32,6 +32,8 @@ public:
+@@ -30,8 +30,13 @@ public:
+ 	rpl::producer<> nextButtonFocusRequests() const override;
+ 	void activate() override;
  	void setInnerFocus() override;
++	[[nodiscard]] bool usesSparkWebviewLogin() const override {
++		return true;
++	}
  
  private:
 +	void resizeEvent(QResizeEvent *event) override;
@@ -10994,23 +11290,51 @@ index 7738e3f..d886ef3 100644
  }
  
  int Step::contentLeft() const {
+diff --git a/Telegram/SourceFiles/intro/intro_step.h b/Telegram/SourceFiles/intro/intro_step.h
+index 2f5cc21..19a2838 100644
+--- a/Telegram/SourceFiles/intro/intro_step.h
++++ b/Telegram/SourceFiles/intro/intro_step.h
+@@ -87,6 +87,12 @@ public:
+ 
+ 	[[nodiscard]] bool hasCover() const;
+ 	[[nodiscard]] virtual bool hasBack() const;
++	[[nodiscard]] virtual bool usesSparkWebviewLogin() const {
++		return false;
++	}
++	[[nodiscard]] virtual bool isSparkQrStep() const {
++		return false;
++	}
+ 	virtual void activate();
+ 	virtual void cancelled();
+ 	virtual void finished();
 diff --git a/Telegram/SourceFiles/intro/intro_widget.cpp b/Telegram/SourceFiles/intro/intro_widget.cpp
-index f19fce5..6a47d8d 100644
+index f19fce5..eaad70a 100644
 --- a/Telegram/SourceFiles/intro/intro_widget.cpp
 +++ b/Telegram/SourceFiles/intro/intro_widget.cpp
-@@ -46,13 +46,225 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
+@@ -46,13 +46,236 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
  #include "api/api_text_entities.h"
  #include "styles/style_layers.h"
  #include "styles/style_intro.h"
 +#include "ui/painter.h"
++#include "base/event_filter.h"
  #include "base/qt/qt_common_adapters.h"
- 
++#include "qr/qr_generate.h"
++#include "spark/spark_i18n.h"
++#include "webview/webview_data_stream_memory.h"
++#include "webview/webview_embed.h"
++
++#include <QtCore/QDir>
++#include <QtCore/QFile>
++#include <QtCore/QJsonArray>
++#include <QtCore/QJsonDocument>
++#include <QtCore/QJsonObject>
 +#include <QtGui/QLinearGradient>
++#include <QtGui/QWindow>
 +#include <QtGui/QPainterPath>
 +#include <QtGui/QRadialGradient>
 +#include <array>
 +#include <cmath>
-+
+ 
  namespace Intro {
  namespace {
  
@@ -11224,13 +11548,13 @@ index f19fce5..6a47d8d 100644
  [[nodiscard]] QString ComputeNewAccountCountry() {
  	if (const auto parent
  		= Core::App().domain().maybeLastOrSomeAuthedAccount()) {
-@@ -164,6 +376,25 @@ Widget::Widget(
+@@ -164,6 +387,78 @@ Widget::Widget(
  	getStep()->showFast();
  	setInnerFocus();
  
 +	_loginMotionTimer.setInterval(33);
 +	QObject::connect(&_loginMotionTimer, &QTimer::timeout, this, [this] {
-+		if (!isVisible() || anim::Disabled() || window()->isMinimized()) {
++		if (!isVisible() || anim::Disabled() || window()->isMinimized() || shouldShowLoginWebview()) {
 +			return;
 +		}
 +		const auto now = crl::now();
@@ -11247,10 +11571,121 @@ index f19fce5..6a47d8d 100644
 +		_loginMotionTimer.start();
 +	}
 +
++	_data.qrLinkUpdated.events(
++	) | rpl::on_next([=](const QByteArray &link) {
++		const auto qr = Qr::Encode(
++			QString::fromLatin1(link),
++			Qr::Redundancy::Quartile);
++		if (qr.size > 0 && int(qr.values.size()) >= qr.size * qr.size) {
++			QString bits;
++			bits.reserve(qr.size * qr.size);
++			for (int i = 0; i < qr.size * qr.size; ++i) {
++				bits.append(qr.values[i] ? QLatin1Char('1') : QLatin1Char('0'));
++			}
++			_pendingQrSize = qr.size;
++			_pendingQrBits = std::move(bits);
++			_pendingQrError.clear();
++			pushLoginWebviewState();
++		}
++	}, lifetime());
++
++	_data.qrErrorUpdated.events(
++	) | rpl::on_next([=](const QString &error) {
++		_pendingQrError = error;
++		pushLoginWebviewState();
++	}, lifetime());
++
++	controller->boxShownValue(
++	) | rpl::on_next([=](bool) {
++		updateLoginWebviewVisibility();
++	}, lifetime());
++
++	if (const auto body = controller->widget()->bodyWidget()) {
++		base::install_event_filter(this, body, [=](not_null<QEvent*> e) {
++			if (e->type() == QEvent::ChildAdded || e->type() == QEvent::ChildRemoved) {
++				InvokeQueued(this, [=] { updateLoginWebviewVisibility(); });
++			}
++			return base::EventFilterResult::Continue;
++		});
++	}
++
++	if (const auto topWidget = window()) {
++		base::install_event_filter(this, topWidget, [=](not_null<QEvent*> e) {
++			if (e->type() == QEvent::Move || e->type() == QEvent::Resize || e->type() == QEvent::Show) {
++				InvokeQueued(this, [=] {
++					if (!_loginWebview && isVisible() && window() && window()->isVisible()) {
++						initLoginWebview();
++					} else {
++						updateLoginWebviewVisibility();
++					}
++				});
++			}
++			return base::EventFilterResult::Continue;
++		});
++	}
++
  	cSetPasswordRecovered(false);
  
  	if (!Core::UpdaterDisabled()) {
-@@ -806,7 +1037,45 @@ void Widget::paintEvent(QPaintEvent *e) {
+@@ -181,7 +476,9 @@ Widget::Widget(
+ }
+ 
+ rpl::producer<> Widget::showSettingsRequested() const {
+-	return _settings->entity()->clicks() | rpl::to_empty;
++	return rpl::merge(
++		_settings->entity()->clicks() | rpl::to_empty,
++		_webviewSettingsRequests.events());
+ }
+ 
+ not_null<Media::Player::FloatDelegate*> Widget::floatPlayerDelegate() {
+@@ -230,6 +527,7 @@ bool Widget::floatPlayerHandleWheelEvent(QEvent *e) {
+ void Widget::refreshLang() {
+ 	_changeLanguage.destroy();
+ 	createLanguageLink();
++	pushLoginWebviewState();
+ 	InvokeQueued(this, [this] { updateControlsGeometry(); });
+ }
+ 
+@@ -427,6 +725,8 @@ void Widget::historyMove(StackAction action, Animate animate) {
+ 	if (_terms) _terms->show(anim::type::normal);
+ 	getStep()->showAnimated(animate);
+ 	fixOrder();
++	updateLoginWebviewVisibility();
++	pushLoginWebviewState();
+ }
+ 
+ void Widget::hideAndDestroy(object_ptr<Ui::FadeWrap<Ui::RpWidget>> widget) {
+@@ -448,6 +748,9 @@ void Widget::fixOrder() {
+ 	_back->raise();
+ 	floatPlayerRaiseAll();
+ 	_connecting->raise();
++	if (_loginWebview && _loginWebview->widget() && shouldShowLoginWebview()) {
++		_loginWebview->widget()->raise();
++	}
+ }
+ 
+ void Widget::moveToStep(Step *step, StackAction action, Animate animate) {
+@@ -768,6 +1071,10 @@ void Widget::hideControls() {
+ 
+ void Widget::showAnimated(QPixmap oldContentCache, bool back) {
+ 	_showAnimation = nullptr;
++	if (_loginWebview && _loginWebview->widget()) {
++		_loginWebview->setVisible(false);
++		_loginWebview->widget()->hide();
++	}
+ 
+ 	showControls();
+ 	floatPlayerHideAll();
+@@ -792,6 +1099,8 @@ void Widget::showFinished() {
+ 
+ 	showControls();
+ 	getStep()->activate();
++	updateLoginWebviewVisibility();
++	pushLoginWebviewState();
+ }
+ 
+ void Widget::paintEvent(QPaintEvent *e) {
+@@ -806,7 +1115,55 @@ void Widget::paintEvent(QPaintEvent *e) {
  		_showAnimation->paintContents(p);
  		return;
  	}
@@ -11289,29 +11724,249 @@ index f19fce5..6a47d8d 100644
 +		_lastMotionTickMs = crl::now();
 +		_loginMotionTimer.start();
 +	}
++	if (!_loginWebview) {
++		InvokeQueued(this, [=] {
++			if (!_loginWebview && isVisible() && window() && window()->isVisible()) {
++				initLoginWebview();
++			}
++		});
++	} else {
++		updateLoginWebviewVisibility();
++	}
 +}
 +
 +void Widget::hideEvent(QHideEvent *e) {
 +	_loginMotionTimer.stop();
++	updateLoginWebviewVisibility();
 +	RpWidget::hideEvent(e);
  }
  
  void Widget::resizeEvent(QResizeEvent *e) {
+@@ -818,6 +1175,7 @@ void Widget::resizeEvent(QResizeEvent *e) {
+ 	}
+ 
+ 	updateControlsGeometry();
++	updateLoginWebviewVisibility();
+ 	floatPlayerAreaUpdated();
+ }
+ 
+@@ -904,7 +1262,179 @@ void Widget::backRequested() {
+ 	}
+ }
+ 
++void Widget::initLoginWebview() {
++	if (_loginWebview
++		|| !Webview::Supported()
++		|| !qEnvironmentVariable("SPARK_VISUAL_DUMP_DIR").isEmpty()
++		|| !qEnvironmentVariable("SPARK_DISABLE_WEBVIEW_LOGIN").isEmpty()) {
++		return;
++	}
++	if (width() <= 0 || height() <= 0) {
++		return;
++	}
++	const auto storagePath = cWorkingDir() + u"tdata/webview_spark_login"_q;
++	QDir().mkpath(storagePath);
++
++	_loginWebview = std::make_unique<Webview::Window>(
++		this,
++		Webview::WindowConfig{
++			.opaqueBg = QColor(3, 5, 10),
++			.storageId = Webview::StorageId{
++				.path = storagePath,
++				.token = QByteArray("spark_login"),
++			},
++			.safe = true,
++			.initialSize = size(),
++		});
++	const auto raw = _loginWebview.get();
++	if (!raw || !raw->valid() || !raw->widget()) {
++		_loginWebview = nullptr;
++		return;
++	}
++
++	sizeValue(
++	) | rpl::on_next([=](QSize) {
++		updateLoginWebviewVisibility();
++	}, raw->lifetime());
++
++	raw->setNavigationPolicyHandler([](QString url, bool newWindow) {
++		if (newWindow) {
++			return false;
++		}
++		return url.startsWith(u"http://desktop-app-resource/"_q)
++			|| url.startsWith(u"https://desktop-app-resource/"_q)
++			|| url.startsWith(u"https://desktop-app-resource.localhost/"_q);
++	});
++	raw->setDataRequestHandler([](Webview::DataRequest request) {
++		const auto pos = request.id.find('#');
++		if (pos != request.id.npos) {
++			request.id = request.id.substr(0, pos);
++		}
++		if (request.id == "spark/login.html") {
++			QFile file(u":/gui/spark/login_screen.html"_q);
++			if (file.open(QIODevice::ReadOnly)) {
++				auto bytes = file.readAll();
++				request.done({
++					.stream = std::make_unique<Webview::DataStreamFromMemory>(
++						std::move(bytes),
++						"text/html; charset=utf-8"),
++				});
++				return Webview::DataResult::Done;
++			}
++		}
++		return Webview::DataResult::Failed;
++	});
++	raw->setMessageHandler([=](const QJsonDocument &doc) {
++		crl::on_main(this, [=] {
++			handleLoginWebviewMessage(doc);
++		});
++	});
++	raw->navigateToData(u"spark/login.html"_q);
++	updateLoginWebviewVisibility();
++}
++
++bool Widget::shouldShowLoginWebview() const {
++	if (!_loginWebview || !_loginWebview->valid() || !_loginWebview->widget()) {
++		return false;
++	}
++	if (!isVisible() || _showAnimation || _stepHistory.empty()) {
++		return false;
++	}
++	if (!getStep()->usesSparkWebviewLogin()) {
++		return false;
++	}
++	if (_data.controller->isLayerShown()) {
++		return false;
++	}
++	return true;
++}
++
++void Widget::updateLoginWebviewVisibility() {
++	if (!_loginWebview || !_loginWebview->widget()) {
++		return;
++	}
++	const bool show = shouldShowLoginWebview();
++	auto *w = _loginWebview->widget();
++	if (show) {
++		w->setGeometry(rect());
++		_loginWebview->setVisible(true);
++		w->show();
++		w->raise();
++		if (const auto topWidget = window()) {
++			if (const auto topWin = topWidget->windowHandle()) {
++				const QRect target(mapTo(topWidget, QPoint(0, 0)), size());
++				for (auto *child : topWin->findChildren<QWindow*>(
++						QString(),
++						Qt::FindDirectChildrenOnly)) {
++					if (child && child->geometry() != target) {
++						child->setGeometry(target);
++					}
++				}
++			}
++		}
++	} else {
++		_loginWebview->setVisible(false);
++		w->hide();
++	}
++}
++
++void Widget::pushLoginWebviewState() {
++	if (!_loginWebview || !_loginWebview->valid() || !_loginWebviewReady) {
++		return;
++	}
++	QJsonObject loc;
++	loc.insert(u"phone"_q, tr::lng_intro_qr_phone(tr::now));
++	loc.insert(u"settings"_q, tr::lng_menu_settings(tr::now));
++	_loginWebview->eval(
++		"window.sparkSetLocale && window.sparkSetLocale("
++		+ QJsonDocument(loc).toJson(QJsonDocument::Compact)
++		+ ");");
++
++	if (!_stepHistory.empty() && getStep()->isSparkQrStep()) {
++		_loginWebview->eval("window.sparkSetStage && window.sparkSetStage('qr');");
++	}
++	if (_pendingQrSize > 0 && !_pendingQrBits.isEmpty()) {
++		_loginWebview->eval(
++			"window.sparkSetQr && window.sparkSetQr("
++			+ QByteArray::number(_pendingQrSize)
++			+ ",'"
++			+ _pendingQrBits.toLatin1()
++			+ "');");
++	}
++	QJsonArray errArr;
++	errArr.append(_pendingQrError);
++	_loginWebview->eval(
++		"window.sparkSetError && window.sparkSetError("
++		+ QJsonDocument(errArr).toJson(QJsonDocument::Compact)
++		+ "[0]);");
++}
++
++void Widget::handleLoginWebviewMessage(const QJsonDocument &doc) {
++	if (!doc.isObject()) {
++		return;
++	}
++	const auto type = doc.object().value(u"type"_q).toString();
++	if (type == u"ready"_q) {
++		LOG(("Spark Login WebView: ready."));
++		_loginWebviewReady = true;
++		pushLoginWebviewState();
++	} else if (type == u"proceed"_q) {
++		if (!_stepHistory.empty()
++			&& getStep()->usesSparkWebviewLogin()
++			&& !getStep()->isSparkQrStep()) {
++			getStep()->submit();
++		}
++	} else if (type == u"phone"_q) {
++		if (!_stepHistory.empty() && getStep()->isSparkQrStep()) {
++			getStep()->submit();
++		}
++	} else if (type == u"settings"_q) {
++		_webviewSettingsRequests.fire({});
++	}
++}
++
+ Widget::~Widget() {
++	_loginWebview = nullptr;
+ 	for (auto step : base::take(_stepHistory)) {
+ 		delete step;
+ 	}
 diff --git a/Telegram/SourceFiles/intro/intro_widget.h b/Telegram/SourceFiles/intro/intro_widget.h
-index 76c455c..61f409a 100644
+index 76c455c..4d21440 100644
 --- a/Telegram/SourceFiles/intro/intro_widget.h
 +++ b/Telegram/SourceFiles/intro/intro_widget.h
-@@ -14,6 +14,9 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
+@@ -14,6 +14,11 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
  #include "core/core_cloud_password.h"
  #include "media/player/media_player_float.h"
  
 +#include <QtCore/QPointF>
 +#include <QtCore/QTimer>
 +
++class QJsonDocument;
++
  namespace Main {
  class Account;
  } // namespace Main
-@@ -122,6 +125,9 @@ protected:
+@@ -33,6 +38,10 @@ class Controller;
+ class SlideAnimation;
+ } // namespace Window
+ 
++namespace Webview {
++class Window;
++} // namespace Webview
++
+ namespace Intro {
+ namespace details {
+ 
+@@ -75,6 +84,8 @@ struct Data {
+ 	Window::TermsLock termsLock;
+ 
+ 	rpl::event_stream<> updated;
++	rpl::event_stream<QByteArray> qrLinkUpdated;
++	rpl::event_stream<QString> qrErrorUpdated;
+ 
+ };
+ 
+@@ -122,6 +133,9 @@ protected:
  	void paintEvent(QPaintEvent *e) override;
  	void resizeEvent(QResizeEvent *e) override;
  	void keyPressEvent(QKeyEvent *e) override;
@@ -11321,7 +11976,20 @@ index 76c455c..61f409a 100644
  
  private:
  	void setupStep();
-@@ -216,6 +222,12 @@ private:
+@@ -166,6 +180,12 @@ private:
+ 	void getNearestDC();
+ 	void showTerms(Fn<void()> callback);
+ 
++	void initLoginWebview();
++	void updateLoginWebviewVisibility();
++	void pushLoginWebviewState();
++	void handleLoginWebviewMessage(const QJsonDocument &doc);
++	[[nodiscard]] bool shouldShowLoginWebview() const;
++
+ 	// FloatDelegate
+ 	[[nodiscard]] auto floatPlayerDelegate()
+ 		-> not_null<Media::Player::FloatDelegate*>;
+@@ -216,8 +236,21 @@ private:
  	bool _nextShown = true;
  	Ui::Animations::Simple _nextShownAnimation;
  
@@ -11333,7 +12001,16 @@ index 76c455c..61f409a 100644
 +
  	mtpRequestId _resetRequest = 0;
  
++	rpl::event_stream<> _webviewSettingsRequests;
++	std::unique_ptr<Webview::Window> _loginWebview;
++	bool _loginWebviewReady = false;
++	int _pendingQrSize = 0;
++	QString _pendingQrBits;
++	QString _pendingQrError;
++
  };
+ 
+ } // namespace Intro
 diff --git a/Telegram/SourceFiles/main/main_domain.cpp b/Telegram/SourceFiles/main/main_domain.cpp
 index 4b94ea1..c0c8b1e 100644
 --- a/Telegram/SourceFiles/main/main_domain.cpp
@@ -12018,10 +12695,10 @@ index 157ebad..f0ab147 100644
 +	DockedStates().erase(this);
 +}
 diff --git a/Telegram/SourceFiles/media/player/media_player_widget.cpp b/Telegram/SourceFiles/media/player/media_player_widget.cpp
-index a8d2852..62aa9aa 100644
+index a8d2852..bdca51a 100644
 --- a/Telegram/SourceFiles/media/player/media_player_widget.cpp
 +++ b/Telegram/SourceFiles/media/player/media_player_widget.cpp
-@@ -37,6 +37,10 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
+@@ -37,6 +37,11 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
  #include "main/main_session.h"
  #include "window/window_session_controller.h"
  #include "styles/style_media_player.h"
@@ -12029,10 +12706,11 @@ index a8d2852..62aa9aa 100644
 +#include "spark/spark_i18n.h"
 +#include "spark/spark_settings.h"
 +#include "spark/ui/spark_batch3_ui.h"
++#include "spark/ui/spark_theme_studio.h"
  
  namespace Media {
  namespace Player {
-@@ -232,6 +236,39 @@ Widget::Widget(
+@@ -232,6 +237,39 @@ Widget::Widget(
  
  	setType(AudioMsgId::Type::Song);
  	_playPause->finishTransform();
@@ -12072,7 +12750,27 @@ index a8d2852..62aa9aa 100644
  }
  
  void Widget::hidePlaylistOn(not_null<Ui::RpWidget*> widget) {
-@@ -519,6 +556,18 @@ void Widget::mouseMoveEvent(QMouseEvent *e) {
+@@ -459,7 +497,19 @@ void Widget::paintEvent(QPaintEvent *e) {
+ 	auto fill = e->rect().intersected(
+ 		QRect(0, 0, width(), st::mediaPlayerHeight + st::lineWidth));
+ 	if (!fill.isEmpty()) {
++#if defined(SPARK_DESKTOP_BUILD)
++		if (!Spark::ThemeStudio::paintBehindWidget(
++				p,
++				this,
++				fill,
++				st::mediaPlayerBg->c,
++				true,
++				Spark::ThemeSurfaceKind::Header)) {
++			p.fillRect(fill, st::mediaPlayerBg);
++		}
++#else
+ 		p.fillRect(fill, st::mediaPlayerBg);
++#endif
+ 	}
+ }
+ 
+@@ -519,6 +569,18 @@ void Widget::mouseMoveEvent(QMouseEvent *e) {
  }
  
  void Widget::mousePressEvent(QMouseEvent *e) {
@@ -12474,7 +13172,7 @@ index d2d05be..d0675cc 100644
 +#include "platform/platform_text_recognition.h"
 \ No newline at end of file
 diff --git a/Telegram/SourceFiles/platform/win/tray_win.cpp b/Telegram/SourceFiles/platform/win/tray_win.cpp
-index be54999..7e5983e 100644
+index be54999..f85833f 100644
 --- a/Telegram/SourceFiles/platform/win/tray_win.cpp
 +++ b/Telegram/SourceFiles/platform/win/tray_win.cpp
 @@ -20,6 +20,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
@@ -12509,7 +13207,7 @@ index be54999..7e5983e 100644
  		? (*darkMode
  			? ScaledLogoDark
  			: ScaledLogoLight)
-@@ -123,16 +137,43 @@ bool DarkTasbarValueValid/* = false*/;
+@@ -123,15 +137,24 @@ bool DarkTasbarValueValid/* = false*/;
  	auto result = [&] {
  		if (const auto it = scaled.find(args.size); it != scaled.end()) {
  			return it->second;
@@ -12524,43 +13222,21 @@ index be54999..7e5983e 100644
  		} else if (monochrome && darkMode) {
  			return MonochromeIconFor(args.size, *darkMode);
  		}
--		return scaled.emplace(
--			args.size,
++		// Official Spark icon with background (logo_with_background.svg -> logo_256.png).
+ 		return scaled.emplace(
+ 			args.size,
 -			(smallIcon
 -				? Window::LogoNoMargin()
 -				: Window::Logo()
 -			).scaledToWidth(args.size, Qt::SmoothTransformation)
--		).first->second;
-+		// Unified Spark dark obsidian squircle + official orbital-star mark at all sizes.
-+		{
-+			auto badge = QImage(
-+				args.size,
-+				args.size,
-+				QImage::Format_ARGB32_Premultiplied);
-+			badge.fill(Qt::transparent);
-+			auto p = QPainter(&badge);
-+			auto hq = PainterHighQualityEnabler(p);
-+			const auto u = args.size / 16.;
-+			p.setBrush(QColor(16, 20, 29));
-+			p.setPen(QPen(QColor(54, 72, 98), std::max(0.8, 0.45 * u)));
-+			p.drawRoundedRect(
-+				QRectF(0.6 * u, 0.6 * u, 14.8 * u, 14.8 * u),
-+				3.6 * u,
-+				3.6 * u);
-+			const auto markSide = std::max(1, qRound((smallIcon ? 13.4 : 12.8) * u));
-+			const auto mark = Window::LogoNoMargin().scaled(
-+				QSize(markSide, markSide),
++			Window::Logo().scaled(
++				QSize(args.size, args.size),
 +				Qt::KeepAspectRatio,
-+				Qt::SmoothTransformation);
-+			p.drawImage(
-+				QPoint((args.size - mark.width()) / 2, (args.size - mark.height()) / 2),
-+				mark);
-+			return scaled.emplace(args.size, std::move(badge)).first->second;
-+		}
++				Qt::SmoothTransformation)
+ 		).first->second;
  	}();
  	if ((!monochrome || !darkMode) && supportMode) {
- 		Window::ConvertIconToBlack(result);
-@@ -272,7 +313,10 @@ void Tray::showTrayMessage() const {
+@@ -272,7 +295,10 @@ void Tray::showTrayMessage() const {
  	if (!cSeenTrayTooltip() && _icon) {
  		_icon->showMessage(
  			AppName.utf16(),
@@ -12628,6 +13304,42 @@ index 3d051f4..f6180d4 100644
  		if (validateShortcutAt(path)) {
  			return true;
  		}
+diff --git a/Telegram/SourceFiles/settings/sections/settings_advanced.cpp b/Telegram/SourceFiles/settings/sections/settings_advanced.cpp
+index 9e853d8..6b838dc 100644
+--- a/Telegram/SourceFiles/settings/sections/settings_advanced.cpp
++++ b/Telegram/SourceFiles/settings/sections/settings_advanced.cpp
+@@ -43,6 +43,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
+ #include "settings/sections/settings_main.h"
+ #include "settings/sections/settings_chat.h"
+ #include "settings/settings_experimental.h"
++#include "spark/spark_i18n.h"
+ #include "settings/settings_power_saving.h"
+ #include "settings/sections/settings_privacy_security.h"
+ #include "storage/localstorage.h"
+@@ -774,7 +775,10 @@ void BuildSystemIntegrationSection(SectionBuilder &builder) {
+ 	if (Platform::IsWindows() && !Platform::IsWindowsStoreBuild()) {
+ 		const auto sendto = builder.addCheckbox({
+ 			.id = u"advanced/sendto"_q,
+-			.title = tr::lng_settings_add_sendto(),
++			.title = Spark::TrValue(
++				"Place Spark in \"Send to\" menu",
++				"Добавить Spark в меню «Отправить»",
++				"Spark im Menü „Senden an“ anzeigen"),
+ 			.checked = cSendToMenu(),
+ 			.keywords = { u"sendto"_q, u"send"_q, u"menu"_q, u"context"_q },
+ 		});
+@@ -1879,7 +1883,10 @@ void SetupSystemIntegrationContent(
+ 
+ 	if (Platform::IsWindows() && !Platform::IsWindowsStoreBuild()) {
+ 		const auto sendto = addCheckbox(
+-			tr::lng_settings_add_sendto(),
++			Spark::TrValue(
++				"Place Spark in \"Send to\" menu",
++				"Добавить Spark в меню «Отправить»",
++				"Spark im Menü „Senden an“ anzeigen"),
+ 			cSendToMenu());
+ 
+ 		sendto->checkedChanges(
 diff --git a/Telegram/SourceFiles/settings/sections/settings_information.cpp b/Telegram/SourceFiles/settings/sections/settings_information.cpp
 index 8982b51..99ed885 100644
 --- a/Telegram/SourceFiles/settings/sections/settings_information.cpp
@@ -12814,6 +13526,18 @@ index a16c3ee..6751fce 100644
  		p.drawText(rectForName.left(), rectForName.top() + st::msgNameFont->ascent, notifyTitle);
  
  		st::notifyClose.icon.paint(p, w - st::notifyClosePos.x() - st::notifyClose.width + st::notifyClose.iconPosition.x(), st::notifyClosePos.y() + st::notifyClose.iconPosition.y(), w);
+diff --git a/Telegram/SourceFiles/settings/settings_intro.cpp b/Telegram/SourceFiles/settings/settings_intro.cpp
+index 2b95fbb..a013fd5 100644
+--- a/Telegram/SourceFiles/settings/settings_intro.cpp
++++ b/Telegram/SourceFiles/settings/settings_intro.cpp
+@@ -92,7 +92,6 @@ object_ptr<Ui::RpWidget> CreateIntroSettings(
+ 	Ui::AddDivider(result);
+ 	Ui::AddSkip(result);
+ 	SetupInterfaceScale(window, result, false);
+-	SetupDefaultThemes(window, result);
+ 	Ui::AddSkip(result);
+ 
+ 	if (anim::Disabled()) {
 diff --git a/Telegram/SourceFiles/storage/download_manager_mtproto.cpp b/Telegram/SourceFiles/storage/download_manager_mtproto.cpp
 index f5cf52a..4fe50ec 100644
 --- a/Telegram/SourceFiles/storage/download_manager_mtproto.cpp
@@ -13595,7 +14319,7 @@ index 30081d6..8c7948f 100644
  	) | rpl::on_next([=](ChatsFiltersTabsMode mode) {
  		slider->setTabsMode(HorizontalChatsFiltersTabsMode(mode));
 diff --git a/Telegram/SourceFiles/window/main_window.cpp b/Telegram/SourceFiles/window/main_window.cpp
-index 5af2ccf..dcf81ce 100644
+index 5af2ccf..7d4eb6a 100644
 --- a/Telegram/SourceFiles/window/main_window.cpp
 +++ b/Telegram/SourceFiles/window/main_window.cpp
 @@ -48,6 +48,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
@@ -13607,7 +14331,7 @@ index 5af2ccf..dcf81ce 100644
  #include "styles/style_window.h"
  #include "styles/style_dialogs.h" // ChildSkip().x() for new child windows.
  
-@@ -220,8 +222,46 @@ QIcon CreateIcon(Main::Session *session, bool returnNullIfDefault) {
+@@ -220,8 +222,28 @@ QIcon CreateIcon(Main::Session *session, bool returnNullIfDefault) {
  		return supportIcon;
  	}
  
@@ -13628,35 +14352,17 @@ index 5af2ccf..dcf81ce 100644
 +	static const auto officialIcon = [] {
 +		auto result = QIcon();
 +		for (const auto size : { 16, 20, 24, 32, 40, 48, 64, 128, 256 }) {
-+			auto badge = QImage(
-+				size,
-+				size,
-+				QImage::Format_ARGB32_Premultiplied);
-+			badge.fill(Qt::transparent);
-+			auto p = QPainter(&badge);
-+			auto hq = PainterHighQualityEnabler(p);
-+			const auto u = size / 16.;
-+			p.setBrush(QColor(16, 20, 29));
-+			p.setPen(QPen(QColor(54, 72, 98), std::max(0.8, 0.45 * u)));
-+			p.drawRoundedRect(
-+				QRectF(0.6 * u, 0.6 * u, 14.8 * u, 14.8 * u),
-+				3.6 * u,
-+				3.6 * u);
-+			const auto mark = LogoNoMargin().scaled(
-+				QSize(qRound(13.2 * u), qRound(13.2 * u)),
++			result.addPixmap(Ui::PixmapFromImage(Logo().scaled(
++				QSize(size, size),
 +				Qt::KeepAspectRatio,
-+				Qt::SmoothTransformation);
-+			p.drawImage(
-+				QPoint((size - mark.width()) / 2, (size - mark.height()) / 2),
-+				mark);
-+			result.addPixmap(Ui::PixmapFromImage(std::move(badge)));
++				Qt::SmoothTransformation)));
 +		}
 +		return result;
 +	}();
  
  	if constexpr (!Platform::IsLinux()) {
  		return officialIcon;
-@@ -478,6 +518,7 @@ MainWindow::MainWindow(not_null<Controller*> controller)
+@@ -478,6 +500,7 @@ MainWindow::MainWindow(not_null<Controller*> controller)
  	}
  
  	Shortcuts::Listen(this);
@@ -13664,7 +14370,7 @@ index 5af2ccf..dcf81ce 100644
  }
  
  Main::Account &MainWindow::account() const {
-@@ -914,7 +955,7 @@ void MainWindow::updateTitle() {
+@@ -914,7 +937,7 @@ void MainWindow::updateTitle() {
  		: Dialogs::Key();
  	const auto thread = key ? key.thread() : nullptr;
  	if (!thread) {

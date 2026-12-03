@@ -38,6 +38,7 @@ struct InboxEntry final {
 	bool muted = false;
 	bool isChannel = false;
 	bool fromActiveAccount = false;
+	QImage peerAvatar;
 };
 
 struct Snapshot final {

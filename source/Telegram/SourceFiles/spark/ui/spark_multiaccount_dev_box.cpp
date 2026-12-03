@@ -63,6 +63,7 @@
 #include "window/window_controller.h"
 #include "window/window_session_controller.h"
 #include "styles/style_boxes.h"
+#include "styles/style_dialogs.h"
 #include "styles/style_layers.h"
 #include "styles/style_menu_icons.h"
 #include "styles/style_settings.h"
@@ -80,6 +81,7 @@
 #include <QtGui/QFontMetrics>
 #include <QtGui/QGuiApplication>
 #include <QtGui/QImage>
+#include <QtGui/QLinearGradient>
 #include <QtGui/QMouseEvent>
 #include <QtGui/QPainter>
 #include <QtGui/QPainterPath>
@@ -454,15 +456,18 @@ public:
 		setCursor(style::cur_pointer);
 	}
 
-	void setEntries(QVector<Spark::UnifiedInbox::InboxEntry> entries, bool hadAnyBeforeFilter) {
+	void setEntries(
+			QVector<Spark::UnifiedInbox::InboxEntry> entries,
+			bool hadAnyBeforeFilter,
+			bool showAccountTags) {
 		_entries = std::move(entries);
 		_hadAnyBeforeFilter = hadAnyBeforeFilter;
+		_showAccountTags = showAccountTags;
 		_hovered = -1;
-		const int rowH = style::ConvertScale(62);
-		const int gap = style::ConvertScale(6);
+		const int rowH = style::ConvertScale(60);
 		const int totalH = _entries.isEmpty()
-			? style::ConvertScale(116)
-			: (_entries.size() * (rowH + gap) + style::ConvertScale(8));
+			? style::ConvertScale(112)
+			: (_entries.size() * rowH + style::ConvertScale(8));
 		setMinimumHeight(totalH);
 		resize(width(), totalH);
 		update();
@@ -472,15 +477,18 @@ protected:
 	void paintEvent(QPaintEvent *) override {
 		QPainter p(this);
 		PainterHighQualityEnabler hq(p);
+		p.setRenderHint(QPainter::SmoothPixmapTransform, true);
 
-		const int padX = style::ConvertScale(14);
-		const int cardW = std::max(style::ConvertScale(140), width() - padX * 2);
+		const int padX = style::ConvertScale(10);
+		const int rowW = std::max(style::ConvertScale(160), width() - padX * 2);
 
 		if (_entries.isEmpty()) {
-			const QRect emptyCard(padX, style::ConvertScale(10), cardW, style::ConvertScale(94));
-			p.setPen(QPen(st::shadowFg->c, 1.0));
-			p.setBrush(st::windowBgOver->c);
-			p.drawRoundedRect(emptyCard, style::ConvertScale(10), style::ConvertScale(10));
+			const QRect emptyCard(padX + style::ConvertScale(6), style::ConvertScale(10), rowW - style::ConvertScale(12), style::ConvertScale(88));
+			QColor bg = st::windowBgOver->c;
+			bg.setAlpha(150);
+			p.setPen(Qt::NoPen);
+			p.setBrush(bg);
+			p.drawRoundedRect(emptyCard, style::ConvertScale(12), style::ConvertScale(12));
 
 			QFont titleF = font();
 			titleF.setPointSizeF(10.0);
@@ -491,7 +499,7 @@ protected:
 				? Spark::Tr("No matching unread chats", "Нет совпадений по фильтру", "Keine passenden Chats")
 				: Spark::Tr("All caught up", "Всё прочитано", "Alles gelesen");
 			p.drawText(
-				QRect(emptyCard.left() + 16, emptyCard.top() + 20, emptyCard.width() - 32, 24),
+				QRect(emptyCard.left() + 16, emptyCard.top() + 18, emptyCard.width() - 32, 24),
 				Qt::AlignCenter,
 				title);
 
@@ -500,91 +508,116 @@ protected:
 			p.setFont(subF);
 			p.setPen(st::windowSubTextFg->c);
 			const auto sub = _hadAnyBeforeFilter
-				? Spark::Tr("Try clearing your search or selecting All Accounts.", "Очистите поиск или выберите «Все аккаунты».", "Suche leeren oder Alle Konten wählen.")
-				: Spark::Tr("Zero unread messages across your signed-in accounts.", "Нет непрочитанных сообщений ни в одном аккаунте.", "Keine ungelesenen Nachrichten in allen Konten.");
+				? Spark::Tr("Try clearing your search or changing filters.", "Очистите поиск или измените фильтры.", "Suche leeren oder Filter ändern.")
+				: Spark::Tr("Zero unread messages right now.", "Сейчас нет непрочитанных сообщений.", "Keine ungelesenen Nachrichten.");
 			p.drawText(
-				QRect(emptyCard.left() + 16, emptyCard.top() + 48, emptyCard.width() - 32, 24),
+				QRect(emptyCard.left() + 16, emptyCard.top() + 46, emptyCard.width() - 32, 24),
 				Qt::AlignCenter,
 				sub);
 			return;
 		}
 
-		const int rowH = style::ConvertScale(62);
-		const int gap = style::ConvertScale(6);
+		const int rowH = style::ConvertScale(60);
 		const int radius = style::ConvertScale(10);
-		const int avatarD = style::ConvertScale(38);
+		const int avatarD = style::ConvertScale(42);
 
 		QFont titleFont = font();
-		titleFont.setPointSizeF(9.6);
+		titleFont.setPointSizeF(9.8);
 		titleFont.setWeight(QFont::DemiBold);
 		const QFontMetrics titleFm(titleFont);
 
 		QFont previewFont = font();
-		previewFont.setPointSizeF(8.8);
+		previewFont.setPointSizeF(8.9);
 		const QFontMetrics previewFm(previewFont);
 
-		QFont chipFont = font();
-		chipFont.setPointSizeF(7.6);
-		chipFont.setWeight(QFont::DemiBold);
-		const QFontMetrics chipFm(chipFont);
+		QFont metaFont = font();
+		metaFont.setPointSizeF(7.8);
+		metaFont.setWeight(QFont::Medium);
+		const QFontMetrics metaFm(metaFont);
+
+		QFont badgeFont = font();
+		badgeFont.setPointSizeF(7.8);
+		badgeFont.setWeight(QFont::DemiBold);
+		const QFontMetrics badgeFm(badgeFont);
+
+		static const QColor kFallbackPalette[] = {
+			QColor(0xE1, 0x70, 0x76),
+			QColor(0x7B, 0xC8, 0x62),
+			QColor(0xE5, 0xA8, 0x4B),
+			QColor(0x65, 0xAA, 0xDD),
+			QColor(0xA6, 0x95, 0xE7),
+			QColor(0xEE, 0x7A, 0xAE),
+			QColor(0x6E, 0xC9, 0xCB),
+		};
 
 		for (int i = 0; i < _entries.size(); ++i) {
 			const auto &e = _entries[i];
-			const QRect card(padX, i * (rowH + gap) + style::ConvertScale(2), cardW, rowH);
+			const QRect row(padX, i * rowH + style::ConvertScale(2), rowW, rowH);
 			const bool hovered = (i == _hovered);
 
-			QColor cardBg = hovered ? st::windowBgOver->c : st::windowBg->c;
-			if (!hovered) {
-				cardBg = cardBg.lighter(108);
+			if (hovered) {
+				p.setPen(Qt::NoPen);
+				p.setBrush(st::windowBgOver->c);
+				p.drawRoundedRect(row, radius, radius);
 			}
-			QColor border = e.unreadMentions > 0
-				? st::windowActiveTextFg->c
-				: st::shadowFg->c;
-			border.setAlpha(e.unreadMentions > 0 ? 110 : (hovered ? 120 : 65));
 
-			p.setPen(QPen(border, 1.0));
-			p.setBrush(cardBg);
-			p.drawRoundedRect(QRectF(card).adjusted(0.5, 0.5, -0.5, -0.5), radius, radius);
-
-			// Left subtle account accent bar (3px)
-			QColor accentBar = e.accountChipColor;
-			accentBar.setAlpha(215);
-			p.setPen(Qt::NoPen);
-			p.setBrush(accentBar);
-			p.drawRoundedRect(
-				QRectF(card.left() + 3, card.top() + 10, 3.0, card.height() - 20),
-				1.5,
-				1.5);
-
-			// Circular initials avatar
+			// Circular peer avatar (real Telegram userpic when loaded, tasteful gradient fallback otherwise)
 			const QRect avatarRect(
-				card.left() + style::ConvertScale(13),
-				card.top() + (card.height() - avatarD) / 2,
+				row.left() + style::ConvertScale(10),
+				row.top() + (row.height() - avatarD) / 2,
 				avatarD,
 				avatarD);
-			QColor avBg = e.accountChipColor;
-			avBg.setAlpha(55);
-			p.setBrush(avBg);
-			p.setPen(QPen(accentBar, 1.0));
-			p.drawEllipse(avatarRect);
 
-			p.setFont(titleFont);
-			p.setPen(st::windowFg->c);
-			p.drawText(avatarRect, Qt::AlignCenter, e.peerInitials);
+			if (!e.peerAvatar.isNull()) {
+				p.save();
+				QPainterPath clip;
+				clip.addEllipse(QRectF(avatarRect));
+				p.setClipPath(clip);
+				p.drawImage(avatarRect, e.peerAvatar);
+				p.restore();
+			} else {
+				const auto &baseCol = kFallbackPalette[
+					static_cast<size_t>(e.peerId) % std::size(kFallbackPalette)];
+				QLinearGradient grad(avatarRect.topLeft(), avatarRect.bottomRight());
+				grad.setColorAt(0.0, baseCol.lighter(118));
+				grad.setColorAt(1.0, baseCol.darker(108));
+				p.setPen(Qt::NoPen);
+				p.setBrush(grad);
+				p.drawEllipse(avatarRect);
+
+				QFont initFont = titleFont;
+				initFont.setPointSizeF(10.5);
+				p.setFont(initFont);
+				p.setPen(Qt::white);
+				p.drawText(avatarRect, Qt::AlignCenter, e.peerInitials);
+			}
+
+			// Subtle account color indicator dot only when multiple accounts exist
+			if (_showAccountTags) {
+				const int dotD = style::ConvertScale(11);
+				const QRect dotRect(
+					avatarRect.right() - dotD + style::ConvertScale(2),
+					avatarRect.bottom() - dotD + style::ConvertScale(2),
+					dotD,
+					dotD);
+				p.setPen(QPen(hovered ? st::windowBgOver->c : st::windowBg->c, 2.0));
+				p.setBrush(e.accountChipColor);
+				p.drawEllipse(dotRect);
+			}
 
 			// Text column bounds
-			const int textLeft = avatarRect.right() + style::ConvertScale(11);
-			const int rightPad = style::ConvertScale(12);
-			const int row1Y = card.top() + style::ConvertScale(9);
-			const int row1H = style::ConvertScale(21);
-			const int row2Y = card.top() + style::ConvertScale(32);
+			const int textLeft = avatarRect.right() + style::ConvertScale(12);
+			const int rightPad = style::ConvertScale(10);
+			const int row1Y = row.top() + style::ConvertScale(9);
+			const int row1H = style::ConvertScale(20);
+			const int row2Y = row.top() + style::ConvertScale(32);
 			const int row2H = style::ConvertScale(20);
 
 			// Top-right timestamp
-			int row1Right = card.right() - rightPad;
+			int row1Right = row.right() - rightPad;
 			if (!e.timeText.isEmpty()) {
-				const int timeW = chipFm.horizontalAdvance(e.timeText) + 4;
-				p.setFont(chipFont);
+				const int timeW = metaFm.horizontalAdvance(e.timeText) + 4;
+				p.setFont(metaFont);
 				p.setPen(st::windowSubTextFg->c);
 				p.drawText(
 					QRect(row1Right - timeW, row1Y, timeW, row1H),
@@ -593,14 +626,14 @@ protected:
 				row1Right -= (timeW + style::ConvertScale(8));
 			}
 
-			// Account color chip next to chat title
+			// Optional subtle account pill only when > 1 account signed in
 			const auto chipText = e.accountShortTag.isEmpty() ? e.accountName : e.accountShortTag;
-			const int chipW = std::min(
-				style::ConvertScale(96),
-				chipFm.horizontalAdvance(chipText) + style::ConvertScale(12));
+			const int chipW = _showAccountTags
+				? std::min(style::ConvertScale(88), metaFm.horizontalAdvance(chipText) + style::ConvertScale(12))
+				: 0;
 			const int titleMaxW = std::max(
 				style::ConvertScale(60),
-				row1Right - textLeft - chipW - style::ConvertScale(8));
+				row1Right - textLeft - (chipW > 0 ? (chipW + style::ConvertScale(8)) : 0));
 
 			p.setFont(titleFont);
 			p.setPen(st::windowFg->c);
@@ -611,42 +644,44 @@ protected:
 				Qt::AlignLeft | Qt::AlignVCenter,
 				elidedTitle);
 
-			const QRect chipRect(
-				textLeft + actualTitleW + style::ConvertScale(7),
-				row1Y + style::ConvertScale(2),
-				chipW,
-				style::ConvertScale(17));
-			QColor chipBg = e.accountChipColor;
-			chipBg.setAlpha(42);
-			p.setPen(QPen(accentBar, 1.0));
-			p.setBrush(chipBg);
-			p.drawRoundedRect(chipRect, style::ConvertScale(8), style::ConvertScale(8));
-			p.setFont(chipFont);
-			p.setPen(st::windowFg->c);
-			p.drawText(
-				chipRect.adjusted(4, 0, -4, 0),
-				Qt::AlignCenter,
-				chipFm.elidedText(chipText, Qt::ElideRight, std::max(10, chipW - 8)));
+			if (_showAccountTags && chipW > 0) {
+				const QRect chipRect(
+					textLeft + actualTitleW + style::ConvertScale(7),
+					row1Y + style::ConvertScale(2),
+					chipW,
+					style::ConvertScale(16));
+				QColor chipBg = e.accountChipColor;
+				chipBg.setAlpha(36);
+				p.setPen(Qt::NoPen);
+				p.setBrush(chipBg);
+				p.drawRoundedRect(chipRect, style::ConvertScale(8), style::ConvertScale(8));
+				p.setFont(metaFont);
+				p.setPen(e.accountChipColor.lighter(125));
+				p.drawText(
+					chipRect.adjusted(4, 0, -4, 0),
+					Qt::AlignCenter,
+					metaFm.elidedText(chipText, Qt::ElideRight, std::max(10, chipW - 8)));
+			}
 
 			// Bottom-right unread + mention badges
-			int row2Right = card.right() - rightPad;
+			int row2Right = row.right() - rightPad;
 			const auto drawBadgePill = [&](const QString &label, const QColor &bg, const QColor &fg) {
 				const int bw = std::max(
-					style::ConvertScale(22),
-					chipFm.horizontalAdvance(label) + style::ConvertScale(12));
-				const QRect br(row2Right - bw, row2Y + style::ConvertScale(1), bw, style::ConvertScale(18));
+					style::ConvertScale(20),
+					badgeFm.horizontalAdvance(label) + style::ConvertScale(12));
+				const QRect br(row2Right - bw, row2Y + style::ConvertScale(1), bw, style::ConvertScale(19));
 				p.setPen(Qt::NoPen);
 				p.setBrush(bg);
 				p.drawRoundedRect(br, style::ConvertScale(9), style::ConvertScale(9));
-				p.setFont(chipFont);
+				p.setFont(badgeFont);
 				p.setPen(fg);
 				p.drawText(br, Qt::AlignCenter, label);
 				row2Right -= (bw + style::ConvertScale(5));
 			};
 
 			if (e.unreadCount > 0) {
-				QColor bg = e.muted ? st::windowBgOver->c : st::windowBgActive->c;
-				QColor fg = e.muted ? st::windowSubTextFg->c : st::windowFgActive->c;
+				QColor bg = e.muted ? st::dialogsUnreadBgMuted->c : st::dialogsUnreadBg->c;
+				QColor fg = st::dialogsUnreadFg->c;
 				drawBadgePill(
 					e.unreadCount > 999 ? u"999+"_q : QString::number(e.unreadCount),
 					bg,
@@ -670,6 +705,14 @@ protected:
 				QRect(textLeft, row2Y, previewW, row2H),
 				Qt::AlignLeft | Qt::AlignVCenter,
 				previewFm.elidedText(previewText, Qt::ElideRight, previewW));
+
+			// Hairline row separator (Telegram style, aligned to text column)
+			if (i + 1 < _entries.size() && !hovered && (_hovered != i + 1)) {
+				QColor sep = st::windowSubTextFg->c;
+				sep.setAlpha(28);
+				p.setPen(QPen(sep, 1.0));
+				p.drawLine(textLeft, row.bottom(), row.right() - rightPad, row.bottom());
+			}
 		}
 	}
 
@@ -705,16 +748,13 @@ private:
 		if (_entries.isEmpty()) {
 			return -1;
 		}
-		const int rowH = style::ConvertScale(62);
-		const int gap = style::ConvertScale(6);
-		const int stride = rowH + gap;
+		const int rowH = style::ConvertScale(60);
 		const int relY = pt.y() - style::ConvertScale(2);
 		if (relY < 0) {
 			return -1;
 		}
-		const int idx = relY / stride;
-		const int inRow = relY % stride;
-		if (idx >= 0 && idx < _entries.size() && inRow <= rowH) {
+		const int idx = relY / rowH;
+		if (idx >= 0 && idx < _entries.size()) {
 			return idx;
 		}
 		return -1;
@@ -722,8 +762,115 @@ private:
 
 	QVector<Spark::UnifiedInbox::InboxEntry> _entries;
 	bool _hadAnyBeforeFilter = false;
+	bool _showAccountTags = false;
 	int _hovered = -1;
 	ClickCallback _onClick;
+};
+
+class InboxFilterPills final : public ::Ui::RpWidget {
+public:
+	struct Pill {
+		QString id;
+		QString label;
+		bool active = false;
+	};
+
+	InboxFilterPills(QWidget *parent, Fn<void(const QString &)> onToggle)
+	: ::Ui::RpWidget(parent)
+	, _onToggle(std::move(onToggle)) {
+		setMouseTracking(true);
+		setMinimumHeight(style::ConvertScale(34));
+		resize(width(), style::ConvertScale(34));
+	}
+
+	void setPills(std::vector<Pill> pills) {
+		_pills = std::move(pills);
+		update();
+	}
+
+protected:
+	void paintEvent(QPaintEvent *) override {
+		QPainter p(this);
+		PainterHighQualityEnabler hq(p);
+
+		QFont f = font();
+		f.setPointSizeF(8.6);
+		f.setWeight(QFont::DemiBold);
+		p.setFont(f);
+		const QFontMetrics fm(f);
+
+		_rects.clear();
+		_rects.reserve(_pills.size());
+		int x = style::ConvertScale(16);
+		const int h = style::ConvertScale(26);
+		const int y = (height() - h) / 2;
+		const int gap = style::ConvertScale(7);
+
+		for (int i = 0; i < static_cast<int>(_pills.size()); ++i) {
+			const auto &pill = _pills[i];
+			const int w = fm.horizontalAdvance(pill.label) + style::ConvertScale(22);
+			const QRect r(x, y, w, h);
+			_rects.push_back(r);
+
+			const bool hovered = (i == _hovered);
+			if (pill.active) {
+				p.setPen(Qt::NoPen);
+				p.setBrush(st::windowBgActive->c);
+				p.drawRoundedRect(r, h / 2.0, h / 2.0);
+				p.setPen(st::windowFgActive->c);
+			} else {
+				QColor bg = hovered ? st::windowBgOver->c : st::windowBgOver->c;
+				bg.setAlpha(hovered ? 230 : 140);
+				p.setPen(Qt::NoPen);
+				p.setBrush(bg);
+				p.drawRoundedRect(r, h / 2.0, h / 2.0);
+				p.setPen(st::windowSubTextFg->c);
+			}
+			p.drawText(r, Qt::AlignCenter, pill.label);
+			x += w + gap;
+		}
+	}
+
+	void mouseMoveEvent(QMouseEvent *e) override {
+		int hit = -1;
+		for (int i = 0; i < static_cast<int>(_rects.size()); ++i) {
+			if (_rects[i].contains(e->pos())) {
+				hit = i;
+				break;
+			}
+		}
+		if (hit != _hovered) {
+			_hovered = hit;
+			setCursor(hit >= 0 ? style::cur_pointer : style::cur_default);
+			update();
+		}
+	}
+
+	void leaveEventHook(QEvent *) override {
+		if (_hovered != -1) {
+			_hovered = -1;
+			setCursor(style::cur_default);
+			update();
+		}
+	}
+
+	void mouseReleaseEvent(QMouseEvent *e) override {
+		if (e->button() != Qt::LeftButton) {
+			return;
+		}
+		for (int i = 0; i < static_cast<int>(_rects.size()); ++i) {
+			if (_rects[i].contains(e->pos()) && _onToggle) {
+				_onToggle(_pills[i].id);
+				return;
+			}
+		}
+	}
+
+private:
+	std::vector<Pill> _pills;
+	std::vector<QRect> _rects;
+	int _hovered = -1;
+	Fn<void(const QString &)> _onToggle;
 };
 
 } // namespace
@@ -749,11 +896,11 @@ void ShowUnifiedUnreadInboxBox(Window::SessionController *controller) {
 	ShowBoxOrGlobal(
 		controller,
 		Box([controller, activeAccountId](not_null<::Ui::GenericBox*> box) {
-			box->setWidth(style::ConvertScale(480));
+			box->setWidth(style::ConvertScale(460));
 			box->setTitle(Spark::TrValue(
-				"Unified Multi-Account Inbox",
-				"Общий инбокс аккаунтов",
-				"Multi-Konto-Posteingang"));
+				"Unified Inbox",
+				"Общий инбокс",
+				"Posteingang"));
 
 			struct State {
 				Spark::UnifiedInbox::Snapshot snapshot;
@@ -762,6 +909,7 @@ void ShowUnifiedUnreadInboxBox(Window::SessionController *controller) {
 				bool includeMuted = false;
 				QString searchNeedle;
 				UnifiedInboxCanvas *canvas = nullptr;
+				InboxFilterPills *filterPills = nullptr;
 				::Ui::FlatLabel *summaryLabel = nullptr;
 				::Ui::VerticalLayout *chipsHost = nullptr;
 			};
@@ -775,38 +923,30 @@ void ShowUnifiedUnreadInboxBox(Window::SessionController *controller) {
 
 			state->summaryLabel = container->add(
 				object_ptr<::Ui::FlatLabel>(container, QString(), st::boxDividerLabel),
-				st::boxRowPadding);
+				QMargins(style::ConvertScale(18), 0, style::ConvertScale(18), style::ConvertScale(6)));
 			state->summaryLabel->setTextColorOverride(st::windowSubTextFg->c);
-			::Ui::AddSkip(container, st::boxLittleSkip);
 
 			const auto filterField = container->add(
 				object_ptr<::Ui::InputField>(
 					container,
 					Spark::Ui::RoundedInputFieldStyle(),
 					Spark::TrValue(
-						"Search chat, account, or message preview...",
-						"Поиск по чату, аккаунту или сообщению...",
-						"Chat, Konto oder Nachricht suchen..."),
+						"Search chats or messages...",
+						"Поиск по чатам и сообщениям...",
+						"Chats oder Nachrichten suchen..."),
 					QString()),
-				st::boxRowPadding);
+				QMargins(style::ConvertScale(16), 0, style::ConvertScale(16), style::ConvertScale(6)));
 
-			const auto mentionsCheck = container->add(
-				object_ptr<::Ui::Checkbox>(
-					container,
-					Spark::Tr("Mentions only (@)", "Только упоминания (@)", "Nur Erwähnungen (@)"),
-					false,
-					st::defaultCheckbox),
-				st::boxRowPadding);
-			const auto mutedCheck = container->add(
-				object_ptr<::Ui::Checkbox>(
-					container,
-					Spark::Tr("Include muted chats", "Включать заглушённые чаты", "Stummgeschaltete Chats anzeigen"),
-					false,
-					st::defaultCheckbox),
-				st::boxRowPadding);
+			const auto onPillToggle = std::make_shared<Fn<void(const QString &)>>();
+			state->filterPills = container->add(
+				object_ptr<InboxFilterPills>(container, [onPillToggle](const QString &id) {
+					if (*onPillToggle) {
+						(*onPillToggle)(id);
+					}
+				}));
 
 			state->chipsHost = container->add(object_ptr<::Ui::VerticalLayout>(container));
-			::Ui::AddSkip(container, st::boxLittleSkip);
+			::Ui::AddSkip(container, style::ConvertScale(4));
 
 			const auto onEntryClicked = [box, controller, activeAccountId](
 					const Spark::UnifiedInbox::InboxEntry &entry) {
@@ -854,8 +994,20 @@ void ShowUnifiedUnreadInboxBox(Window::SessionController *controller) {
 			state->canvas = container->add(
 				object_ptr<UnifiedInboxCanvas>(container, onEntryClicked));
 
+			const auto syncPills = [state] {
+				if (!state->filterPills) {
+					return;
+				}
+				state->filterPills->setPills({
+					{ u"all"_q, Spark::Tr("All", "Все", "Alle"), !state->mentionsOnly },
+					{ u"mentions"_q, Spark::Tr("@ Mentions", "@ Упоминания", "@ Erwähnungen"), state->mentionsOnly },
+					{ u"muted"_q, Spark::Tr("Muted", "Заглушённые", "Stumm"), state->includeMuted },
+				});
+			};
+
 			const auto refreshView = std::make_shared<Fn<void()>>();
-			*refreshView = [box, container, state] {
+			*refreshView = [box, container, state, syncPills] {
+				syncPills();
 				const auto needle = state->searchNeedle.trimmed().toLower();
 				QVector<Spark::UnifiedInbox::InboxEntry> filtered;
 				filtered.reserve(state->snapshot.entries.size());
@@ -877,15 +1029,25 @@ void ShowUnifiedUnreadInboxBox(Window::SessionController *controller) {
 					filtered.push_back(e);
 				}
 
-				state->summaryLabel->setText(Spark::Tr(
-					"%1 unread chats shown · %2 accounts",
-					"Показано %1 непрочитанных чатов · %2 аккаунта(ов)",
-					"%1 ungelesene Chats · %2 Konten")
-					.arg(filtered.size())
-					.arg(state->snapshot.accounts.size()));
+				const bool multiAccount = state->snapshot.accounts.size() > 1;
+				if (multiAccount) {
+					state->summaryLabel->setText(Spark::Tr(
+						"%1 unread · %2 accounts",
+						"%1 непрочитанных · %2 аккаунта(ов)",
+						"%1 ungelesen · %2 Konten")
+						.arg(filtered.size())
+						.arg(state->snapshot.accounts.size()));
+				} else {
+					state->summaryLabel->setText(Spark::Tr(
+						"%1 unread chats",
+						"%1 непрочитанных чатов",
+						"%1 ungelesene Chats")
+						.arg(filtered.size()));
+				}
 				state->canvas->setEntries(
 					std::move(filtered),
-					!state->snapshot.entries.isEmpty());
+					!state->snapshot.entries.isEmpty(),
+					multiAccount);
 				if (box->width() > 0) {
 					container->resizeToWidth(box->width());
 				}
@@ -906,9 +1068,9 @@ void ShowUnifiedUnreadInboxBox(Window::SessionController *controller) {
 						accGroup,
 						AccountId(0),
 						Spark::Tr(
-							"All Accounts (%1 unread)",
-							"Все аккаунты (%1 непроч.)",
-							"Alle Konten (%1 ungelesen)").arg(state->snapshot.entries.size()),
+							"All Accounts (%1)",
+							"Все аккаунты (%1)",
+							"Alle Konten (%1)").arg(state->snapshot.entries.size()),
 						st::defaultCheckbox),
 					st::boxRowPadding);
 				for (const auto &acc : state->snapshot.accounts) {
@@ -927,28 +1089,29 @@ void ShowUnifiedUnreadInboxBox(Window::SessionController *controller) {
 				});
 			};
 
+			*onPillToggle = [state, activeAccountId, rebuildAccountChips, refreshView](const QString &id) {
+				if (id == u"all"_q) {
+					state->mentionsOnly = false;
+					(*refreshView)();
+				} else if (id == u"mentions"_q) {
+					state->mentionsOnly = !state->mentionsOnly;
+					(*refreshView)();
+				} else if (id == u"muted"_q) {
+					state->includeMuted = !state->includeMuted;
+					state->snapshot = Spark::UnifiedInbox::collectSnapshots(
+						activeAccountId,
+						state->includeMuted,
+						kMaxInboxRows);
+					rebuildAccountChips();
+					(*refreshView)();
+				}
+			};
+
 			filterField->changes(
 			) | rpl::on_next([state, filterField, refreshView] {
 				state->searchNeedle = filterField->getLastText();
 				(*refreshView)();
 			}, filterField->lifetime());
-
-			mentionsCheck->checkedChanges(
-			) | rpl::on_next([state, refreshView](bool checked) {
-				state->mentionsOnly = checked;
-				(*refreshView)();
-			}, box->lifetime());
-
-			mutedCheck->checkedChanges(
-			) | rpl::on_next([state, activeAccountId, rebuildAccountChips, refreshView](bool checked) {
-				state->includeMuted = checked;
-				state->snapshot = Spark::UnifiedInbox::collectSnapshots(
-					activeAccountId,
-					state->includeMuted,
-					kMaxInboxRows);
-				rebuildAccountChips();
-				(*refreshView)();
-			}, box->lifetime());
 
 			rebuildAccountChips();
 			(*refreshView)();

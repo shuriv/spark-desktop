@@ -376,7 +376,14 @@ void RevisionsBox::prepare() {
 
 	auto content = object_ptr<::Ui::VerticalLayout>(this);
 	const auto container = QPointer<::Ui::VerticalLayout>(content.data());
+	content->resizeToWidth(kBoxWidth);
 	setInnerWidget(std::move(content));
+	widthValue(
+	) | rpl::on_next([container](int w) {
+		if (container && w > 0) {
+			container->resizeToWidth(w);
+		}
+	}, lifetime());
 
 	if (SparkSettings::streamerMode()) {
 		::Ui::AddSkip(container, st::boxMediumSkip);

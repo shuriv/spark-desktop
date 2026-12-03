@@ -2981,7 +2981,14 @@ void CommandPaletteBox::prepare() {
 		}
 	}, [] {}, [] {}));
 	applyHits({}, {});
+	layout->resizeToWidth(st::boxWideWidth * 2);
 	setInnerWidget(std::move(content));
+	widthValue(
+	) | rpl::on_next([layout](int w) {
+		if (w > 0) {
+			layout->resizeToWidth(w);
+		}
+	}, layout->lifetime());
 }
 
 void CommandPaletteBox::applyHits(

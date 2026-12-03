@@ -26,7 +26,9 @@
 
 #if defined(SPARK_DESKTOP_BUILD)
 #include "core/application.h"
+#include "core/core_settings.h"
 #include "mainwindow.h"
+#include "storage/localstorage.h"
 #include "styles/style_layers.h"
 #include "styles/style_widgets.h"
 #include "ui/layers/box_content.h"
@@ -35,6 +37,7 @@
 #include "ui/style/style_core_icon.h"
 #include "ui/style/style_core_palette.h"
 #include "window/themes/window_theme.h"
+#include "window/themes/window_themes_embedded.h"
 #include "window/window_controller.h"
 
 #include <crl/crl_on_main.h>
@@ -213,7 +216,7 @@ struct PaletteTarget final {
 	QColor (*derive)(const QColor &);
 };
 
-constexpr std::size_t kPaletteTargetCount = 101;
+constexpr std::size_t kPaletteTargetCount = 128;
 
 const std::array<PaletteTarget, kPaletteTargetCount> &PaletteTargets() {
 	static const std::array<PaletteTarget, kPaletteTargetCount> kTargets = { {
@@ -228,8 +231,9 @@ const std::array<PaletteTarget, kPaletteTargetCount> &PaletteTargets() {
 		// SidebarActiveBg
 		{ UiElementColorRole::SidebarActiveBg, "dialogsBgActive", []() -> QColor { return st::dialogsBgActive->c; }, &IdentityTransform },
 		{ UiElementColorRole::SidebarActiveBg, "dialogsRippleBgActive", []() -> QColor { return st::dialogsRippleBgActive->c; }, &DeriveRippleColor },
-		// HeaderBg & Window Title Bar (including right-side minimize/maximize/close controls)
+		// HeaderBg & Window Title Bar (including right-side minimize/maximize/close controls & music bar)
 		{ UiElementColorRole::HeaderBg, "topBarBg", []() -> QColor { return st::topBarBg->c; }, &IdentityTransform },
+		{ UiElementColorRole::HeaderBg, "mediaPlayerBg", []() -> QColor { return st::mediaPlayerBg->c; }, &IdentityTransform },
 		{ UiElementColorRole::HeaderBg, "titleBg", []() -> QColor { return st::titleBg->c; }, &ForceOpaque },
 		{ UiElementColorRole::HeaderBg, "titleBgActive", []() -> QColor { return st::titleBgActive->c; }, &ForceOpaque },
 		{ UiElementColorRole::HeaderBg, "titleButtonBg", []() -> QColor { return st::titleButtonBg->c; }, &ForceOpaque },
@@ -251,7 +255,7 @@ const std::array<PaletteTarget, kPaletteTargetCount> &PaletteTargets() {
 		// 6: OutgoingBubbleBg (2)
 		{ UiElementColorRole::OutgoingBubbleBg, "msgOutBg", []() -> QColor { return st::msgOutBg->c; }, &IdentityTransform },
 		{ UiElementColorRole::OutgoingBubbleBg, "msgOutBgSelected", []() -> QColor { return st::msgOutBgSelected->c; }, &DeriveSelectedBubbleColor },
-		// 7: ElevatedSurfaceBg (13: unified Settings, MainMenu, boxes, and context menus)
+		// 7: ElevatedSurfaceBg (16: unified Settings, MainMenu, boxes, context menus & emoji/sticker panel)
 		{ UiElementColorRole::ElevatedSurfaceBg, "windowBg", []() -> QColor { return st::windowBg->c; }, &ClampElevatedFloor },
 		{ UiElementColorRole::ElevatedSurfaceBg, "windowBgOver", []() -> QColor { return st::windowBgOver->c; }, &DeriveHoverColor },
 		{ UiElementColorRole::ElevatedSurfaceBg, "windowBgRipple", []() -> QColor { return st::windowBgRipple->c; }, &DeriveRippleColor },
@@ -265,12 +269,21 @@ const std::array<PaletteTarget, kPaletteTargetCount> &PaletteTargets() {
 		{ UiElementColorRole::ElevatedSurfaceBg, "menuBgRipple", []() -> QColor { return st::menuBgRipple->c; }, &DeriveRippleColor },
 		{ UiElementColorRole::ElevatedSurfaceBg, "mediaviewMenuBg", []() -> QColor { return st::mediaviewMenuBg->c; }, &ClampElevatedFloor },
 		{ UiElementColorRole::ElevatedSurfaceBg, "groupCallMenuBg", []() -> QColor { return st::groupCallMenuBg->c; }, &ClampElevatedFloor },
-		// 8: MutedSurfaceBg (14: inputs, dividers, sliders, scrollbars, unread bar, badges)
+		{ UiElementColorRole::ElevatedSurfaceBg, "emojiPanBg", []() -> QColor { return st::emojiPanBg->c; }, &ClampElevatedFloor },
+		{ UiElementColorRole::ElevatedSurfaceBg, "emojiPanHeaderBg", []() -> QColor { return st::emojiPanHeaderBg->c; }, &DeriveHeaderTone },
+		{ UiElementColorRole::ElevatedSurfaceBg, "emojiPanCategories", []() -> QColor { return st::emojiPanCategories->c; }, &DeriveDividerFill },
+		// 8: MutedSurfaceBg (20: inputs, dividers, sliders, scrollbars, search bar, light buttons, unread bar)
 		{ UiElementColorRole::MutedSurfaceBg, "boxDividerBg", []() -> QColor { return st::boxDividerBg->c; }, &DeriveDividerFill },
 		{ UiElementColorRole::MutedSurfaceBg, "boxDividerFg", []() -> QColor { return st::boxDividerFg->c; }, &DeriveHairlineBorder },
 		{ UiElementColorRole::MutedSurfaceBg, "filterInputInactiveBg", []() -> QColor { return st::filterInputInactiveBg->c; }, &IdentityTransform },
 		{ UiElementColorRole::MutedSurfaceBg, "filterInputActiveBg", []() -> QColor { return st::filterInputActiveBg->c; }, &DeriveHoverColor },
 		{ UiElementColorRole::MutedSurfaceBg, "inputBorderFg", []() -> QColor { return st::inputBorderFg->c; }, &DeriveHairlineBorder },
+		{ UiElementColorRole::MutedSurfaceBg, "searchedBarBg", []() -> QColor { return st::searchedBarBg->c; }, &IdentityTransform },
+		{ UiElementColorRole::MutedSurfaceBg, "mediaPlayerInactiveFg", []() -> QColor { return st::mediaPlayerInactiveFg->c; }, &DeriveHoverColor },
+		{ UiElementColorRole::MutedSurfaceBg, "stickerPanDeleteBg", []() -> QColor { return st::stickerPanDeleteBg->c; }, &IdentityTransform },
+		{ UiElementColorRole::MutedSurfaceBg, "lightButtonBg", []() -> QColor { return st::lightButtonBg->c; }, &IdentityTransform },
+		{ UiElementColorRole::MutedSurfaceBg, "lightButtonBgOver", []() -> QColor { return st::lightButtonBgOver->c; }, &DeriveHoverColor },
+		{ UiElementColorRole::MutedSurfaceBg, "lightButtonBgRipple", []() -> QColor { return st::lightButtonBgRipple->c; }, &DeriveRippleColor },
 		{ UiElementColorRole::MutedSurfaceBg, "historyUnreadBarBg", []() -> QColor { return st::historyUnreadBarBg->c; }, &IdentityTransform },
 		{ UiElementColorRole::MutedSurfaceBg, "historyUnreadBarBorder", []() -> QColor { return st::historyUnreadBarBorder->c; }, &DeriveHairlineBorder },
 		{ UiElementColorRole::MutedSurfaceBg, "dialogsUnreadBgMuted", []() -> QColor { return st::dialogsUnreadBgMuted->c; }, &IdentityTransform },
@@ -280,14 +293,24 @@ const std::array<PaletteTarget, kPaletteTargetCount> &PaletteTargets() {
 		{ UiElementColorRole::MutedSurfaceBg, "scrollBarBgOver", []() -> QColor { return st::scrollBarBgOver->c; }, &DeriveRippleColor },
 		{ UiElementColorRole::MutedSurfaceBg, "scrollBg", []() -> QColor { return st::scrollBg->c; }, &DeriveSubtleTrack },
 		{ UiElementColorRole::MutedSurfaceBg, "shadowFg", []() -> QColor { return st::shadowFg->c; }, &DeriveHairlineBorder },
-		// 9: AccentColor (15)
+		// 9: AccentColor (25)
 		{ UiElementColorRole::AccentColor, "windowBgActive", []() -> QColor { return st::windowBgActive->c; }, &ForceOpaque },
 		{ UiElementColorRole::AccentColor, "windowActiveTextFg", []() -> QColor { return st::windowActiveTextFg->c; }, &ForceOpaque },
 		{ UiElementColorRole::AccentColor, "activeButtonBg", []() -> QColor { return st::activeButtonBg->c; }, &ForceOpaque },
 		{ UiElementColorRole::AccentColor, "activeButtonBgOver", []() -> QColor { return st::activeButtonBgOver->c; }, &DeriveHoverColor },
+		{ UiElementColorRole::AccentColor, "activeButtonBgRipple", []() -> QColor { return st::activeButtonBgRipple->c; }, &DeriveRippleColor },
+		{ UiElementColorRole::AccentColor, "lightButtonFg", []() -> QColor { return st::lightButtonFg->c; }, &ForceOpaque },
+		{ UiElementColorRole::AccentColor, "lightButtonFgOver", []() -> QColor { return st::lightButtonFgOver->c; }, &ForceOpaque },
+		{ UiElementColorRole::AccentColor, "mediaPlayerActiveFg", []() -> QColor { return st::mediaPlayerActiveFg->c; }, &ForceOpaque },
+		{ UiElementColorRole::AccentColor, "mediaPlayerDisabledFg", []() -> QColor { return st::mediaPlayerDisabledFg->c; }, &DeriveHoverColor },
 		{ UiElementColorRole::AccentColor, "mediaviewPlaybackActive", []() -> QColor { return st::mediaviewPlaybackActive->c; }, &ForceOpaque },
 		{ UiElementColorRole::AccentColor, "sliderBgActive", []() -> QColor { return st::sliderBgActive->c; }, &ForceOpaque },
 		{ UiElementColorRole::AccentColor, "dialogsUnreadBg", []() -> QColor { return st::dialogsUnreadBg->c; }, &ForceOpaque },
+		{ UiElementColorRole::AccentColor, "dialogsVerifiedIconBg", []() -> QColor { return st::dialogsVerifiedIconBg->c; }, &ForceOpaque },
+		{ UiElementColorRole::AccentColor, "dialogsVerifiedIconBgOver", []() -> QColor { return st::dialogsVerifiedIconBgOver->c; }, &ForceOpaque },
+		{ UiElementColorRole::AccentColor, "stickerPanPremium1", []() -> QColor { return st::stickerPanPremium1->c; }, &ForceOpaque },
+		{ UiElementColorRole::AccentColor, "stickerPanPremium2", []() -> QColor { return st::stickerPanPremium2->c; }, &ForceOpaque },
+		{ UiElementColorRole::AccentColor, "callBarBg", []() -> QColor { return st::callBarBg->c; }, &ForceOpaque },
 		{ UiElementColorRole::AccentColor, "msgInReplyBarColor", []() -> QColor { return st::msgInReplyBarColor->c; }, &ForceOpaque },
 		{ UiElementColorRole::AccentColor, "msgOutReplyBarColor", []() -> QColor { return st::msgOutReplyBarColor->c; }, &ForceOpaque },
 		{ UiElementColorRole::AccentColor, "historyReplyIconFg", []() -> QColor { return st::historyReplyIconFg->c; }, &ForceOpaque },
@@ -296,7 +319,7 @@ const std::array<PaletteTarget, kPaletteTargetCount> &PaletteTargets() {
 		{ UiElementColorRole::AccentColor, "sideBarIconFgActive", []() -> QColor { return st::sideBarIconFgActive->c; }, &ForceOpaque },
 		{ UiElementColorRole::AccentColor, "sideBarBadgeBg", []() -> QColor { return st::sideBarBadgeBg->c; }, &ForceOpaque },
 		{ UiElementColorRole::AccentColor, "sideBarBadgeBgActive", []() -> QColor { return st::sideBarBadgeBgActive->c; }, &ForceOpaque },
-		// 10: PrimaryTextFg (11, always kept opaque for readability)
+		// 10: PrimaryTextFg (17, always kept opaque for readability)
 		{ UiElementColorRole::PrimaryTextFg, "windowFg", []() -> QColor { return st::windowFg->c; }, &ForceOpaque },
 		{ UiElementColorRole::PrimaryTextFg, "windowFgOver", []() -> QColor { return st::windowFgOver->c; }, &ForceOpaque },
 		{ UiElementColorRole::PrimaryTextFg, "windowBoldFg", []() -> QColor { return st::windowBoldFg->c; }, &ForceOpaque },
@@ -311,7 +334,10 @@ const std::array<PaletteTarget, kPaletteTargetCount> &PaletteTargets() {
 		{ UiElementColorRole::PrimaryTextFg, "titleButtonFgOver", []() -> QColor { return st::titleButtonFgOver->c; }, &ForceOpaque },
 		{ UiElementColorRole::PrimaryTextFg, "titleButtonFgActiveOver", []() -> QColor { return st::titleButtonFgActiveOver->c; }, &ForceOpaque },
 		{ UiElementColorRole::PrimaryTextFg, "titleFgActive", []() -> QColor { return st::titleFgActive->c; }, &ForceOpaque },
-		// SecondaryTextFg
+		{ UiElementColorRole::PrimaryTextFg, "emojiSubIconFgActive", []() -> QColor { return st::emojiSubIconFgActive->c; }, &ForceOpaque },
+		{ UiElementColorRole::PrimaryTextFg, "callBarFg", []() -> QColor { return st::callBarFg->c; }, &ForceOpaque },
+		{ UiElementColorRole::PrimaryTextFg, "stickerPanDeleteFg", []() -> QColor { return st::stickerPanDeleteFg->c; }, &ForceOpaque },
+		// SecondaryTextFg (22)
 		{ UiElementColorRole::SecondaryTextFg, "windowSubTextFg", []() -> QColor { return st::windowSubTextFg->c; }, &ForceOpaque },
 		{ UiElementColorRole::SecondaryTextFg, "windowSubTextFgOver", []() -> QColor { return st::windowSubTextFgOver->c; }, &ForceOpaque },
 		{ UiElementColorRole::SecondaryTextFg, "dialogsTextFg", []() -> QColor { return st::dialogsTextFg->c; }, &ForceOpaque },
@@ -330,6 +356,10 @@ const std::array<PaletteTarget, kPaletteTargetCount> &PaletteTargets() {
 		{ UiElementColorRole::SecondaryTextFg, "titleButtonCloseFg", []() -> QColor { return st::titleButtonCloseFg->c; }, &ForceOpaque },
 		{ UiElementColorRole::SecondaryTextFg, "titleButtonCloseFgActive", []() -> QColor { return st::titleButtonCloseFgActive->c; }, &ForceOpaque },
 		{ UiElementColorRole::SecondaryTextFg, "titleFg", []() -> QColor { return st::titleFg->c; }, &ForceOpaque },
+		{ UiElementColorRole::SecondaryTextFg, "emojiPanHeaderFg", []() -> QColor { return st::emojiPanHeaderFg->c; }, &ForceOpaque },
+		{ UiElementColorRole::SecondaryTextFg, "emojiIconFg", []() -> QColor { return st::emojiIconFg->c; }, &ForceOpaque },
+		{ UiElementColorRole::SecondaryTextFg, "searchedBarFg", []() -> QColor { return st::searchedBarFg->c; }, &ForceOpaque },
+		{ UiElementColorRole::SecondaryTextFg, "checkboxFg", []() -> QColor { return st::checkboxFg->c; }, &ForceOpaque },
 	} };
 	return kTargets;
 }
@@ -1585,6 +1615,136 @@ bool SurfaceTheme::paintBehindWidget(
 }
 
 #if defined(SPARK_DESKTOP_BUILD)
+
+void SurfaceTheme::applyTelegramAccentColor(const QColor &color) {
+	if (!color.isValid()) {
+		return;
+	}
+	ensureInitialized();
+	if (Core::IsAppLaunched()) {
+		using namespace Window::Theme;
+		const auto &object = Background()->themeObject();
+		if (!object.cloud.id && !Background()->editingTheme()) {
+			const auto schemes = EmbeddedThemes();
+			const EmbeddedScheme *matched = nullptr;
+			for (const auto &scheme : schemes) {
+				if (object.pathAbsolute == scheme.path) {
+					matched = &scheme;
+					break;
+				}
+			}
+			if (!matched && !schemes.empty()) {
+				const auto wantNight = IsNightMode();
+				for (const auto &scheme : schemes) {
+					const bool isNight = (scheme.type != EmbeddedType::DayBlue)
+						&& (scheme.type != EmbeddedType::Default);
+					if (isNight == wantNight) {
+						matched = &scheme;
+						break;
+					}
+				}
+			}
+			if (matched) {
+				auto &settings = Core::App().settings();
+				bool changed = false;
+				if (settings.systemAccentColorEnabled()) {
+					settings.setSystemAccentColorEnabled(false);
+					changed = true;
+				}
+				auto &colors = settings.themesAccentColors();
+				if (colors.get(matched->type) != color) {
+					colors.set(matched->type, color);
+					changed = true;
+				}
+				if (changed) {
+					Local::writeSettings();
+				}
+				ApplyDefaultWithPath(matched->path);
+				KeepApplied();
+			}
+		}
+	}
+	// Also sync Spark AccentColor role when custom colors are active so both layers match.
+	{
+		auto &s = State();
+		std::lock_guard lock(s.mutex);
+		if (s.customColorsEnabled) {
+			s.roleColors[RoleIndex(UiElementColorRole::AccentColor)] = ForceOpaque(color);
+			const auto key = QString::fromUtf8(kKeyColorPrefix)
+				+ QString::fromUtf8(RoleKeySuffix(UiElementColorRole::AccentColor));
+			s.store.setValue(key, EncodeColor(ForceOpaque(color)));
+			s.store.sync();
+		}
+	}
+	applyPaletteOverrides(true);
+	notifyChanged();
+}
+
+QColor SurfaceTheme::currentTelegramAccentColor() {
+	if (Core::IsAppLaunched()) {
+		using namespace Window::Theme;
+		const auto &settings = Core::App().settings();
+		if (settings.systemAccentColorEnabled()) {
+			if (const auto sys = SystemAccentColor()) {
+				return *sys;
+			}
+		}
+		const auto &object = Background()->themeObject();
+		for (const auto &scheme : EmbeddedThemes()) {
+			if (object.pathAbsolute == scheme.path) {
+				if (const auto custom = settings.themesAccentColors().get(scheme.type)) {
+					return *custom;
+				}
+				return scheme.accentColor;
+			}
+		}
+	}
+	return resolvedRoleColor(UiElementColorRole::AccentColor);
+}
+
+bool SurfaceTheme::systemAccentColorSupported() {
+	return Window::Theme::SystemAccentColor().has_value();
+}
+
+bool SurfaceTheme::systemAccentColorEnabled() {
+	return Core::IsAppLaunched()
+		&& Core::App().settings().systemAccentColorEnabled();
+}
+
+void SurfaceTheme::setSystemAccentColorEnabled(bool enabled) {
+	if (!Core::IsAppLaunched()) {
+		return;
+	}
+	auto &settings = Core::App().settings();
+	if (settings.systemAccentColorEnabled() != enabled) {
+		settings.setSystemAccentColorEnabled(enabled);
+		Local::writeSettings();
+	}
+	using namespace Window::Theme;
+	const auto &object = Background()->themeObject();
+	for (const auto &scheme : EmbeddedThemes()) {
+		if (object.pathAbsolute == scheme.path) {
+			ApplyDefaultWithPath(scheme.path);
+			KeepApplied();
+			break;
+		}
+	}
+	if (enabled) {
+		if (const auto sys = SystemAccentColor()) {
+			auto &s = State();
+			std::lock_guard lock(s.mutex);
+			if (s.customColorsEnabled) {
+				s.roleColors[RoleIndex(UiElementColorRole::AccentColor)] = ForceOpaque(*sys);
+				const auto key = QString::fromUtf8(kKeyColorPrefix)
+					+ QString::fromUtf8(RoleKeySuffix(UiElementColorRole::AccentColor));
+				s.store.setValue(key, EncodeColor(ForceOpaque(*sys)));
+				s.store.sync();
+			}
+		}
+	}
+	applyPaletteOverrides(true);
+	notifyChanged();
+}
 
 void SurfaceTheme::notifyChanged() {
 	if (!IsMainGuiThread()) {

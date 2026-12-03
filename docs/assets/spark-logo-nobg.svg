@@ -1,0 +1,13 @@
+<svg viewBox="0 0 256 256" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="spark-swoosh-clean" x1="48" y1="184" x2="212" y2="72" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#6c83d8" />
+      <stop offset="50%" stop-color="#8399e8" />
+      <stop offset="100%" stop-color="#768ce0" />
+    </linearGradient>
+  </defs>
+
+  <path d="M 144 84 C 169 65, 204 59, 212 75 C 219 89, 200 116, 174 134 C 188 112, 198 92, 192 82 C 186 73, 164 76, 144 84 Z" fill="url(#spark-swoosh-clean)" />
+  <path d="M 82 134 C 56 152, 42 172, 50 184 C 58 195, 84 192, 108 182 C 86 184, 68 183, 64 174 C 59 164, 68 148, 82 134 Z" fill="url(#spark-swoosh-clean)" />
+  <path d="M 128 38 C 131 96, 160 125, 218 128 C 160 131, 131 160, 128 218 C 125 160, 96 131, 38 128 C 96 125, 125 96, 128 38 Z" fill="#ffffff" />
+</svg>

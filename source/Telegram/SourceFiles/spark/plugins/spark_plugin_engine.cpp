@@ -1115,18 +1115,35 @@ PluginMeta PythonEngine::classify(const QString &filePath) const {
 				|| call.endsWith(QStringLiteral(".hook_method"));
 		});
 
+	const auto isAndroidUiPrefix = [](const QString &name) {
+		return name.startsWith(QStringLiteral("org.telegram.ui"))
+			|| name.startsWith(QStringLiteral("android.view"))
+			|| name.startsWith(QStringLiteral("android.widget"))
+			|| name.startsWith(QStringLiteral("android.graphics"))
+			|| name.startsWith(QStringLiteral("android.animation"))
+			|| name.startsWith(QStringLiteral("androidx."))
+			|| name.startsWith(QStringLiteral("dalvik."));
+	};
+
 	bool androidUi = false;
 	for (const QString &target : analysis.androidUiHooks) {
-		if (target.startsWith(QStringLiteral("org.telegram.ui"))
-			|| target.startsWith(QStringLiteral("android.view"))) {
+		if (isAndroidUiPrefix(target)) {
 			androidUi = true;
 			break;
 		}
 	}
+	if (!androidUi) {
+		for (const QString &import : analysis.imports) {
+			if (isAndroidUiPrefix(import)) {
+				androidUi = true;
+				break;
+			}
+		}
+	}
 	if (!androidUi && hasHookMethodCall) {
 		for (const QString &import : analysis.imports) {
-			if (import.startsWith(QStringLiteral("org.telegram.ui"))
-				|| import.startsWith(QStringLiteral("android.view"))) {
+			if (import.startsWith(QStringLiteral("org.telegram."))
+				|| import.startsWith(QStringLiteral("android."))) {
 				androidUi = true;
 				break;
 			}

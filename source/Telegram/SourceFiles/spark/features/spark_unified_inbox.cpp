@@ -22,6 +22,9 @@
 #include "main/main_account.h"
 #include "main/main_domain.h"
 #include "main/main_session.h"
+#include "ui/painter.h"
+#include "ui/userpic_view.h"
+#include <QtGui/QPainter>
 #endif // SPARK_DESKTOP_BUILD
 
 namespace Spark::UnifiedInbox {
@@ -146,6 +149,24 @@ Snapshot collectSnapshots(
 				item.accountChipColor = chipColor;
 				item.peerTitle = history->peer->name();
 				item.peerInitials = MakeInitials(item.peerTitle);
+				{
+					history->peer->loadUserpic();
+					auto userpicView = history->peer->createUserpicView();
+					const int logicalSize = 40;
+					const int dpr = std::max(1, style::DevicePixelRatio());
+					QImage avatar(logicalSize * dpr, logicalSize * dpr, QImage::Format_ARGB32_Premultiplied);
+					avatar.setDevicePixelRatio(dpr);
+					avatar.fill(Qt::transparent);
+					{
+						QPainter ap(&avatar);
+						PainterHighQualityEnabler hq(ap);
+						history->peer->paintUserpic(
+							ap,
+							userpicView,
+							{ .position = QPoint(0, 0), .size = logicalSize });
+					}
+					item.peerAvatar = std::move(avatar);
+				}
 				item.unreadCount = (unread > 0) ? unread : (marked ? 1 : 0);
 				item.unreadMentions = mentions;
 				item.unreadReactions = reactions;

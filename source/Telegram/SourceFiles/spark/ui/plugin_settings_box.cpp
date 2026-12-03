@@ -109,13 +109,19 @@ void ShowBoxLayer(QWidget *parent, object_ptr<::Ui::BoxContent> box) {
 [[nodiscard]] QString ProfileLabel(CompatProfile profile) {
 	switch (profile) {
 	case CompatProfile::DesktopCompatible:
-		return Spark::Tr("Desktop compatible", "Совместим с ПК", "Desktop-kompatibel");
+		return Spark::Tr("Compatible", "Совместим со Spark", "Kompatibel");
 	case CompatProfile::PartialShim:
-		return Spark::Tr("Desktop shim", "Адаптация для ПК", "Desktop-Shim");
+		return Spark::Tr("Desktop adapted", "Адаптирован для ПК", "Desktop-Adapter");
 	case CompatProfile::AndroidUiOnly:
-		return Spark::Tr("Android UI skipped", "Android UI пропущен", "Android-UI übersprungen");
+		return Spark::Tr(
+			"Incompatible with Spark",
+			"Несовместимо со Spark",
+			"Nicht kompatibel mit Spark");
 	case CompatProfile::Rejected:
-		return Spark::Tr("Unsupported", "Не поддерживается", "Nicht unterstützt");
+		return Spark::Tr(
+			"Incompatible with Spark",
+			"Несовместимо со Spark",
+			"Nicht kompatibel mit Spark");
 	}
 	return Spark::Tr("Unknown", "Неизвестно", "Unbekannt");
 }
@@ -2399,7 +2405,14 @@ void PluginManagerBox::prepare() {
 	_listLayout = layout->add(object_ptr<::Ui::VerticalLayout>(layout));
 	::Ui::AddSkip(layout);
 
+	layout->resizeToWidth(st::boxWideWidth);
 	setInnerWidget(std::move(content));
+	widthValue(
+	) | rpl::on_next([layout](int w) {
+		if (w > 0) {
+			layout->resizeToWidth(w);
+		}
+	}, layout->lifetime());
 
 	startRuntimeAndRefresh();
 }
@@ -2509,8 +2522,14 @@ void PluginManagerBox::renderDiscovered(const QVector<PluginMeta> &discovered) {
 
 	for (const auto &meta : discovered) {
 		const auto isLoaded = loadedIds.contains(meta.id);
-		const auto badge = !meta.enabled()
-			? Spark::Tr("Rejected", "Отклонён", "Abgelehnt")
+		const bool incompatible = !meta.enabled()
+			|| (meta.profile == CompatProfile::AndroidUiOnly)
+			|| (meta.profile == CompatProfile::Rejected);
+		const auto badge = incompatible
+			? Spark::Tr(
+				"Incompatible with Spark",
+				"Несовместимо со Spark",
+				"Nicht kompatibel mit Spark")
 			: isLoaded
 			? Spark::Tr("Active", "Активен", "Aktiv")
 			: ProfileLabel(meta.profile);
@@ -2518,7 +2537,7 @@ void PluginManagerBox::renderDiscovered(const QVector<PluginMeta> &discovered) {
 		const auto row = ::Settings::AddButtonWithLabel(
 			_listLayout,
 			rpl::single(meta.name),
-			(_accountId != 0 && meta.enabled())
+			(_accountId != 0 && !incompatible)
 				? rpl::single(QString())
 				: rpl::single(badge),
 			st::settingsButton,
@@ -2528,7 +2547,7 @@ void PluginManagerBox::renderDiscovered(const QVector<PluginMeta> &discovered) {
 			PluginSettingsBox::Show(this, meta, _accountId);
 		});
 
-		if (_accountId != 0 && meta.enabled()) {
+		if (_accountId != 0 && !incompatible) {
 			const auto [toggle, checkView] = ::Settings::AddSeparatedToggle(
 				row,
 				st::settingsButton,
@@ -2589,7 +2608,14 @@ void PluginManagerBox::renderDiscovered(const QVector<PluginMeta> &discovered) {
 				" · автор: %1",
 				" · von %1").arg(meta.author);
 		}
-		details += u" · %1"_q.arg(ProfileLabel(meta.profile));
+		if (incompatible) {
+			details += Spark::Tr(
+				" · Incompatible with Spark (Android UI / Xposed)",
+				" · Несовместимо со Spark (требует Android UI / Xposed)",
+				" · Nicht kompatibel mit Spark (Android-UI / Xposed)");
+		} else {
+			details += u" · %1"_q.arg(badge);
+		}
 		if (!meta.description.isEmpty()) {
 			details += u"\n%1"_q.arg(meta.description);
 		}
@@ -2599,16 +2625,23 @@ void PluginManagerBox::renderDiscovered(const QVector<PluginMeta> &discovered) {
 				"\nПричина: %1",
 				"\nGrund: %1").arg(meta.rejectionReason);
 		}
-		_listLayout->add(
+		const auto sub = _listLayout->add(
 			object_ptr<::Ui::FlatLabel>(
 				_listLayout,
 				details,
 				st::settingsExperimentalAbout),
 			st::settingsExperimentalAboutPadding);
+		if (incompatible) {
+			sub->setTextColorOverride(st::boxTextFgError->c);
+		}
 	}
 
-	if (_listLayout->width() > 0) {
-		_listLayout->resizeToWidth(_listLayout->width());
+	const int w = (_listLayout->width() > 0)
+		? _listLayout->width()
+		: (width() > 0 ? width() : st::boxWideWidth);
+	_listLayout->resizeToWidth(w);
+	if (auto *parentLayout = dynamic_cast<::Ui::VerticalLayout*>(_listLayout->parentWidget())) {
+		parentLayout->resizeToWidth(w);
 	}
 }
 
@@ -2969,7 +3002,14 @@ void PluginSettingsBox::prepare() {
 	_logsLayout = layout->add(object_ptr<::Ui::VerticalLayout>(layout));
 	::Ui::AddSkip(layout);
 
+	layout->resizeToWidth(st::boxWideWidth);
 	setInnerWidget(std::move(content));
+	widthValue(
+	) | rpl::on_next([layout](int w) {
+		if (w > 0) {
+			layout->resizeToWidth(w);
+		}
+	}, layout->lifetime());
 
 	loadDescriptors();
 	refreshLogs();
