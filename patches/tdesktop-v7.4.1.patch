@@ -10972,8 +10972,229 @@ index 6d4c457..3344efa 100644
  		.factory = [=](MediaTabContext context) {
  			auto content = SimilarPeers::MakeSimilarPeersInner(
  				context.parent,
+diff --git a/Telegram/SourceFiles/intro/intro_code.cpp b/Telegram/SourceFiles/intro/intro_code.cpp
+index 2bed39c..58725ad 100644
+--- a/Telegram/SourceFiles/intro/intro_code.cpp
++++ b/Telegram/SourceFiles/intro/intro_code.cpp
+@@ -24,6 +24,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
+ #include "mtproto/mtp_instance.h"
+ #include "styles/style_intro.h"
+ 
++#include <QtCore/QJsonObject>
++
+ namespace Intro {
+ namespace details {
+ 
+@@ -269,6 +271,7 @@ void CodeWidget::codeSubmitFail(const MTP::Error &error) {
+ 		_code->setEnabled(true);
+ 		_code->setFocus();
+ 		_sentRequest = 0;
++		_sentCode.clear();
+ 		showCodeError(tr::lng_flood_error());
+ 		return;
+ 	}
+@@ -281,8 +284,13 @@ void CodeWidget::codeSubmitFail(const MTP::Error &error) {
+ 	if (err == u"PHONE_NUMBER_INVALID"_q
+ 		|| err == u"PHONE_CODE_EXPIRED"_q
+ 		|| err == u"PHONE_NUMBER_BANNED"_q) { // show error
++		_sentCode.clear();
++		const auto errCopy = err;
++		const auto data = getData();
+ 		goBack();
++		data->webviewStepError.fire({ u"phone"_q, errCopy });
+ 	} else if (err == u"PHONE_CODE_EMPTY"_q || err == u"PHONE_CODE_INVALID"_q) {
++		_sentCode.clear();
+ 		showCodeError(tr::lng_bad_code());
+ 	} else if (err == u"SESSION_PASSWORD_NEEDED"_q) {
+ 		_checkRequestTimer.callEach(1000);
+@@ -293,7 +301,8 @@ void CodeWidget::codeSubmitFail(const MTP::Error &error) {
+ 			codeSubmitFail(error);
+ 		}).handleFloodErrors().send();
+ 	} else if (!MTP::IgnoreError(error)) {
+-	    showCodeError(rpl::single(err));
++		_sentCode.clear();
++		showCodeError(rpl::single(err));
+ 	}
+ }
+ 
+@@ -328,6 +337,7 @@ void CodeWidget::callDone(const MTPauth_SentCode &result) {
+ 			getData()->callTimeout = _callTimeout;
+ 			updateCallText();
+ 		}
++		getData()->updated.fire({});
+ 	}, [&](const MTPDauth_sentCodeSuccess &data) {
+ 		finish(data.vauthorization());
+ 	}, [](const MTPDauth_sentCodePaymentRequired &) {
+@@ -370,6 +380,15 @@ void CodeWidget::submit() {
+ 	}
+ }
+ 
++void CodeWidget::submitFromWebview(const QJsonObject &payload) {
++	const auto code = payload.value(u"code"_q).toString().trimmed();
++	if (code.size() != getData()->codeLength) {
++		showCodeError(tr::lng_bad_code());
++		return;
++	}
++	submitCode(code);
++}
++
+ void CodeWidget::submitCode(const QString &text) {
+ 	if (_sentRequest
+ 		|| _sentCode == text
+@@ -468,6 +487,7 @@ void CodeWidget::noTelegramCodeDone(const MTPauth_SentCode &result) {
+ 		}
+ 		getData()->codeByTelegram = false;
+ 		updateDescText();
++		getData()->updated.fire({});
+ 	}, [&](const MTPDauth_sentCodeSuccess &data) {
+ 		finish(data.vauthorization());
+ 	}, [](const MTPDauth_sentCodePaymentRequired &) {
+diff --git a/Telegram/SourceFiles/intro/intro_code.h b/Telegram/SourceFiles/intro/intro_code.h
+index 1c41da9..a0e8c15 100644
+--- a/Telegram/SourceFiles/intro/intro_code.h
++++ b/Telegram/SourceFiles/intro/intro_code.h
+@@ -34,6 +34,10 @@ public:
+ 	bool hasBack() const override {
+ 		return true;
+ 	}
++	[[nodiscard]] QString sparkWebviewStage() const override {
++		return u"code"_q;
++	}
++	void submitFromWebview(const QJsonObject &payload) override;
+ 	void setInnerFocus() override;
+ 	void activate() override;
+ 	void finished() override;
+diff --git a/Telegram/SourceFiles/intro/intro_password_check.cpp b/Telegram/SourceFiles/intro/intro_password_check.cpp
+index d08bf88..14e67f1 100644
+--- a/Telegram/SourceFiles/intro/intro_password_check.cpp
++++ b/Telegram/SourceFiles/intro/intro_password_check.cpp
+@@ -23,6 +23,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
+ #include "styles/style_intro.h"
+ #include "styles/style_widgets.h"
+ 
++#include <QtCore/QJsonObject>
++
+ namespace Intro {
+ namespace details {
+ 
+@@ -410,6 +412,27 @@ void PasswordCheckWidget::submit() {
+ 	}
+ }
+ 
++void PasswordCheckWidget::submitFromWebview(const QJsonObject &payload) {
++	if (_sentRequest) {
++		return;
++	}
++	const auto passwordStr = payload.value(u"password"_q).toString();
++	if (passwordStr.isEmpty()) {
++		showError(tr::lng_signin_bad_password());
++		return;
++	}
++	hideError();
++
++	if (!_passwordState.mtp.request) {
++		return serverError();
++	}
++	const auto password = passwordStr.toUtf8();
++	_passwordHash = Core::ComputeCloudPasswordHash(
++		_passwordState.mtp.request.algo,
++		bytes::make_span(password));
++	checkPasswordHash();
++}
++
+ rpl::producer<QString> PasswordCheckWidget::nextButtonText() const {
+ 	return tr::lng_intro_submit();
+ }
+diff --git a/Telegram/SourceFiles/intro/intro_password_check.h b/Telegram/SourceFiles/intro/intro_password_check.h
+index 9bfcbad..17096b8 100644
+--- a/Telegram/SourceFiles/intro/intro_password_check.h
++++ b/Telegram/SourceFiles/intro/intro_password_check.h
+@@ -38,6 +38,10 @@ public:
+ 	bool hasBack() const override {
+ 		return true;
+ 	}
++	[[nodiscard]] QString sparkWebviewStage() const override {
++		return u"password"_q;
++	}
++	void submitFromWebview(const QJsonObject &payload) override;
+ 
+ protected:
+ 	void resizeEvent(QResizeEvent *e) override;
+diff --git a/Telegram/SourceFiles/intro/intro_phone.cpp b/Telegram/SourceFiles/intro/intro_phone.cpp
+index ee14ffa..c3c4607 100644
+--- a/Telegram/SourceFiles/intro/intro_phone.cpp
++++ b/Telegram/SourceFiles/intro/intro_phone.cpp
+@@ -29,6 +29,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
+ #include "window/window_session_controller.h"
+ #include "countries/countries_instance.h" // Countries::Groups
+ 
++#include <QtCore/QJsonObject>
++
+ namespace Intro {
+ namespace details {
+ namespace {
+@@ -173,7 +175,27 @@ void PhoneWidget::submit() {
+ 			return;
+ 		}
+ 	}
+-	const auto phone = fullNumber();
++	submitPhoneNumber(fullNumber());
++}
++
++void PhoneWidget::submitFromWebview(const QJsonObject &payload) {
++	if (_sentRequest) {
++		return;
++	}
++	const auto iso = payload.value(u"iso"_q).toString().trimmed();
++	if (!iso.isEmpty()) {
++		_changed = true;
++		_country->chooseCountry(iso);
++	}
++	const auto dialCode = payload.value(u"dialCode"_q).toString().trimmed();
++	const auto localDigits = DigitsOnly(payload.value(u"phone"_q).toString());
++	submitPhoneNumber(dialCode + localDigits);
++}
++
++void PhoneWidget::submitPhoneNumber(const QString &phone) {
++	if (_sentRequest) {
++		return;
++	}
+ 	if (!AllowPhoneAttempt(phone)) {
+ 		showPhoneError(tr::lng_bad_phone());
+ 		_phone->setFocus();
+@@ -276,7 +298,7 @@ void PhoneWidget::phoneSubmitFail(const MTP::Error &error) {
+ 	_sentRequest = 0;
+ 	const auto &err = error.type();
+ 	if (err == u"PHONE_NUMBER_FLOOD"_q) {
+-		Ui::show(Ui::MakeInformBox(tr::lng_error_phone_flood()));
++		showPhoneError(tr::lng_error_phone_flood());
+ 	} else if (err == u"PHONE_NUMBER_INVALID"_q) { // show error
+ 		showPhoneError(tr::lng_bad_phone());
+ 	} else if (err == u"PHONE_NUMBER_BANNED"_q) {
+diff --git a/Telegram/SourceFiles/intro/intro_phone.h b/Telegram/SourceFiles/intro/intro_phone.h
+index 2dc7c37..aefa042 100644
+--- a/Telegram/SourceFiles/intro/intro_phone.h
++++ b/Telegram/SourceFiles/intro/intro_phone.h
+@@ -41,12 +41,17 @@ public:
+ 	bool hasBack() const override {
+ 		return true;
+ 	}
++	[[nodiscard]] QString sparkWebviewStage() const override {
++		return u"phone"_q;
++	}
++	void submitFromWebview(const QJsonObject &payload) override;
+ 
+ protected:
+ 	void resizeEvent(QResizeEvent *e) override;
+ 
+ private:
+ 	void setupQrLogin();
++	void submitPhoneNumber(const QString &phone);
+ 	void phoneChanged();
+ 	void checkRequest();
+ 	void countryChanged();
 diff --git a/Telegram/SourceFiles/intro/intro_qr.cpp b/Telegram/SourceFiles/intro/intro_qr.cpp
-index f5b68e7..c7fde3b 100644
+index f5b68e7..abff064 100644
 --- a/Telegram/SourceFiles/intro/intro_qr.cpp
 +++ b/Telegram/SourceFiles/intro/intro_qr.cpp
 @@ -22,6 +22,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
@@ -11014,7 +11235,27 @@ index f5b68e7..c7fde3b 100644
  		if (!state->qr.isNull()) {
  			if (shown == 1.) {
  				state->previous = QImage();
-@@ -307,6 +307,7 @@ void QrWidget::setupControls() {
+@@ -207,13 +207,18 @@ QrWidget::QrWidget(
+ 	not_null<Main::Account*> account,
+ 	not_null<Data*> data)
+ : Step(parent, account, data)
+-, _refreshTimer([=] { refreshCode(); }) {
++, _refreshTimer([=] { refreshCode(); })
++, _watchdogTimer([=] { retryNow(); }) {
+ 	setTitleText(rpl::single(QString()));
+ 	setDescriptionText(rpl::single(QString()));
+ 	setErrorCentered(true);
+ 
+ 	cancelNearestDcRequest();
+ 
++	if (account->mtp().dcstate() != MTP::ConnectedState) {
++		account->mtp().restart();
++	}
++
+ 	account->mtpUpdates(
+ 	) | rpl::on_next([=](const MTPUpdates &updates) {
+ 		checkForTokenUpdate(updates);
+@@ -307,6 +312,7 @@ void QrWidget::setupControls() {
  		this,
  		tr::lng_intro_qr_title(),
  		st::introQrTitle);
@@ -11022,7 +11263,7 @@ index f5b68e7..c7fde3b 100644
  	rpl::combine(
  		sizeValue(),
  		title->widthValue()
-@@ -333,10 +334,12 @@ void QrWidget::setupControls() {
+@@ -333,10 +339,12 @@ void QrWidget::setupControls() {
  				text(tr::rich),
  				st::introQrStep),
  			st::introQrStepMargins);
@@ -11035,12 +11276,51 @@ index f5b68e7..c7fde3b 100644
  		rpl::combine(
  			number->widthValue(),
  			label->positionValue()
-@@ -480,13 +483,17 @@ void QrWidget::showTokenError(const MTP::Error &error) {
+@@ -440,10 +448,22 @@ void QrWidget::setupPasskeyLink() {
+ 	});
+ }
+ 
++void QrWidget::retryNow() {
++	if (_stopped) {
++		return;
++	}
++	_watchdogTimer.cancel();
++	_refreshTimer.cancel();
++	api().request(base::take(_requestId)).cancel();
++	account().mtp().restart();
++	refreshCode();
++}
++
+ void QrWidget::refreshCode() {
+ 	if (_requestId || _stopped) {
+ 		return;
+ 	}
++	_watchdogTimer.callOnce(6000);
+ 	_requestId = api().request(MTPauth_ExportLoginToken(
+ 		MTP_int(ApiId),
+ 		MTP_string(ApiHash),
+@@ -456,6 +476,7 @@ void QrWidget::refreshCode() {
+ }
+ 
+ void QrWidget::handleTokenResult(const MTPauth_LoginToken &result) {
++	_watchdogTimer.cancel();
+ 	result.match([&](const MTPDauth_loginToken &data) {
+ 		_requestId = 0;
+ 		showToken(data.vtoken().v);
+@@ -474,19 +495,25 @@ void QrWidget::handleTokenResult(const MTPauth_LoginToken &result) {
+ }
+ 
+ void QrWidget::showTokenError(const MTP::Error &error) {
++	_watchdogTimer.cancel();
+ 	_requestId = 0;
+ 	if (error.type() == u"SESSION_PASSWORD_NEEDED"_q) {
+ 		sendCheckPasswordRequest();
  	} else if (base::take(_forceRefresh)) {
  		refreshCode();
  	} else {
 +		getData()->qrErrorUpdated.fire_copy(error.type());
  		showError(rpl::single(error.type()));
++		_refreshTimer.callOnce(4000);
  	}
  }
  
@@ -11054,7 +11334,31 @@ index f5b68e7..c7fde3b 100644
  }
  
  void QrWidget::importTo(MTP::DcId dcId, const QByteArray &token) {
-@@ -572,10 +579,17 @@ QImage TelegramLogoImage() {
+@@ -540,6 +567,9 @@ void QrWidget::activate() {
+ 
+ 	if (base::take(_stopped)) {
+ 		_qrActive.fire(true);
++		if (account().mtp().dcstate() != MTP::ConnectedState) {
++			account().mtp().restart();
++		}
+ 		refreshCode();
+ 	}
+ 	if (_skip) {
+@@ -554,11 +584,13 @@ void QrWidget::finished() {
+ 	_qrActive.fire(false);
+ 	hideError();
+ 	_refreshTimer.cancel();
++	_watchdogTimer.cancel();
+ 	apiClear();
+ 	cancelled();
+ }
+ 
+ void QrWidget::cancelled() {
++	_watchdogTimer.cancel();
+ 	api().request(base::take(_requestId)).cancel();
+ }
+ 
+@@ -572,10 +604,17 @@ QImage TelegramLogoImage() {
  	{
  		auto p = QPainter(&result);
  		auto hq = PainterHighQualityEnabler(p);
@@ -11077,47 +11381,50 @@ index f5b68e7..c7fde3b 100644
  	return result;
  }
 diff --git a/Telegram/SourceFiles/intro/intro_qr.h b/Telegram/SourceFiles/intro/intro_qr.h
-index 8970cf9..16eebce 100644
+index 8970cf9..eaccf78 100644
 --- a/Telegram/SourceFiles/intro/intro_qr.h
 +++ b/Telegram/SourceFiles/intro/intro_qr.h
-@@ -38,6 +38,12 @@ public:
+@@ -33,11 +33,15 @@ public:
+ 	void finished() override;
+ 	void cancelled() override;
+ 	void submit() override;
++	void retryNow();
+ 	rpl::producer<QString> nextButtonText() const override;
+ 
  	bool hasBack() const override {
  		return true;
  	}
-+	[[nodiscard]] bool usesSparkWebviewLogin() const override {
-+		return true;
-+	}
-+	[[nodiscard]] bool isSparkQrStep() const override {
-+		return true;
++	[[nodiscard]] QString sparkWebviewStage() const override {
++		return u"qr"_q;
 +	}
  
  private:
  	int errorTop() const override;
+@@ -59,6 +63,7 @@ private:
+ 	Ui::LinkButton *_skip = nullptr;
+ 	Ui::LinkButton *_passkey = nullptr;
+ 	base::Timer _refreshTimer;
++	base::Timer _watchdogTimer;
+ 	mtpRequestId _requestId = 0;
+ 	bool _forceRefresh = false;
+ 	bool _stopped = false;
 diff --git a/Telegram/SourceFiles/intro/intro_start.cpp b/Telegram/SourceFiles/intro/intro_start.cpp
-index d1b835a..d697210 100644
+index d1b835a..0d62e2c 100644
 --- a/Telegram/SourceFiles/intro/intro_start.cpp
 +++ b/Telegram/SourceFiles/intro/intro_start.cpp
-@@ -7,6 +7,10 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
+@@ -7,6 +7,9 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
  */
  #include "intro/intro_start.h"
  
 +#include "spark/spark_i18n.h"
-+#include "spark/ui/spark_settings_box.h"
 +#include "styles/style_intro.h"
 +
  #include "lang/lang_keys.h"
  #include "intro/intro_qr.h"
  #include "intro/intro_phone.h"
-@@ -22,13 +26,41 @@ StartWidget::StartWidget(
- 	QWidget *parent,
- 	not_null<Main::Account*> account,
+@@ -24,8 +27,11 @@ StartWidget::StartWidget(
  	not_null<Data*> data)
--: Step(parent, account, data, true) {
-+: Step(parent, account, data, true)
-+, _sparkSettings(
-+	this,
-+	Spark::Tr("Spark Settings", "Настройки Spark", "Spark-Einstellungen"),
-+	st::introLink) {
+ : Step(parent, account, data, true) {
  	setMouseTracking(true);
 -	setTitleText(rpl::single(u"Telegram Desktop"_q));
 -	setDescriptionText(tr::lng_intro_about());
@@ -11126,61 +11433,25 @@ index d1b835a..d697210 100644
 +		"Your desktop messenger.\nPrivate local tools, your interface.",
 +		"Ваш мессенджер для компьютера.\nПриватные локальные инструменты, ваш интерфейс.",
 +		"Ihr Desktop-Messenger.\nPrivate lokale Werkzeuge, Ihre Oberfläche."));
-+	_sparkSettings->setObjectName(u"sparkSettingsEntry"_q);
-+	_sparkSettings->setClickedCallback([=] {
-+		Spark::Ui::ShowSparkSettingsPreLogin(this);
-+	});
-+	Spark::TrValue(
-+		"Spark Settings",
-+		"Настройки Spark",
-+		"Spark-Einstellungen"
-+	) | rpl::on_next([=](const QString &text) {
-+		_sparkSettings->setText(text);
-+		_sparkSettings->move(
-+			(width() - _sparkSettings->width()) / 2,
-+			contentTop() + st::introNextTop + st::introNextButton.height + (st::introLinkTop * 2));
-+	}, _sparkSettings->lifetime());
  	show();
  }
  
-+void StartWidget::resizeEvent(QResizeEvent *event) {
-+	Step::resizeEvent(event);
-+	_sparkSettings->move(
-+		(width() - _sparkSettings->width()) / 2,
-+		contentTop() + st::introNextTop + st::introNextButton.height + (st::introLinkTop * 2));
-+}
-+
- void StartWidget::submit() {
- 	account().destroyStaleAuthorizationKeys();
- 	goNext<QrWidget>();
-@@ -44,6 +76,7 @@ rpl::producer<> StartWidget::nextButtonFocusRequests() const {
- 
- void StartWidget::activate() {
- 	Step::activate();
-+	_sparkSettings->show();
- 	setInnerFocus();
- }
- 
 diff --git a/Telegram/SourceFiles/intro/intro_start.h b/Telegram/SourceFiles/intro/intro_start.h
-index 7a3fa1e..729c628 100644
+index 7a3fa1e..ca0c024 100644
 --- a/Telegram/SourceFiles/intro/intro_start.h
 +++ b/Telegram/SourceFiles/intro/intro_start.h
-@@ -30,8 +30,13 @@ public:
+@@ -30,6 +30,9 @@ public:
  	rpl::producer<> nextButtonFocusRequests() const override;
  	void activate() override;
  	void setInnerFocus() override;
-+	[[nodiscard]] bool usesSparkWebviewLogin() const override {
-+		return true;
++	[[nodiscard]] QString sparkWebviewStage() const override {
++		return u"start"_q;
 +	}
  
  private:
-+	void resizeEvent(QResizeEvent *event) override;
-+	object_ptr<Ui::LinkButton> _sparkSettings = { nullptr };
  	rpl::event_stream<> _nextButtonFocusRequests;
- 
- };
 diff --git a/Telegram/SourceFiles/intro/intro_step.cpp b/Telegram/SourceFiles/intro/intro_step.cpp
-index 7738e3f..d886ef3 100644
+index 7738e3f..09d7c8c 100644
 --- a/Telegram/SourceFiles/intro/intro_step.cpp
 +++ b/Telegram/SourceFiles/intro/intro_step.cpp
 @@ -31,6 +31,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
@@ -11202,7 +11473,16 @@ index 7738e3f..d886ef3 100644
  	hide();
  	style::PaletteChanged(
  	) | rpl::on_next([=] {
-@@ -433,49 +438,46 @@ void Step::prepareCoverMask() {
+@@ -208,6 +213,8 @@ void Step::finish(const MTPUser &user, QImage &&photo) {
+ 		}
+ 	}
+ 
++	getData()->webviewAuthDone.fire({});
++
+ 	api().request(MTPmessages_GetDialogFilters(
+ 	)).done([=](const MTPmessages_DialogFilters &result) {
+ 		const auto &d = result.data();
+@@ -433,49 +440,46 @@ void Step::prepareCoverMask() {
  }
  
  void Step::paintCover(QPainter &p, int top) {
@@ -11290,28 +11570,51 @@ index 7738e3f..d886ef3 100644
  }
  
  int Step::contentLeft() const {
+@@ -507,6 +511,10 @@ void Step::showError(rpl::producer<QString> text) {
+ }
+ 
+ void Step::refreshError(const QString &text) {
++	const auto stage = sparkWebviewStage();
++	if (!stage.isEmpty()) {
++		getData()->webviewStepError.fire({ stage, text });
++	}
+ 	if (text.isEmpty()) {
+ 		if (_error) _error->hide(anim::type::normal);
+ 	} else {
 diff --git a/Telegram/SourceFiles/intro/intro_step.h b/Telegram/SourceFiles/intro/intro_step.h
-index 2f5cc21..19a2838 100644
+index 2f5cc21..aa0d964 100644
 --- a/Telegram/SourceFiles/intro/intro_step.h
 +++ b/Telegram/SourceFiles/intro/intro_step.h
-@@ -87,6 +87,12 @@ public:
+@@ -13,6 +13,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
+ #include "ui/rp_widget.h"
+ #include "ui/effects/animations.h"
+ 
++class QJsonObject;
++
+ namespace style {
+ struct RoundButton;
+ } // namespace style;
+@@ -87,6 +89,15 @@ public:
  
  	[[nodiscard]] bool hasCover() const;
  	[[nodiscard]] virtual bool hasBack() const;
-+	[[nodiscard]] virtual bool usesSparkWebviewLogin() const {
-+		return false;
++	[[nodiscard]] virtual QString sparkWebviewStage() const {
++		return QString();
 +	}
-+	[[nodiscard]] virtual bool isSparkQrStep() const {
-+		return false;
++	[[nodiscard]] virtual bool usesSparkWebviewLogin() const {
++		return !sparkWebviewStage().isEmpty();
++	}
++	virtual void submitFromWebview(const QJsonObject &payload) {
++		submit();
 +	}
  	virtual void activate();
  	virtual void cancelled();
  	virtual void finished();
 diff --git a/Telegram/SourceFiles/intro/intro_widget.cpp b/Telegram/SourceFiles/intro/intro_widget.cpp
-index f19fce5..eaad70a 100644
+index f19fce5..c8bc81e 100644
 --- a/Telegram/SourceFiles/intro/intro_widget.cpp
 +++ b/Telegram/SourceFiles/intro/intro_widget.cpp
-@@ -46,13 +46,236 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
+@@ -46,7 +46,25 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
  #include "api/api_text_entities.h"
  #include "styles/style_layers.h"
  #include "styles/style_intro.h"
@@ -11337,239 +11640,28 @@ index f19fce5..eaad70a 100644
  
  namespace Intro {
  namespace {
+@@ -149,6 +167,7 @@ Widget::Widget(
+ 	_back->entity()->setClickedCallback([=] { backRequested(); });
+ 	_back->entity()->setAccessibleName(tr::lng_go_back(tr::now));
+ 	_back->hide(anim::type::instant);
++	_settings->hide(anim::type::instant);
  
- using namespace ::Intro::details;
- 
-+[[nodiscard]] QRect ComputeSparkLoginCardRect(
-+		const QRect &bounds,
-+		int contentTop,
-+		bool isQr) {
-+	const int w = bounds.width();
-+	const int h = bounds.height();
-+	const int cardW = std::clamp(
-+		style::ConvertScale(isQr ? 448 : 436),
-+		std::min(300, std::max(1, w - 24)),
-+		std::max(300, w - 40));
-+	const int topY = std::max(
-+		style::ConvertScale(20),
-+		contentTop - style::ConvertScale(isQr ? 18 : 26));
-+	const int desiredH = style::ConvertScale(isQr ? 548 : 498);
-+	const int cardH = std::min(desiredH, std::max(280, h - topY - style::ConvertScale(20)));
-+	return QRect((w - cardW) / 2, topY, cardW, cardH);
-+}
-+
-+void PaintSparkLoginMotionBackdrop(
-+		QPainter &p,
-+		const QRect &bounds,
-+		const QRect &cardRect,
-+		double t,
-+		const QPointF &smoothPointer,
-+		bool isStartCover) {
-+	if (bounds.isEmpty()) {
-+		return;
-+	}
-+	p.save();
-+	PainterHighQualityEnabler hq(p);
-+
-+	const double w = double(bounds.width());
-+	const double h = double(bounds.height());
-+	const double px = smoothPointer.x();
-+	const double py = smoothPointer.y();
-+
-+	QLinearGradient baseGrad(0.0, 0.0, w, h);
-+	baseGrad.setColorAt(0.0, QColor(7, 8, 15));
-+	baseGrad.setColorAt(0.5, QColor(11, 13, 24));
-+	baseGrad.setColorAt(1.0, QColor(6, 7, 13));
-+	p.fillRect(bounds, baseGrad);
-+
-+	struct AuroraLobe {
-+		double cxBase, cyBase, rx, ry, freqX, freqY, phase, radiusFrac, parallax;
-+		QColor core, mid;
-+	};
-+	static const std::array<AuroraLobe, 4> kLobes = { {
-+		{ 0.24, 0.28, 0.14, 0.11, 0.37, 0.29, 0.0, 0.56, 26.0, QColor(88, 101, 242, 118), QColor(88, 101, 242, 34) },
-+		{ 0.78, 0.26, 0.13, 0.14, 0.31, 0.41, 1.8, 0.52, -22.0, QColor(139, 92, 246, 112), QColor(168, 85, 247, 30) },
-+		{ 0.72, 0.78, 0.15, 0.10, 0.27, 0.35, 3.4, 0.50, 18.0, QColor(34, 211, 238, 84), QColor(56, 189, 248, 22) },
-+		{ 0.26, 0.76, 0.12, 0.12, 0.43, 0.23, 4.9, 0.48, -16.0, QColor(192, 38, 211, 72), QColor(124, 58, 237, 20) },
-+	} };
-+
-+	const double minDim = std::min(w, h);
-+	p.setPen(Qt::NoPen);
-+	for (const auto &lobe : kLobes) {
-+		const double cx = (lobe.cxBase + std::sin(t * lobe.freqX + lobe.phase) * lobe.rx) * w + px * lobe.parallax;
-+		const double cy = (lobe.cyBase + std::cos(t * lobe.freqY + lobe.phase * 1.3) * lobe.ry) * h + py * lobe.parallax;
-+		const double rad = minDim * lobe.radiusFrac * (0.94 + 0.06 * std::sin(t * 0.6 + lobe.phase));
-+		QRadialGradient rg(QPointF(cx, cy), rad);
-+		rg.setColorAt(0.0, lobe.core);
-+		rg.setColorAt(0.45, lobe.mid);
-+		rg.setColorAt(1.0, QColor(lobe.core.red(), lobe.core.green(), lobe.core.blue(), 0));
-+		p.setBrush(rg);
-+		p.drawEllipse(QPointF(cx, cy), rad, rad);
-+	}
-+
-+	for (int wave = 0; wave < 3; ++wave) {
-+		QPainterPath path;
-+		const double baseY = h * (0.34 + wave * 0.18);
-+		const double amp = 24.0 + wave * 12.0;
-+		const double freq = 0.0042 + wave * 0.0011;
-+		const double speed = 0.85 + wave * 0.28;
-+		const int steps = 28;
-+		for (int i = 0; i <= steps; ++i) {
-+			const double x = (w * i) / double(steps);
-+			const double y = baseY
-+				+ std::sin(x * freq + t * speed + wave * 1.7) * amp
-+				+ std::cos(x * freq * 0.55 - t * speed * 0.65) * (amp * 0.45)
-+				+ py * (8.0 + wave * 4.0);
-+			if (i == 0) path.moveTo(x, y);
-+			else path.lineTo(x, y);
-+		}
-+		QLinearGradient waveGrad(0.0, baseY, w, baseY);
-+		const QColor c0 = (wave == 1) ? QColor(34, 211, 238, 0) : QColor(139, 92, 246, 0);
-+		const QColor c1 = (wave == 1) ? QColor(34, 211, 238, 42) : QColor(129, 140, 248, 46);
-+		waveGrad.setColorAt(0.0, c0);
-+		waveGrad.setColorAt(0.32, c1);
-+		waveGrad.setColorAt(0.68, QColor(168, 85, 247, 36));
-+		waveGrad.setColorAt(1.0, c0);
-+		p.setBrush(Qt::NoBrush);
-+		p.setPen(QPen(QBrush(waveGrad), 1.6 + wave * 0.5));
-+		p.drawPath(path);
-+	}
-+
-+	const int spacing = style::ConvertScale(34);
-+	const QPointF center(w * 0.5 + px * 10.0, h * 0.5 + py * 10.0);
-+	const double maxDist = std::max(1.0, std::hypot(w * 0.5, h * 0.5));
-+	p.setPen(Qt::NoPen);
-+	for (int gy = spacing / 2; gy < bounds.height(); gy += spacing) {
-+		for (int gx = spacing / 2; gx < bounds.width(); gx += spacing) {
-+			const double d = std::hypot(gx - center.x(), gy - center.y()) / maxDist;
-+			const double fade = std::clamp(1.0 - d * 1.15, 0.0, 1.0);
-+			if (fade <= 0.05) continue;
-+			p.setBrush(QColor(186, 198, 255, int(std::lround(fade * 26.0))));
-+			p.drawEllipse(QPointF(gx, gy), 1.15, 1.15);
-+		}
-+	}
-+
-+	const QPointF cardCenter(cardRect.center().x() + px * 6.0, cardRect.center().y() + py * 6.0);
-+	const double ringBase = std::max(cardRect.width(), cardRect.height()) * 0.58;
-+	p.setBrush(Qt::NoBrush);
-+	for (int rIdx = 0; rIdx < 2; ++rIdx) {
-+		const double r = ringBase + rIdx * style::ConvertScale(46) + std::sin(t * 0.7 + rIdx) * 6.0;
-+		QLinearGradient rg(cardCenter.x() - r, cardCenter.y() - r, cardCenter.x() + r, cardCenter.y() + r);
-+		rg.setColorAt(0.0, QColor(99, 102, 241, rIdx == 0 ? 54 : 26));
-+		rg.setColorAt(0.5, QColor(34, 211, 238, rIdx == 0 ? 34 : 18));
-+		rg.setColorAt(1.0, QColor(168, 85, 247, rIdx == 0 ? 48 : 22));
-+		p.setPen(QPen(QBrush(rg), 1.2));
-+		p.drawEllipse(cardCenter, r, r * (rIdx == 0 ? 0.92 : 0.86));
-+	}
-+
-+	p.setPen(Qt::NoPen);
-+	constexpr int kParticleCount = 26;
-+	for (int i = 0; i < kParticleCount; ++i) {
-+		const double seed = double(i) * 1.61803398875;
-+		const double depth = 0.4 + 0.6 * std::fmod(seed * 2.3, 1.0);
-+		const double xFrac = std::fmod(seed * 0.73 + std::sin(t * 0.14 * depth + seed) * 0.03 + 10.0, 1.0);
-+		const double yFrac = std::fmod(1.0 - std::fmod(seed * 0.41 + t * (0.018 + depth * 0.022), 1.0) + 1.0, 1.0);
-+		const double x = xFrac * w + px * depth * 18.0;
-+		const double y = yFrac * h + py * depth * 18.0;
-+		const double twinkle = 0.35 + 0.65 * (0.5 + 0.5 * std::sin(t * (1.8 + depth * 1.6) + seed * 5.0));
-+		const double sz = (1.3 + depth * 2.4) * twinkle;
-+		const int alpha = int(std::lround(twinkle * (75.0 + depth * 95.0)));
-+
-+		p.setBrush((i % 3 == 0)
-+			? QColor(34, 211, 238, alpha)
-+			: ((i % 3 == 1) ? QColor(167, 139, 250, alpha) : QColor(235, 242, 255, alpha)));
-+
-+		if (i % 4 == 0) {
-+			QPainterPath star;
-+			star.moveTo(x, y - sz * 1.6);
-+			star.lineTo(x + sz * 0.45, y - sz * 0.45);
-+			star.lineTo(x + sz * 1.6, y);
-+			star.lineTo(x + sz * 0.45, y + sz * 0.45);
-+			star.lineTo(x, y + sz * 1.6);
-+			star.lineTo(x - sz * 0.45, y + sz * 0.45);
-+			star.lineTo(x - sz * 1.6, y);
-+			star.lineTo(x - sz * 0.45, y - sz * 0.45);
-+			star.closeSubpath();
-+			p.drawPath(star);
-+		} else {
-+			p.drawEllipse(QPointF(x, y), sz * 0.75, sz * 0.75);
-+		}
-+	}
-+
-+	if (!cardRect.isEmpty()) {
-+		const qreal radius = style::ConvertScale(24);
-+		for (int s = 3; s >= 1; --s) {
-+			const int expand = s * style::ConvertScale(5);
-+			p.setPen(Qt::NoPen);
-+			p.setBrush(QColor(0, 0, 0, 26 * (4 - s)));
-+			p.drawRoundedRect(
-+				cardRect.adjusted(-expand, -expand + 4, expand, expand + 6),
-+				radius + expand * 0.5,
-+				radius + expand * 0.5);
-+		}
-+
-+		QLinearGradient cardBg(cardRect.topLeft(), cardRect.bottomRight());
-+		cardBg.setColorAt(0.0, QColor(18, 21, 34, 218));
-+		cardBg.setColorAt(0.55, QColor(14, 16, 26, 224));
-+		cardBg.setColorAt(1.0, QColor(11, 13, 22, 232));
-+		p.setPen(Qt::NoPen);
-+		p.setBrush(cardBg);
-+		p.drawRoundedRect(cardRect, radius, radius);
-+
-+		QRadialGradient topAura(
-+			QPointF(cardRect.center().x(), cardRect.top() + style::ConvertScale(isStartCover ? 74 : 24)),
-+			cardRect.width() * 0.62);
-+		topAura.setColorAt(0.0, QColor(112, 102, 245, 58));
-+		topAura.setColorAt(0.55, QColor(56, 189, 248, 16));
-+		topAura.setColorAt(1.0, QColor(0, 0, 0, 0));
-+		QPainterPath cardClip;
-+		cardClip.addRoundedRect(QRectF(cardRect), radius, radius);
-+		p.save();
-+		p.setClipPath(cardClip);
-+		p.fillRect(cardRect, topAura);
-+		p.restore();
-+
-+		const double sweep = 0.5 + 0.5 * std::sin(t * 0.9);
-+		QLinearGradient rim(
-+			QPointF(cardRect.left() + cardRect.width() * (sweep - 0.5), cardRect.top()),
-+			QPointF(cardRect.right() - cardRect.width() * (0.5 - sweep), cardRect.bottom()));
-+		rim.setColorAt(0.0, QColor(139, 92, 246, 130));
-+		rim.setColorAt(0.35, QColor(255, 255, 255, 62));
-+		rim.setColorAt(0.7, QColor(34, 211, 238, 74));
-+		rim.setColorAt(1.0, QColor(255, 255, 255, 20));
-+		p.setBrush(Qt::NoBrush);
-+		p.setPen(QPen(QBrush(rim), 1.25));
-+		p.drawRoundedRect(QRectF(cardRect).adjusted(0.6, 0.6, -0.6, -0.6), radius, radius);
-+	}
-+
-+	p.restore();
-+}
-+
- [[nodiscard]] QString ComputeNewAccountCountry() {
- 	if (const auto parent
- 		= Core::App().domain().maybeLastOrSomeAuthedAccount()) {
-@@ -164,6 +387,78 @@ Widget::Widget(
+ 	if (_changeLanguage) {
+ 		_changeLanguage->finishAnimating();
+@@ -164,6 +183,84 @@ Widget::Widget(
  	getStep()->showFast();
  	setInnerFocus();
  
-+	_loginMotionTimer.setInterval(33);
-+	QObject::connect(&_loginMotionTimer, &QTimer::timeout, this, [this] {
-+		if (!isVisible() || anim::Disabled() || window()->isMinimized() || shouldShowLoginWebview()) {
-+			return;
-+		}
-+		const auto now = crl::now();
-+		const double dt = (_lastMotionTickMs > 0)
-+			? std::clamp(double(now - _lastMotionTickMs) / 1000.0, 0.008, 0.08)
-+			: 0.033;
-+		_lastMotionTickMs = now;
-+		_loginMotionTime += dt;
-+		_loginSmoothPointer += (_loginPointerNorm - _loginSmoothPointer) * 0.08;
-+		update();
-+	});
-+	if (!anim::Disabled()) {
-+		_lastMotionTickMs = crl::now();
-+		_loginMotionTimer.start();
-+	}
++	_data.updated.events(
++	) | rpl::on_next([=] {
++		pushLoginWebviewState();
++	}, lifetime());
++
++	Countries::Instance().updated(
++	) | rpl::on_next([=] {
++		_loginWebviewCountriesSent = false;
++		pushLoginWebviewCountries();
++	}, lifetime());
 +
 +	_data.qrLinkUpdated.events(
 +	) | rpl::on_next([=](const QByteArray &link) {
@@ -11592,6 +11684,20 @@ index f19fce5..eaad70a 100644
 +	_data.qrErrorUpdated.events(
 +	) | rpl::on_next([=](const QString &error) {
 +		_pendingQrError = error;
++		pushLoginWebviewError(u"qr"_q, error);
++	}, lifetime());
++
++	_data.webviewStepError.events(
++	) | rpl::on_next([=](const details::Data::WebviewError &error) {
++		if (error.stage == u"qr"_q) {
++			_pendingQrError = error.message;
++		}
++		pushLoginWebviewError(error.stage, error.message);
++	}, lifetime());
++
++	_data.webviewAuthDone.events(
++	) | rpl::on_next([=] {
++		_loginWebviewAuthDone = true;
 +		pushLoginWebviewState();
 +	}, lifetime());
 +
@@ -11627,18 +11733,16 @@ index f19fce5..eaad70a 100644
  	cSetPasswordRecovered(false);
  
  	if (!Core::UpdaterDisabled()) {
-@@ -181,7 +476,9 @@ Widget::Widget(
+@@ -181,7 +278,7 @@ Widget::Widget(
  }
  
  rpl::producer<> Widget::showSettingsRequested() const {
 -	return _settings->entity()->clicks() | rpl::to_empty;
-+	return rpl::merge(
-+		_settings->entity()->clicks() | rpl::to_empty,
-+		_webviewSettingsRequests.events());
++	return rpl::never<>();
  }
  
  not_null<Media::Player::FloatDelegate*> Widget::floatPlayerDelegate() {
-@@ -230,6 +527,7 @@ bool Widget::floatPlayerHandleWheelEvent(QEvent *e) {
+@@ -230,6 +327,7 @@ bool Widget::floatPlayerHandleWheelEvent(QEvent *e) {
  void Widget::refreshLang() {
  	_changeLanguage.destroy();
  	createLanguageLink();
@@ -11646,16 +11750,94 @@ index f19fce5..eaad70a 100644
  	InvokeQueued(this, [this] { updateControlsGeometry(); });
  }
  
-@@ -427,6 +725,8 @@ void Widget::historyMove(StackAction action, Animate animate) {
- 	if (_terms) _terms->show(anim::type::normal);
- 	getStep()->showAnimated(animate);
+@@ -393,16 +491,23 @@ void Widget::historyMove(StackAction action, Animate animate) {
+ 	}
+ 	setupStep();
+ 
+-	getStep()->prepareShowAnimated(wasStep);
+-	if (wasStep->hasCover() != getStep()->hasCover()) {
+-		_nextTopFrom = wasStep->contentTop() + st::introNextTop;
+-		_controlsTopFrom = wasStep->hasCover() ? st::introCoverHeight : 0;
+-		_coverShownAnimation.start(
+-			[this] { updateControlsGeometry(); },
+-			0.,
+-			1.,
+-			st::introCoverDuration,
+-			wasStep->hasCover() ? anim::linear : anim::easeOutCirc);
++	const bool webviewDriven = _loginWebview
++		&& _loginWebview->valid()
++		&& getStep()->usesSparkWebviewLogin()
++		&& !_data.controller->isLayerShown();
++
++	if (!webviewDriven) {
++		getStep()->prepareShowAnimated(wasStep);
++		if (wasStep->hasCover() != getStep()->hasCover()) {
++			_nextTopFrom = wasStep->contentTop() + st::introNextTop;
++			_controlsTopFrom = wasStep->hasCover() ? st::introCoverHeight : 0;
++			_coverShownAnimation.start(
++				[this] { updateControlsGeometry(); },
++				0.,
++				1.,
++				st::introCoverDuration,
++				wasStep->hasCover() ? anim::linear : anim::easeOutCirc);
++		}
+ 	}
+ 
+ 	_stepLifetime.destroy();
+@@ -412,21 +517,40 @@ void Widget::historyMove(StackAction action, Animate animate) {
+ 	if (action == StackAction::Back || action == StackAction::Replace) {
+ 		delete base::take(wasStep);
+ 	}
+-	_back->toggle(getStep()->hasBack(), anim::type::normal);
++	_settings->hide(anim::type::instant);
++	if (webviewDriven) {
++		_back->hide(anim::type::instant);
++		_next->hide(anim::type::instant);
++		if (_testModeLabel) {
++			_testModeLabel->hide(anim::type::instant);
++		}
++		if (_update) {
++			_update->hide(anim::type::instant);
++		}
++		if (_changeLanguage) {
++			_changeLanguage->hide(anim::type::instant);
++		}
++		setupNextButton();
++		_next->hide(anim::type::instant);
++		getStep()->showFast();
++	} else {
++		_back->toggle(getStep()->hasBack(), anim::type::normal);
+ 
+-	auto stepHasCover = getStep()->hasCover();
+-	_settings->toggle(!stepHasCover, anim::type::normal);
+-	if (_testModeLabel) {
+-		_testModeLabel->toggle(!stepHasCover, anim::type::normal);
+-	}
+-	if (_update) {
+-		_update->toggle(!stepHasCover, anim::type::normal);
++		auto stepHasCover = getStep()->hasCover();
++		if (_testModeLabel) {
++			_testModeLabel->toggle(!stepHasCover, anim::type::normal);
++		}
++		if (_update) {
++			_update->toggle(!stepHasCover, anim::type::normal);
++		}
++		setupNextButton();
++		if (_resetAccount) _resetAccount->show(anim::type::normal);
++		if (_terms) _terms->show(anim::type::normal);
++		getStep()->showAnimated(animate);
+ 	}
+-	setupNextButton();
+-	if (_resetAccount) _resetAccount->show(anim::type::normal);
+-	if (_terms) _terms->show(anim::type::normal);
+-	getStep()->showAnimated(animate);
  	fixOrder();
 +	updateLoginWebviewVisibility();
 +	pushLoginWebviewState();
  }
  
  void Widget::hideAndDestroy(object_ptr<Ui::FadeWrap<Ui::RpWidget>> widget) {
-@@ -448,6 +748,9 @@ void Widget::fixOrder() {
+@@ -448,6 +572,9 @@ void Widget::fixOrder() {
  	_back->raise();
  	floatPlayerRaiseAll();
  	_connecting->raise();
@@ -11665,7 +11847,31 @@ index f19fce5..eaad70a 100644
  }
  
  void Widget::moveToStep(Step *step, StackAction action, Animate animate) {
-@@ -768,6 +1071,10 @@ void Widget::hideControls() {
+@@ -704,11 +831,22 @@ void Widget::showTerms(Fn<void()> callback) {
+ void Widget::showControls() {
+ 	getStep()->show();
+ 	setupNextButton();
++	_settings->hide(anim::type::instant);
++	if (shouldShowLoginWebview()) {
++		_next->hide(anim::type::instant);
++		_nextShownAnimation.stop();
++		_connecting->setForceHidden(false);
++		if (_testModeLabel) _testModeLabel->hide(anim::type::instant);
++		if (_update) _update->hide(anim::type::instant);
++		if (_changeLanguage) _changeLanguage->hide(anim::type::instant);
++		if (_terms) _terms->hide(anim::type::instant);
++		_back->hide(anim::type::instant);
++		return;
++	}
+ 	_next->toggle(_nextShown, anim::type::instant);
+ 	_nextShownAnimation.stop();
+ 	_connecting->setForceHidden(false);
+ 	auto hasCover = getStep()->hasCover();
+-	_settings->toggle(!hasCover, anim::type::instant);
+ 	if (_testModeLabel) {
+ 		_testModeLabel->toggle(!hasCover, anim::type::instant);
+ 	}
+@@ -768,6 +906,10 @@ void Widget::hideControls() {
  
  void Widget::showAnimated(QPixmap oldContentCache, bool back) {
  	_showAnimation = nullptr;
@@ -11676,7 +11882,7 @@ index f19fce5..eaad70a 100644
  
  	showControls();
  	floatPlayerHideAll();
-@@ -792,6 +1099,8 @@ void Widget::showFinished() {
+@@ -792,11 +934,12 @@ void Widget::showFinished() {
  
  	showControls();
  	getStep()->activate();
@@ -11685,45 +11891,25 @@ index f19fce5..eaad70a 100644
  }
  
  void Widget::paintEvent(QPaintEvent *e) {
-@@ -806,7 +1115,55 @@ void Widget::paintEvent(QPaintEvent *e) {
+ 	const auto trivial = (rect() == e->rect());
+-	setMouseTracking(true);
+ 
+ 	QPainter p(this);
+ 	if (!trivial) {
+@@ -806,7 +949,30 @@ void Widget::paintEvent(QPaintEvent *e) {
  		_showAnimation->paintContents(p);
  		return;
  	}
 -	p.fillRect(e->rect(), st::windowBg);
-+	const bool isCover = !_stepHistory.empty() && getStep()->hasCover();
-+	const int contentTop = !_stepHistory.empty()
-+		? getStep()->contentTop()
-+		: std::max(st::introStepTopMin, (height() - st::introHeight) / 2);
-+	const QRect cardRect = ComputeSparkLoginCardRect(
-+		rect(),
-+		contentTop,
-+		!isCover);
-+	PaintSparkLoginMotionBackdrop(
-+		p,
-+		rect(),
-+		cardRect,
-+		_loginMotionTime,
-+		_loginSmoothPointer,
-+		isCover);
++	p.fillRect(rect(), QColor(3, 5, 10));
 +}
 +
 +void Widget::mouseMoveEvent(QMouseEvent *e) {
-+	if (width() > 0 && height() > 0) {
-+		const double nx = (e->position().x() / double(width())) * 2.0 - 1.0;
-+		const double ny = (e->position().y() / double(height())) * 2.0 - 1.0;
-+		_loginPointerNorm = QPointF(
-+			std::clamp(nx, -1.0, 1.0),
-+			std::clamp(ny, -1.0, 1.0));
-+	}
 +	RpWidget::mouseMoveEvent(e);
 +}
 +
 +void Widget::showEvent(QShowEvent *e) {
 +	RpWidget::showEvent(e);
-+	if (!anim::Disabled() && !_loginMotionTimer.isActive()) {
-+		_lastMotionTickMs = crl::now();
-+		_loginMotionTimer.start();
-+	}
 +	if (!_loginWebview) {
 +		InvokeQueued(this, [=] {
 +			if (!_loginWebview && isVisible() && window() && window()->isVisible()) {
@@ -11742,7 +11928,7 @@ index f19fce5..eaad70a 100644
  }
  
  void Widget::resizeEvent(QResizeEvent *e) {
-@@ -818,6 +1175,7 @@ void Widget::resizeEvent(QResizeEvent *e) {
+@@ -818,6 +984,7 @@ void Widget::resizeEvent(QResizeEvent *e) {
  	}
  
  	updateControlsGeometry();
@@ -11750,7 +11936,7 @@ index f19fce5..eaad70a 100644
  	floatPlayerAreaUpdated();
  }
  
-@@ -904,7 +1262,179 @@ void Widget::backRequested() {
+@@ -904,7 +1071,369 @@ void Widget::backRequested() {
  	}
  }
  
@@ -11848,6 +12034,12 @@ index f19fce5..eaad70a 100644
 +	const bool show = shouldShowLoginWebview();
 +	auto *w = _loginWebview->widget();
 +	if (show) {
++		_settings->hide(anim::type::instant);
++		_back->hide(anim::type::instant);
++		_next->hide(anim::type::instant);
++		if (_changeLanguage) {
++			_changeLanguage->hide(anim::type::instant);
++		}
 +		w->setGeometry(rect());
 +		_loginWebview->setVisible(true);
 +		w->show();
@@ -11870,21 +12062,121 @@ index f19fce5..eaad70a 100644
 +	}
 +}
 +
++void Widget::pushLoginWebviewCountries() {
++	if (!_loginWebview || !_loginWebview->valid() || !_loginWebviewReady) {
++		return;
++	}
++	QJsonArray arr;
++	for (const auto &info : Countries::Instance().list()) {
++		if (info.isHidden || info.iso2.isEmpty()) {
++			continue;
++		}
++		for (const auto &codeInfo : info.codes) {
++			if (codeInfo.callingCode.isEmpty()) {
++				continue;
++			}
++			QString placeholder = u"--- --- -- --"_q;
++			int maxDigits = 12;
++			if (!codeInfo.patterns.empty()) {
++				int bestLen = 0;
++				for (const auto &pat : codeInfo.patterns) {
++					const int cnt = pat.count(QLatin1Char('X'));
++					if (cnt > bestLen) {
++						bestLen = cnt;
++					}
++				}
++				if (bestLen >= 6) {
++					maxDigits = std::clamp(bestLen, 7, 15);
++				}
++				placeholder = codeInfo.patterns.front();
++				placeholder.replace(QLatin1Char('X'), QLatin1Char('-'));
++			}
++			QJsonObject obj;
++			obj.insert(u"iso"_q, info.iso2.toUpper());
++			obj.insert(u"name"_q, info.name);
++			obj.insert(u"code"_q, u"+"_q + codeInfo.callingCode);
++			obj.insert(u"placeholder"_q, placeholder);
++			obj.insert(u"max"_q, maxDigits);
++			arr.append(obj);
++		}
++	}
++	QJsonArray isoArr;
++	isoArr.append(_data.country.toUpper());
++	_loginWebview->eval(
++		"window.sparkSetCountries && window.sparkSetCountries("
++		+ QJsonDocument(arr).toJson(QJsonDocument::Compact)
++		+ ","
++		+ QJsonDocument(isoArr).toJson(QJsonDocument::Compact)
++		+ "[0]);");
++	_loginWebviewCountriesSent = true;
++}
++
++void Widget::pushLoginWebviewError(const QString &stage, const QString &message) {
++	if (!_loginWebview || !_loginWebview->valid() || !_loginWebviewReady) {
++		return;
++	}
++	QJsonArray args;
++	args.append(stage);
++	args.append(message);
++	_loginWebview->eval(
++		"window.sparkShowError && window.sparkShowError.apply(null,"
++		+ QJsonDocument(args).toJson(QJsonDocument::Compact)
++		+ ");");
++}
++
 +void Widget::pushLoginWebviewState() {
 +	if (!_loginWebview || !_loginWebview->valid() || !_loginWebviewReady) {
 +		return;
 +	}
-+	QJsonObject loc;
-+	loc.insert(u"phone"_q, tr::lng_intro_qr_phone(tr::now));
-+	loc.insert(u"settings"_q, tr::lng_menu_settings(tr::now));
++	if (!_loginWebviewCountriesSent) {
++		pushLoginWebviewCountries();
++	}
++
++	const QString stage = _loginWebviewAuthDone
++		? u"done"_q
++		: (!_stepHistory.empty() ? getStep()->sparkWebviewStage() : QString());
++	const bool hasPrevAccount =
++		(_data.accountBeforeIntro && _data.accountBeforeIntro->sessionExists())
++		|| (Core::App().domain().maybeLastOrSomeAuthedAccount() != nullptr);
++	const bool canBack = (stage == u"phone"_q)
++		|| (stage == u"code"_q)
++		|| (stage == u"password"_q)
++		|| (stage == u"qr"_q && hasPrevAccount);
++
++	const auto currentLangId = Lang::LanguageIdOrDefault(Lang::Id());
++	const QString webLang = currentLangId.startsWith(u"ru"_q, Qt::CaseInsensitive)
++		? u"ru"_q
++		: u"en"_q;
++
++	QString codeSubtitleOverride;
++	const auto emailPattern = !_data.emailPatternSetup.isEmpty()
++		? _data.emailPatternSetup
++		: _data.emailPatternLogin;
++	if (!emailPattern.isEmpty()) {
++		codeSubtitleOverride = tr::lng_intro_email_confirm_subtitle(
++			tr::now,
++			lt_email,
++			emailPattern);
++	}
++
++	QJsonObject state;
++	state.insert(u"stage"_q, stage);
++	state.insert(u"lang"_q, webLang);
++	state.insert(u"countryIso"_q, _data.country.toUpper());
++	state.insert(u"canBack"_q, canBack);
++	if (!_data.phone.isEmpty()) {
++		state.insert(u"phoneDisplay"_q, Ui::FormatPhone(_data.phone));
++	}
++	state.insert(u"codeLength"_q, _data.codeLength);
++	state.insert(u"codeByTelegram"_q, _data.codeByTelegram);
++	state.insert(u"codeSubtitleOverride"_q, codeSubtitleOverride);
++	state.insert(u"passwordHint"_q, _data.pwdState.hint);
++
 +	_loginWebview->eval(
-+		"window.sparkSetLocale && window.sparkSetLocale("
-+		+ QJsonDocument(loc).toJson(QJsonDocument::Compact)
++		"window.sparkSyncState && window.sparkSyncState("
++		+ QJsonDocument(state).toJson(QJsonDocument::Compact)
 +		+ ");");
 +
-+	if (!_stepHistory.empty() && getStep()->isSparkQrStep()) {
-+		_loginWebview->eval("window.sparkSetStage && window.sparkSetStage('qr');");
-+	}
 +	if (_pendingQrSize > 0 && !_pendingQrBits.isEmpty()) {
 +		_loginWebview->eval(
 +			"window.sparkSetQr && window.sparkSetQr("
@@ -11893,35 +12185,119 @@ index f19fce5..eaad70a 100644
 +			+ _pendingQrBits.toLatin1()
 +			+ "');");
 +	}
-+	QJsonArray errArr;
-+	errArr.append(_pendingQrError);
-+	_loginWebview->eval(
-+		"window.sparkSetError && window.sparkSetError("
-+		+ QJsonDocument(errArr).toJson(QJsonDocument::Compact)
-+		+ "[0]);");
++	if (!_pendingQrError.isEmpty() && stage == u"qr"_q) {
++		pushLoginWebviewError(u"qr"_q, _pendingQrError);
++	}
 +}
 +
 +void Widget::handleLoginWebviewMessage(const QJsonDocument &doc) {
 +	if (!doc.isObject()) {
 +		return;
 +	}
-+	const auto type = doc.object().value(u"type"_q).toString();
++	const auto obj = doc.object();
++	const auto type = obj.value(u"type"_q).toString();
 +	if (type == u"ready"_q) {
 +		LOG(("Spark Login WebView: ready."));
 +		_loginWebviewReady = true;
++		_loginWebviewCountriesSent = false;
 +		pushLoginWebviewState();
-+	} else if (type == u"proceed"_q) {
-+		if (!_stepHistory.empty()
-+			&& getStep()->usesSparkWebviewLogin()
-+			&& !getStep()->isSparkQrStep()) {
++		return;
++	}
++	if (_stepHistory.empty()) {
++		return;
++	}
++	const auto kickConnectionIfStalled = [=] {
++		const auto st = _account->mtp().dcstate();
++		if (st < 0 || st == MTP::DisconnectedState) {
++			_account->mtp().restart();
++		}
++	};
++	const auto stage = getStep()->sparkWebviewStage();
++	if (type == u"proceed"_q) {
++		kickConnectionIfStalled();
++		if (stage == u"start"_q) {
 +			getStep()->submit();
 +		}
-+	} else if (type == u"phone"_q) {
-+		if (!_stepHistory.empty() && getStep()->isSparkQrStep()) {
-+			getStep()->submit();
++	} else if (type == u"retryQr"_q) {
++		_account->mtp().restart();
++		if (const auto qrStep = dynamic_cast<QrWidget*>(getStep())) {
++			qrStep->retryNow();
 +		}
-+	} else if (type == u"settings"_q) {
-+		_webviewSettingsRequests.fire({});
++	} else if (type == u"goto"_q) {
++		const auto target = obj.value(u"stage"_q).toString();
++		if (target == u"phone"_q) {
++			if (stage == u"qr"_q) {
++				getStep()->submit();
++			} else if (stage == u"code"_q) {
++				backRequested();
++			} else if (stage != u"phone"_q) {
++				moveToStep(
++					new PhoneWidget(this, _account, getData()),
++					StackAction::Replace,
++					Animate::Forward);
++			}
++		} else if (target == u"qr"_q && stage != u"qr"_q) {
++			if (_stepHistory.size() > 1 && dynamic_cast<QrWidget*>(getStep(1))) {
++				historyMove(StackAction::Back, Animate::Back);
++			} else {
++				moveToStep(
++					new QrWidget(this, _account, getData()),
++					StackAction::Replace,
++					Animate::Back);
++			}
++		}
++	} else if (type == u"back"_q) {
++		if (stage == u"password"_q) {
++			if (_stepHistory.size() > 1 && dynamic_cast<PhoneWidget*>(getStep(1))) {
++				historyMove(StackAction::Back, Animate::Back);
++			} else {
++				moveToStep(
++					new QrWidget(this, _account, getData()),
++					StackAction::Replace,
++					Animate::Back);
++			}
++		} else if (stage == u"phone"_q) {
++			if (_stepHistory.size() > 1 && dynamic_cast<QrWidget*>(getStep(1))) {
++				historyMove(StackAction::Back, Animate::Back);
++			} else {
++				moveToStep(
++					new QrWidget(this, _account, getData()),
++					StackAction::Replace,
++					Animate::Back);
++			}
++		} else if (stage == u"code"_q) {
++			backRequested();
++		} else if (stage == u"qr"_q) {
++			const bool hasPrevAccount =
++				(_data.accountBeforeIntro && _data.accountBeforeIntro->sessionExists())
++				|| (Core::App().domain().maybeLastOrSomeAuthedAccount() != nullptr);
++			if (hasPrevAccount) {
++				backRequested();
++			}
++		}
++	} else if (type == u"submitPhone"_q) {
++		kickConnectionIfStalled();
++		if (stage == u"phone"_q) {
++			getStep()->submitFromWebview(obj);
++		}
++	} else if (type == u"submitCode"_q) {
++		kickConnectionIfStalled();
++		if (stage == u"code"_q) {
++			getStep()->submitFromWebview(obj);
++		}
++	} else if (type == u"submitPassword"_q) {
++		kickConnectionIfStalled();
++		if (stage == u"password"_q) {
++			getStep()->submitFromWebview(obj);
++		}
++	} else if (type == u"setLang"_q) {
++		const auto lang = obj.value(u"lang"_q).toString();
++		const auto targetId = (lang == u"ru"_q)
++			? u"ru"_q
++			: Lang::DefaultLanguageId();
++		if (Lang::LanguageIdOrDefault(Lang::Id()) != targetId) {
++			Lang::CurrentCloudManager().switchToLanguage(targetId);
++		}
 +	}
 +}
 +
@@ -11931,7 +12307,7 @@ index f19fce5..eaad70a 100644
  		delete step;
  	}
 diff --git a/Telegram/SourceFiles/intro/intro_widget.h b/Telegram/SourceFiles/intro/intro_widget.h
-index 76c455c..4d21440 100644
+index 76c455c..63fc4f6 100644
 --- a/Telegram/SourceFiles/intro/intro_widget.h
 +++ b/Telegram/SourceFiles/intro/intro_widget.h
 @@ -14,6 +14,11 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
@@ -11957,16 +12333,24 @@ index 76c455c..4d21440 100644
  namespace Intro {
  namespace details {
  
-@@ -75,6 +84,8 @@ struct Data {
+@@ -74,7 +83,16 @@ struct Data {
+ 
  	Window::TermsLock termsLock;
  
++	struct WebviewError {
++		QString stage;
++		QString message;
++	};
++
  	rpl::event_stream<> updated;
 +	rpl::event_stream<QByteArray> qrLinkUpdated;
 +	rpl::event_stream<QString> qrErrorUpdated;
++	rpl::event_stream<WebviewError> webviewStepError;
++	rpl::event_stream<> webviewAuthDone;
  
  };
  
-@@ -122,6 +133,9 @@ protected:
+@@ -122,6 +140,9 @@ protected:
  	void paintEvent(QPaintEvent *e) override;
  	void resizeEvent(QResizeEvent *e) override;
  	void keyPressEvent(QKeyEvent *e) override;
@@ -11976,20 +12360,22 @@ index 76c455c..4d21440 100644
  
  private:
  	void setupStep();
-@@ -166,6 +180,12 @@ private:
+@@ -166,6 +187,14 @@ private:
  	void getNearestDC();
  	void showTerms(Fn<void()> callback);
  
 +	void initLoginWebview();
 +	void updateLoginWebviewVisibility();
++	void pushLoginWebviewCountries();
 +	void pushLoginWebviewState();
++	void pushLoginWebviewError(const QString &stage, const QString &message);
 +	void handleLoginWebviewMessage(const QJsonDocument &doc);
 +	[[nodiscard]] bool shouldShowLoginWebview() const;
 +
  	// FloatDelegate
  	[[nodiscard]] auto floatPlayerDelegate()
  		-> not_null<Media::Player::FloatDelegate*>;
-@@ -216,8 +236,21 @@ private:
+@@ -216,8 +245,22 @@ private:
  	bool _nextShown = true;
  	Ui::Animations::Simple _nextShownAnimation;
  
@@ -12001,9 +12387,10 @@ index 76c455c..4d21440 100644
 +
  	mtpRequestId _resetRequest = 0;
  
-+	rpl::event_stream<> _webviewSettingsRequests;
 +	std::unique_ptr<Webview::Window> _loginWebview;
 +	bool _loginWebviewReady = false;
++	bool _loginWebviewCountriesSent = false;
++	bool _loginWebviewAuthDone = false;
 +	int _pendingQrSize = 0;
 +	QString _pendingQrBits;
 +	QString _pendingQrError;

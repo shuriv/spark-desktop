@@ -89,6 +89,12 @@
     "Telegram/SourceFiles/info/profile/info_profile_emoji_status_panel.cpp",
     "Telegram/SourceFiles/info/profile/info_profile_values.cpp",
     "Telegram/SourceFiles/info/profile/tabs/adapters/info_profile_tab_peer_lists.cpp",
+    "Telegram/SourceFiles/intro/intro_code.cpp",
+    "Telegram/SourceFiles/intro/intro_code.h",
+    "Telegram/SourceFiles/intro/intro_password_check.cpp",
+    "Telegram/SourceFiles/intro/intro_password_check.h",
+    "Telegram/SourceFiles/intro/intro_phone.cpp",
+    "Telegram/SourceFiles/intro/intro_phone.h",
     "Telegram/SourceFiles/intro/intro_qr.cpp",
     "Telegram/SourceFiles/intro/intro_qr.h",
     "Telegram/SourceFiles/intro/intro_start.cpp",
@@ -154,13 +160,13 @@
     },
     {
       "path": "patches/tdesktop-v7.4.1.patch",
-      "bytes": 561549,
-      "sha256": "f2541e9d0c0569ef526c48eff4f1956c1efe29b7c9ae5aca69723607ec47c11d"
+      "bytes": 571547,
+      "sha256": "39fae810c40add856f71b214ba5ac288f312817a8a230afbd7fe9b4c441dd1ef"
     },
     {
       "path": "source/Telegram/Resources/spark/login_screen.html",
-      "bytes": 101282,
-      "sha256": "4fc514f21612ac2ea0918937971eaaf5241194e2fdd1f4db12fe3cb8bccca2ef"
+      "bytes": 162673,
+      "sha256": "20447cd6f8da74a69f63398fe1b69d1d78beca65f72c4530182cc6d9d266db2c"
     },
     {
       "path": "source/Telegram/Resources/spark/logo_256.png",

@@ -6,7 +6,7 @@
   <title>Spark</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Geist+Mono:wght@300;400;500&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=Geist+Mono:wght@300;400;500;600&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
   <style>
     *, *::before, *::after {
       box-sizing: border-box;
@@ -14,13 +14,32 @@
       padding: 0;
     }
 
+    :root {
+      --bg-void: #03050a;
+      --ink: #f6f8ff;
+      --ink-muted: rgba(246, 248, 255, 0.56);
+      --ink-dim: rgba(246, 248, 255, 0.34);
+      --accent: #a5d8ff;
+      --accent-bright: #38bdf8;
+      --swoosh: #8399e8;
+      --surface: rgba(7, 11, 24, 0.84);
+      --surface-hover: rgba(12, 19, 38, 0.92);
+      --border: rgba(165, 216, 255, 0.22);
+      --border-focus: rgba(165, 216, 255, 0.75);
+      --danger: #ff3b30;
+      --mono: "Geist Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      --sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+    }
+
     html, body {
       width: 100%;
       height: 100%;
       overflow: hidden;
-      background-color: #03050a;
-      color: #f6f8ff;
-      font-family: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background-color: var(--bg-void);
+      color: var(--ink);
+      font-family: var(--sans);
+      -webkit-font-smoothing: antialiased;
     }
 
     .scene {
@@ -49,6 +68,19 @@
       height: 100%;
     }
 
+    .scene-vignette {
+      position: absolute;
+      inset: 0;
+      z-index: 1;
+      pointer-events: none;
+      background: radial-gradient(
+        circle at 50% 54%,
+        rgba(3, 5, 10, 0.14) 0%,
+        rgba(3, 5, 10, 0.56) 68%,
+        rgba(3, 5, 10, 0.82) 100%
+      );
+    }
+
     /* Layer 2: TechText + Spark Icon */
     .tech-text {
       position: absolute;
@@ -58,7 +90,7 @@
       touch-action: pan-y;
       user-select: none;
       z-index: 2;
-      color: #f6f8ff;
+      color: var(--ink);
     }
 
     .tech-text.is-dissolved {
@@ -83,11 +115,11 @@
       padding: 11px 22px;
       border: 1px solid rgba(165, 216, 255, 0.28);
       border-radius: 6px;
-      background: rgba(7, 11, 22, 0.72);
+      background: rgba(7, 11, 22, 0.78);
       backdrop-filter: blur(10px);
       -webkit-backdrop-filter: blur(10px);
-      color: #f6f8ff;
-      font-family: "Geist Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      color: var(--ink);
+      font-family: var(--mono);
       font-size: 13px;
       font-weight: 400;
       letter-spacing: 0.04em;
@@ -98,9 +130,9 @@
       transform: translate(-50%, 14px);
       filter: blur(6px);
       transition:
-        opacity 0.85s cubic-bezier(0.22, 1, 0.36, 1),
-        transform 0.85s cubic-bezier(0.22, 1, 0.36, 1),
-        filter 0.85s cubic-bezier(0.22, 1, 0.36, 1),
+        opacity 0.85s var(--ease-out),
+        transform 0.85s var(--ease-out),
+        filter 0.85s var(--ease-out),
         border-color 0.25s ease,
         background-color 0.25s ease,
         box-shadow 0.25s ease;
@@ -115,7 +147,7 @@
 
     .proceed-btn.is-visible:hover {
       border-color: rgba(165, 216, 255, 0.72);
-      background: rgba(16, 25, 48, 0.85);
+      background: rgba(16, 25, 48, 0.88);
       box-shadow: 0 0 24px rgba(56, 189, 248, 0.2);
     }
 
@@ -134,16 +166,55 @@
     .proceed-arrow {
       width: 15px;
       height: 15px;
-      color: #a5d8ff;
-      transition: transform 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+      color: var(--accent);
+      transition: transform 0.28s var(--ease-out);
     }
 
     .proceed-btn:hover .proceed-arrow {
       transform: translateX(3px);
     }
 
-    /* Layer 4: Frameless QR Code */
-    .qr-stage {
+    /* Top-Left Back Button */
+    .back-btn {
+      position: absolute;
+      top: 24px;
+      left: 24px;
+      z-index: 15;
+      width: 36px;
+      height: 36px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      background: rgba(7, 11, 24, 0.72);
+      border: 1px solid rgba(165, 216, 255, 0.2);
+      border-radius: 6px;
+      color: var(--ink-muted);
+      cursor: pointer;
+      opacity: 0;
+      pointer-events: none;
+      transform: translateX(-8px);
+      transition:
+        opacity 0.35s ease,
+        transform 0.35s var(--ease-out),
+        color 0.2s ease,
+        border-color 0.2s ease;
+    }
+
+    .back-btn.is-visible {
+      opacity: 1;
+      pointer-events: auto;
+      transform: translateX(0);
+    }
+
+    .back-btn:hover {
+      color: var(--accent);
+      border-color: rgba(165, 216, 255, 0.55);
+    }
+
+    /* =========================================================================
+       AUTH STAGES
+       ========================================================================= */
+    .auth-stage {
       position: absolute;
       inset: 0;
       z-index: 4;
@@ -151,164 +222,954 @@
       flex-direction: column;
       align-items: center;
       justify-content: center;
-      gap: 24px;
-      pointer-events: none;
       padding: 24px;
-    }
-
-    .qr-box.is-loading .qr-svg {
-      opacity: 0.36;
-      animation: sparkQrPulse 1.6s ease-in-out infinite;
-    }
-
-    @keyframes sparkQrPulse {
-      0%, 100% { opacity: 0.32; }
-      50% { opacity: 0.56; }
-    }
-
-    .qr-actions {
-      display: inline-flex;
-      align-items: center;
-      gap: 18px;
-      opacity: 0;
-      transform: translateY(10px);
       pointer-events: none;
-      transition:
-        opacity 0.7s cubic-bezier(0.22, 1, 0.36, 1) 0.14s,
-        transform 0.7s cubic-bezier(0.22, 1, 0.36, 1) 0.14s;
-    }
-
-    .qr-stage.is-visible .qr-actions {
-      opacity: 1;
-      transform: translateY(0);
-      pointer-events: auto;
-    }
-
-    .qr-link {
-      border: 0;
-      background: transparent;
-      color: rgba(165, 216, 255, 0.64);
-      font-family: "Geist Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-      font-size: 12px;
-      letter-spacing: 0.04em;
-      cursor: pointer;
-      padding: 4px 6px;
-      border-radius: 4px;
-      transition: color 0.2s ease, background-color 0.2s ease;
-    }
-
-    .qr-link:hover {
-      color: #f6f8ff;
-      background: rgba(165, 216, 255, 0.08);
-    }
-
-    .qr-sep {
-      width: 3px;
-      height: 3px;
-      border-radius: 999px;
-      background: rgba(165, 216, 255, 0.3);
-    }
-
-    .qr-error {
-      min-height: 16px;
-      max-width: 360px;
-      text-align: center;
-      font-family: "Geist Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-      font-size: 11px;
-      letter-spacing: 0.02em;
-      color: #fca5a5;
       opacity: 0;
-      transition: opacity 0.25s ease;
-    }
-
-    .qr-error.is-visible {
-      opacity: 1;
-    }
-
-    .top-settings-btn {
-      position: absolute;
-      top: 16px;
-      right: 18px;
-      z-index: 6;
-      border: 1px solid rgba(165, 216, 255, 0.14);
-      border-radius: 6px;
-      background: rgba(7, 11, 22, 0.42);
-      color: rgba(246, 248, 255, 0.56);
-      font-family: "Geist Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-      font-size: 11px;
-      letter-spacing: 0.05em;
-      padding: 6px 12px;
-      cursor: pointer;
-      backdrop-filter: blur(8px);
-      -webkit-backdrop-filter: blur(8px);
-      transition: color 0.2s ease, border-color 0.2s ease, background-color 0.2s ease;
-    }
-
-    .top-settings-btn:hover {
-      color: #f6f8ff;
-      border-color: rgba(165, 216, 255, 0.48);
-      background: rgba(16, 25, 48, 0.72);
-    }
-
-    .qr-box {
-      position: relative;
-      width: 228px;
-      height: 228px;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      opacity: 0;
-      transform: translateY(18px) scale(0.93);
+      transform: translateY(16px) scale(0.97);
       filter: blur(8px);
       transition:
-        opacity 0.85s cubic-bezier(0.22, 1, 0.36, 1),
-        transform 0.85s cubic-bezier(0.22, 1, 0.36, 1),
-        filter 0.85s cubic-bezier(0.22, 1, 0.36, 1);
+        opacity 0.65s var(--ease-out),
+        transform 0.65s var(--ease-out),
+        filter 0.65s var(--ease-out);
     }
 
-    .qr-stage.is-visible .qr-box {
+    .auth-stage.is-visible {
       opacity: 1;
       pointer-events: auto;
       transform: translateY(0) scale(1);
       filter: blur(0);
     }
 
+    .auth-stage.is-leaving {
+      opacity: 0;
+      pointer-events: none;
+      transform: translateY(-12px) scale(0.97);
+      filter: blur(6px);
+      transition-duration: 0.35s;
+    }
+
+    /* QR Screen */
+    .qr-box {
+      position: relative;
+      width: 224px;
+      height: 224px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
     .qr-svg {
       width: 100%;
       height: 100%;
       display: block;
-      filter: drop-shadow(0 12px 32px rgba(0, 0, 0, 0.65));
+      filter: drop-shadow(0 12px 32px rgba(0, 0, 0, 0.7));
+    }
+
+    .stage-links {
+      position: relative;
+      z-index: 1;
+      margin-top: 26px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-wrap: wrap;
+      gap: 12px;
+      font-family: var(--mono);
+      font-size: 12px;
+      letter-spacing: 0.02em;
+      color: var(--ink-muted);
+    }
+
+    .stage-link {
+      background: none;
+      border: 0;
+      padding: 4px 2px;
+      font: inherit;
+      color: var(--ink-muted);
+      cursor: pointer;
+      transition: color 0.2s ease, text-shadow 0.2s ease;
+    }
+
+    .stage-link:hover {
+      color: var(--accent);
+      text-shadow: 0 0 14px rgba(165, 216, 255, 0.35);
+    }
+
+    .stage-sep {
+      color: var(--ink-dim);
+      user-select: none;
+    }
+
+    /* Frameless Form Container */
+    .auth-flow {
+      width: 100%;
+      max-width: 348px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      text-align: center;
+    }
+
+    .auth-title {
+      font-size: 26px;
+      font-weight: 600;
+      letter-spacing: -0.03em;
+      color: var(--ink);
+      margin-bottom: 8px;
+    }
+
+    .auth-subtitle {
+      font-family: var(--mono);
+      font-size: 12px;
+      line-height: 1.55;
+      color: var(--ink-muted);
+      max-width: 310px;
+      margin-bottom: 26px;
+    }
+
+    .auth-fields {
+      position: relative;
+      width: 100%;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    /* Technical Glass Field with Drafting Corner Ticks */
+    .tech-field {
+      position: relative;
+      z-index: 1;
+      width: 100%;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      transition: border-color 0.22s ease, background-color 0.22s ease, box-shadow 0.22s ease;
+    }
+
+    .tech-field:hover {
+      border-color: rgba(165, 216, 255, 0.38);
+      background: var(--surface-hover);
+    }
+
+    .tech-field:focus-within,
+    .tech-field.is-open {
+      border-color: var(--border-focus);
+      background: #090f20;
+      box-shadow: 0 0 24px rgba(30, 63, 216, 0.22);
+    }
+
+    /* Elevate country field above phone row and sling button */
+    #country-field {
+      z-index: 50;
+    }
+
+    .tech-field.is-error {
+      border-color: rgba(255, 59, 48, 0.82);
+      box-shadow: 0 0 20px rgba(255, 59, 48, 0.18);
+      animation: fieldShake 0.34s ease;
+    }
+
+    @keyframes fieldShake {
+      0%, 100% { transform: translateX(0); }
+      25% { transform: translateX(-5px); }
+      50% { transform: translateX(5px); }
+      75% { transform: translateX(-3px); }
+    }
+
+    .tech-field .tick {
+      position: absolute;
+      width: 4px;
+      height: 4px;
+      background: var(--accent);
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.2s ease;
+    }
+
+    .tech-field:focus-within .tick,
+    .tech-field.is-open .tick {
+      opacity: 0.95;
+    }
+
+    .tick.tl { top: -2px; left: -2px; }
+    .tick.tr { top: -2px; right: -2px; }
+    .tick.bl { bottom: -2px; left: -2px; }
+    .tick.br { bottom: -2px; right: -2px; }
+
+    /* Country Selector */
+    .country-trigger {
+      width: 100%;
+      height: 46px;
+      padding: 0 14px;
+      background: transparent;
+      border: 0;
+      color: var(--ink);
+      font-family: var(--sans);
+      font-size: 14px;
+      font-weight: 500;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      cursor: pointer;
+      text-align: left;
+    }
+
+    .country-trigger-left {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      min-width: 0;
+    }
+
+    .country-iso {
+      font-family: var(--mono);
+      font-size: 11px;
+      color: var(--accent);
+      padding: 2px 5px;
+      border: 1px solid rgba(165, 216, 255, 0.24);
+      border-radius: 3px;
+      background: rgba(165, 216, 255, 0.06);
+      flex-shrink: 0;
+    }
+
+    .country-name {
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .country-chevron {
+      width: 14px;
+      height: 14px;
+      color: var(--ink-muted);
+      transition: transform 0.25s var(--ease-out);
+      flex-shrink: 0;
+    }
+
+    .tech-field.is-open .country-chevron {
+      transform: rotate(180deg);
+      color: var(--accent);
+    }
+
+    .country-dropdown {
+      position: absolute;
+      top: calc(100% + 6px);
+      left: -1px;
+      right: -1px;
+      z-index: 100;
+      background: #070b18;
+      border: 1px solid rgba(165, 216, 255, 0.36);
+      border-radius: 6px;
+      box-shadow: 0 24px 56px rgba(0, 0, 0, 0.92);
+      overflow: hidden;
+      opacity: 0;
+      pointer-events: none;
+      transform: translateY(-6px);
+      transition: opacity 0.18s ease, transform 0.22s var(--ease-out);
+    }
+
+    .tech-field.is-open .country-dropdown {
+      opacity: 1;
+      pointer-events: auto;
+      transform: translateY(0);
+    }
+
+    .country-search {
+      width: 100%;
+      height: 38px;
+      padding: 0 12px;
+      background: #0b1124;
+      border: 0;
+      border-bottom: 1px solid rgba(165, 216, 255, 0.16);
+      color: var(--ink);
+      font-family: var(--mono);
+      font-size: 12px;
+      outline: none;
+    }
+
+    .country-search::placeholder {
+      color: var(--ink-dim);
+    }
+
+    .country-list {
+      max-height: 204px;
+      overflow-y: auto;
+      background: #070b18;
+      scrollbar-width: thin;
+      scrollbar-color: rgba(165, 216, 255, 0.28) #070b18;
+    }
+
+    .country-option {
+      width: 100%;
+      padding: 10px 14px;
+      background: #070b18;
+      border: 0;
+      color: var(--ink);
+      font-family: var(--sans);
+      font-size: 13px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      cursor: pointer;
+      text-align: left;
+      transition: background-color 0.14s ease;
+    }
+
+    .country-option:hover,
+    .country-option.is-active {
+      background: #101933;
+    }
+
+    .country-option-code {
+      font-family: var(--mono);
+      font-size: 12px;
+      color: var(--accent);
+    }
+
+    /* Phone Row */
+    .phone-row {
+      position: relative;
+      z-index: 1;
+      display: grid;
+      grid-template-columns: 78px 1fr;
+      gap: 10px;
+      width: 100%;
+    }
+
+    .dial-box {
+      height: 48px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-family: var(--mono);
+      font-size: 15px;
+      font-weight: 500;
+      color: var(--accent);
+      user-select: none;
+    }
+
+    .tech-input {
+      width: 100%;
+      height: 48px;
+      padding: 0 14px;
+      background: transparent;
+      border: 0;
+      color: var(--ink);
+      font-family: var(--mono);
+      font-size: 15px;
+      letter-spacing: 0.04em;
+      outline: none;
+    }
+
+    .tech-input::placeholder {
+      color: var(--ink-dim);
+      letter-spacing: 0.06em;
+    }
+
+    .tech-input--password {
+      padding-right: 44px;
+      font-size: 15px;
+      letter-spacing: 0.08em;
+    }
+
+    .eye-btn {
+      position: absolute;
+      right: 6px;
+      top: 50%;
+      transform: translateY(-50%);
+      width: 34px;
+      height: 34px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      background: transparent;
+      border: 0;
+      color: var(--ink-muted);
+      cursor: pointer;
+      border-radius: 4px;
+      transition: color 0.2s ease, background-color 0.2s ease;
+    }
+
+    .eye-btn:hover {
+      color: var(--accent);
+      background: rgba(165, 216, 255, 0.08);
+    }
+
+    /* Meta row under fields */
+    .field-meta {
+      width: 100%;
+      min-height: 18px;
+      margin-top: 8px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-family: var(--mono);
+      font-size: 11px;
+      color: var(--ink-muted);
+    }
+
+    .field-hint span {
+      color: var(--accent);
+    }
+
+    .field-error-msg {
+      color: var(--danger);
+      opacity: 0;
+      transition: opacity 0.2s ease;
+    }
+
+    .field-error-msg.is-visible {
+      opacity: 1;
+    }
+
+    /* =========================================================================
+       CODE SLOTS (Vanilla Port of React Bits <CodeSlots />)
+       ========================================================================= */
+    .code-slots {
+      --cs-accent: #f6f8ff;
+      --cs-ink: #f6f8ff;
+      --cs-slot: rgba(10, 16, 32, 0.88);
+      --cs-digit: #070a13;
+      --cs-danger: #ff3b30;
+      --cs-size: 46px;
+      --cs-height: 54px;
+      --cs-gap: 8px;
+      --cs-radius: 10px;
+      --cs-font: 22px;
+
+      position: relative;
+      display: inline-block;
+      font-family: var(--mono);
+    }
+
+    .code-slots__row {
+      position: relative;
+      display: inline-flex;
+      gap: var(--cs-gap);
+      cursor: text;
+      touch-action: manipulation;
+      -webkit-tap-highlight-color: transparent;
+      transition: opacity 200ms ease;
+    }
+
+    .code-slots__row[data-disabled] {
+      opacity: 0.5;
+      cursor: not-allowed;
+    }
+
+    .code-slots__input {
+      position: absolute;
+      inset: 0;
+      z-index: 4;
+      margin: 0;
+      padding: 0;
+      border: 0;
+      outline: 0;
+      background: transparent;
+      color: transparent;
+      caret-color: transparent;
+      font-size: 16px;
+      opacity: 0;
+      cursor: inherit;
+      -webkit-appearance: none;
+      appearance: none;
+    }
+
+    .code-slots__wash {
+      position: absolute;
+      inset: 0;
+      z-index: 1;
+      display: grid;
+      place-items: center;
+      border-radius: var(--cs-radius);
+      background: var(--cs-accent);
+      color: var(--cs-digit);
+      pointer-events: none;
+      clip-path: inset(0 50% round var(--cs-radius));
+    }
+
+    .code-slots__check {
+      display: grid;
+      place-items: center;
+      opacity: 0;
+    }
+
+    .code-slots__slot {
+      position: relative;
+      width: var(--cs-size);
+      height: var(--cs-height);
+      border-radius: var(--cs-radius);
+      border: 1px solid rgba(165, 216, 255, 0.22);
+      overflow: hidden;
+      background: var(--cs-slot);
+      transition: background-color 200ms ease, border-color 200ms ease;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+
+    .code-slots__fill {
+      position: absolute;
+      inset: 0;
+      border-radius: inherit;
+      background: var(--cs-accent);
+      transform-origin: center;
+      transform: scale(0);
+      transition: background-color 200ms ease;
+    }
+
+    @media (hover: hover) and (pointer: fine) {
+      .code-slots__row[data-status="idle"]:not([data-disabled]):hover .code-slots__slot:not([data-active]) {
+        border-color: rgba(165, 216, 255, 0.38);
+      }
+    }
+
+    .code-slots__slot[data-active] {
+      border-color: rgba(165, 216, 255, 0.78);
+      background: rgba(16, 26, 52, 0.94);
+    }
+
+    .code-slots__row[data-status="error"] .code-slots__slot {
+      border-color: rgba(255, 59, 48, 0.6);
+      background: rgba(65, 16, 22, 0.55);
+    }
+
+    .code-slots__row[data-status="error"] .code-slots__fill {
+      background: var(--cs-danger);
+    }
+
+    .code-slots__digit {
+      position: absolute;
+      inset: 0;
+      z-index: 2;
+      display: grid;
+      place-items: center;
+      color: var(--cs-digit);
+      font-family: inherit;
+      font-size: var(--cs-font);
+      font-weight: 600;
+      line-height: 1;
+      font-variant-numeric: tabular-nums;
+      opacity: 0;
+    }
+
+    .code-slots__caret {
+      position: absolute;
+      z-index: 3;
+      top: 25%;
+      left: calc(var(--cs-size) / 2 - 0.75px);
+      width: 1.5px;
+      height: 50%;
+      opacity: 0;
+      pointer-events: none;
+    }
+
+    .code-slots__caret[data-show] {
+      opacity: 1;
+    }
+
+    .code-slots__caret-line {
+      display: block;
+      width: 100%;
+      height: 100%;
+      background: var(--cs-ink);
+      animation: code-slots-blink 1s linear infinite;
+    }
+
+    @keyframes code-slots-blink {
+      0%, 49.9% { opacity: 1; }
+      50%, 100% { opacity: 0; }
+    }
+
+    /* =========================================================================
+       SLING BUTTON (Vanilla Port of React Bits <SlingButton />)
+       ========================================================================= */
+    .sling-wrap {
+      position: relative;
+      z-index: 1;
+      margin-top: 26px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+    }
+
+    .sling-button {
+      --sl-size: 56px;
+      --sl-svg: 80px;
+      --sl-pad: #f6f8ff;
+      --sl-icon: #070a13;
+      --sl-accent: #a5d8ff;
+      --sl-well: rgba(13, 20, 38, 0.92);
+      --sl-band: rgba(165, 216, 255, 0.3);
+      --sl-stroke: 3px;
+      --sl-dot: 8px;
+      --sl-ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+
+      position: relative;
+      display: inline-block;
+      width: var(--sl-size);
+      height: var(--sl-size);
+    }
+
+    .sling-button__fx {
+      position: absolute;
+      top: 50%;
+      left: 50%;
+      width: var(--sl-svg);
+      height: var(--sl-svg);
+      margin: calc(var(--sl-svg) / -2) 0 0 calc(var(--sl-svg) / -2);
+      overflow: visible;
+      pointer-events: none;
+      shape-rendering: geometricPrecision;
+    }
+
+    .sling-button__well {
+      fill: var(--sl-well);
+      stroke: rgba(165, 216, 255, 0.2);
+      stroke-width: 1px;
+      transition: fill 200ms ease, stroke 200ms ease;
+    }
+
+    .sling-button[data-sent] .sling-button__well {
+      fill: var(--sl-accent);
+    }
+
+    .sling-button__band {
+      fill: none;
+      stroke: var(--sl-band);
+      stroke-width: var(--sl-stroke);
+      stroke-linecap: round;
+      transition: stroke-width 160ms var(--sl-ease-out);
+    }
+
+    .sling-button[data-armed] .sling-button__band {
+      stroke-width: calc(var(--sl-stroke) * 1.5);
+    }
+
+    .sling-button__band--hot {
+      stroke: var(--sl-accent);
+    }
+
+    .sling-button__arc {
+      fill: none;
+      stroke: var(--sl-accent);
+      stroke-width: var(--sl-stroke);
+      stroke-linecap: butt;
+      transition: stroke-width 160ms var(--sl-ease-out);
+    }
+
+    .sling-button[data-armed] .sling-button__arc {
+      stroke-width: calc(var(--sl-stroke) * 1.5);
+    }
+
+    .sling-button__move {
+      position: absolute;
+      inset: 0;
+      will-change: transform;
+    }
+
+    .sling-button__pad {
+      position: relative;
+      display: block;
+      width: 100%;
+      height: 100%;
+      margin: 0;
+      padding: 0;
+      border: 0;
+      border-radius: 50%;
+      background: none;
+      cursor: grab;
+      outline: none;
+      touch-action: none;
+      user-select: none;
+      -webkit-user-select: none;
+      -webkit-touch-callout: none;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    .sling-button__pad::after {
+      content: "";
+      position: absolute;
+      inset: -6px;
+      border-radius: 50%;
+    }
+
+    .sling-button__pad[data-held] {
+      cursor: grabbing;
+    }
+
+    .sling-button__pad[aria-disabled="true"] {
+      cursor: not-allowed;
+      opacity: 0.45;
+    }
+
+    .sling-button__face {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      width: 100%;
+      height: 100%;
+      border-radius: 50%;
+      background: var(--sl-pad);
+      color: var(--sl-icon);
+      box-shadow: 0 6px 22px rgba(0, 0, 0, 0.5), 0 0 0 1px rgba(255, 255, 255, 0.15);
+      transition: transform 160ms var(--sl-ease-out), box-shadow 160ms var(--sl-ease-out);
+    }
+
+    .sling-button__pad[data-held] .sling-button__face {
+      transform: scale(0.97);
+    }
+
+    .sling-button__pad[data-armed] .sling-button__face {
+      transform: scale(1.05);
+      box-shadow: 0 0 28px rgba(165, 216, 255, 0.45);
+    }
+
+    @media (hover: hover) and (pointer: fine) {
+      .sling-button__pad:not([data-held]):not([aria-disabled="true"]):hover .sling-button__face {
+        transform: scale(1.03);
+      }
+    }
+
+    .sling-button__icon {
+      display: inline-flex;
+      will-change: transform;
+    }
+
+    .sling-button__dot {
+      position: absolute;
+      top: 50%;
+      left: 50%;
+      width: var(--sl-dot);
+      height: var(--sl-dot);
+      margin: calc(var(--sl-dot) / -2) 0 0 calc(var(--sl-dot) / -2);
+      border-radius: 50%;
+      background: var(--sl-accent);
+      opacity: 0;
+      pointer-events: none;
+    }
+
+    .auth-success-icon {
+      width: 56px;
+      height: 56px;
+      margin-bottom: 18px;
+    }
+
+    .qr-error-msg {
+      display: none;
+      margin-top: 10px;
+      text-align: center;
+    }
+
+    .qr-error-msg.is-visible {
+      display: block;
+    }
+
+    .qr-error-msg.is-muted {
+      color: var(--ink-muted);
+      cursor: pointer;
+    }
+
+    @keyframes qr-pulse {
+      0%, 100% { opacity: 0.45; transform: scale(0.96); }
+      50% { opacity: 0.92; transform: scale(1.02); }
+    }
+
+    .qr-loading-emblem {
+      width: 68px;
+      height: 68px;
+      animation: qr-pulse 1.6s ease-in-out infinite;
     }
   </style>
 </head>
 <body>
   <div id="scene" class="scene">
+    <!-- Background Layer -->
     <div id="ascii-layer" class="gradient-ascii-container">
       <canvas class="gradient-ascii-canvas" aria-hidden="true"></canvas>
     </div>
+    <div class="scene-vignette" aria-hidden="true"></div>
 
+    <!-- Splash Layer -->
     <div id="text-layer" class="tech-text" role="img" aria-label="Spark">
       <canvas class="tech-text-canvas"></canvas>
     </div>
 
     <button id="proceed-btn" class="proceed-btn" type="button">
-      <span>Proceed</span>
-      <svg class="proceed-arrow" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+      <span data-i18n="proceed">Proceed</span>
+      <svg class="proceed-arrow" viewBox="0 0 16 16" fill="none" aria-hidden="true">
         <path d="M3.25 8H12.75M12.75 8L8.75 4M12.75 8L8.75 12" stroke="currentColor" stroke-width="1.4" stroke-linecap="square" />
       </svg>
     </button>
 
-    <button id="top-settings-btn" class="top-settings-btn" type="button">Settings</button>
+    <!-- Minimal Back Arrow -->
+    <button id="back-btn" class="back-btn" type="button" aria-label="Back">
+      <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5">
+        <path d="M12.75 8H3.25M3.25 8L7.25 4M3.25 8L7.25 12" stroke-linecap="square" />
+      </svg>
+    </button>
 
-    <div id="qr-stage" class="qr-stage" aria-hidden="true">
-      <div id="qr-box" class="qr-box is-loading"></div>
-      <div class="qr-actions">
-        <button id="phone-btn" class="qr-link" type="button">Log in by phone</button>
-        <span class="qr-sep" aria-hidden="true"></span>
-        <button id="settings-btn" class="qr-link" type="button">Settings</button>
+    <!-- STAGE 1: QR CODE -->
+    <section id="stage-qr" class="auth-stage" aria-hidden="true">
+      <div id="qr-box" class="qr-box"></div>
+      <span id="qr-error" class="field-error-msg qr-error-msg"></span>
+      <div class="stage-links">
+        <button type="button" class="stage-link" data-goto="phone" data-i18n="loginByPhone">Log in using phone number</button>
+        <span class="stage-sep">&middot;</span>
+        <button type="button" class="stage-link" data-toggle-lang data-i18n="switchLang">Продолжить на русском</button>
       </div>
-      <div id="qr-error" class="qr-error" role="alert"></div>
-    </div>
+    </section>
+
+    <!-- STAGE 2: PHONE NUMBER -->
+    <section id="stage-phone" class="auth-stage" aria-hidden="true">
+      <div class="auth-flow">
+        <h1 class="auth-title" data-i18n="phoneTitle">Your Phone Number</h1>
+        <p class="auth-subtitle" data-i18n="phoneSubtitle">Please confirm your country code and enter your phone number.</p>
+
+        <div class="auth-fields">
+          <!-- Country Dropdown -->
+          <div id="country-field" class="tech-field">
+            <span class="tick tl"></span>
+            <span class="tick tr"></span>
+            <span class="tick bl"></span>
+            <span class="tick br"></span>
+            <button id="country-trigger" type="button" class="country-trigger" aria-expanded="false">
+              <span class="country-trigger-left">
+                <span id="country-iso" class="country-iso">RU</span>
+                <span id="country-name" class="country-name">Russian Federation</span>
+              </span>
+              <svg class="country-chevron" viewBox="0 0 16 16" fill="none">
+                <path d="M4 6L8 10L12 6" stroke="currentColor" stroke-width="1.4" stroke-linecap="square" />
+              </svg>
+            </button>
+
+            <div id="country-dropdown" class="country-dropdown">
+              <input id="country-search" type="text" class="country-search" placeholder="Search country or +code..." autocomplete="off" />
+              <div id="country-list" class="country-list"></div>
+            </div>
+          </div>
+
+          <!-- Dial Code + Phone Input -->
+          <div class="phone-row">
+            <div class="tech-field dial-box">
+              <span id="dial-code">+7</span>
+            </div>
+            <div id="phone-field" class="tech-field">
+              <span class="tick tl"></span>
+              <span class="tick tr"></span>
+              <span class="tick bl"></span>
+              <span class="tick br"></span>
+              <input
+                id="phone-input"
+                type="tel"
+                class="tech-input"
+                placeholder="--- --- -- --"
+                autocomplete="tel-national"
+                inputmode="numeric"
+              />
+            </div>
+          </div>
+        </div>
+
+        <div class="field-meta">
+          <span id="phone-error" class="field-error-msg" data-i18n="phoneErr">Enter valid phone number</span>
+        </div>
+
+        <div class="sling-wrap">
+          <div id="sling-phone"></div>
+        </div>
+
+        <div class="stage-links">
+          <button type="button" class="stage-link" data-toggle-lang data-i18n="switchLang">Продолжить на русском</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- STAGE 3: VERIFICATION CODE (<CodeSlots />) -->
+    <section id="stage-code" class="auth-stage" aria-hidden="true">
+      <div class="auth-flow">
+        <h1 id="code-phone-display" class="auth-title">+7 999 000-00-00</h1>
+        <p id="code-subtitle" class="auth-subtitle" data-i18n="codeSubtitle">We've sent a verification code to your Telegram app on another device.</p>
+
+        <div id="code-slots-host"><div id="code-slots-mount"></div></div>
+
+        <div class="field-meta" style="max-width: 262px;">
+          <span id="code-error" class="field-error-msg" data-i18n="codeErr">Invalid verification code</span>
+          <button type="button" class="stage-link" data-goto="phone" data-i18n="editPhone">Edit number</button>
+        </div>
+
+        <div class="sling-wrap">
+          <div id="sling-code"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- STAGE 4: CLOUD PASSWORD (2FA) -->
+    <section id="stage-password" class="auth-stage" aria-hidden="true">
+      <div class="auth-flow">
+        <h1 class="auth-title" data-i18n="passTitle">Cloud Password</h1>
+        <p class="auth-subtitle" data-i18n="passSubtitle">Your account is protected with an additional cloud password.</p>
+
+        <div class="auth-fields">
+          <div id="password-field" class="tech-field">
+            <span class="tick tl"></span>
+            <span class="tick tr"></span>
+            <span class="tick bl"></span>
+            <span class="tick br"></span>
+            <input
+              id="password-input"
+              type="password"
+              class="tech-input tech-input--password"
+              placeholder="••••••••"
+              autocomplete="current-password"
+            />
+            <button id="eye-btn" type="button" class="eye-btn" aria-label="Toggle password visibility">
+              <svg id="eye-icon-show" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+                <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z" />
+                <circle cx="12" cy="12" r="3" />
+              </svg>
+              <svg id="eye-icon-hide" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" style="display:none;">
+                <path d="M9.88 9.88a3 3 0 1 0 4.24 4.24" />
+                <path d="M10.73 5.08A10.43 10.43 0 0 1 12 5c7 0 10 7 10 7a13.16 13.16 0 0 1-1.67 2.68" />
+                <path d="M6.61 6.61A13.526 13.526 0 0 0 2 12s3 7 10 7a9.74 9.74 0 0 0 5.39-1.61" />
+                <line x1="2" y1="2" x2="22" y2="22" />
+              </svg>
+            </button>
+          </div>
+        </div>
+
+        <div class="field-meta">
+          <span id="password-hint" class="field-hint" style="display:none;"><span data-i18n="hintLabel">Hint:</span> <span id="password-hint-value"></span></span>
+          <span id="password-error" class="field-error-msg" data-i18n="passErr">Enter your cloud password</span>
+        </div>
+
+        <div class="sling-wrap">
+          <div id="sling-pass"></div>
+        </div>
+
+        <div class="stage-links">
+          <button type="button" class="stage-link" data-toggle-lang data-i18n="switchLang">Продолжить на русском</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- STAGE 5: AUTHORIZED -->
+    <section id="stage-done" class="auth-stage" aria-hidden="true">
+      <div class="auth-flow">
+        <svg class="auth-success-icon" viewBox="0 0 256 256" fill="none">
+          <defs>
+            <linearGradient id="done-swoosh" x1="48" y1="184" x2="212" y2="72" gradientUnits="userSpaceOnUse">
+              <stop offset="0%" stop-color="#6c83d8" />
+              <stop offset="50%" stop-color="#8399e8" />
+              <stop offset="100%" stop-color="#768ce0" />
+            </linearGradient>
+          </defs>
+          <path d="M 144 84 C 169 65, 204 59, 212 75 C 219 89, 200 116, 174 134 C 188 112, 198 92, 192 82 C 186 73, 164 76, 144 84 Z" fill="url(#done-swoosh)" />
+          <path d="M 82 134 C 56 152, 42 172, 50 184 C 58 195, 84 192, 108 182 C 86 184, 68 183, 64 174 C 59 164, 68 148, 82 134 Z" fill="url(#done-swoosh)" />
+          <path d="M 128 38 C 131 96, 160 125, 218 128 C 160 131, 131 160, 128 218 C 125 160, 96 131, 38 128 C 96 125, 125 96, 128 38 Z" fill="#ffffff" />
+        </svg>
+        <h1 class="auth-title" data-i18n="doneTitle">Connected to Spark</h1>
+      </div>
+    </section>
   </div>
 
   <script>
@@ -372,6 +1233,880 @@
       logoSize: 68,
       logoGap: 26
     };
+
+    // =========================================================================
+    // I18N DICTIONARY (EN / RU)
+    // =========================================================================
+    const I18N = {
+      en: {
+        proceed: 'Proceed',
+        loginByPhone: 'Log in using phone number',
+        switchLang: 'Продолжить на русском',
+        phoneTitle: 'Your Phone Number',
+        phoneSubtitle: 'Please confirm your country code and enter your phone number.',
+        phoneErr: 'Enter valid phone number',
+        codeSubtitle: "We've sent a verification code to your Telegram app on another device.",
+        codeSubtitleSms: "We've sent you an SMS with the verification code.",
+        codeErr: 'Invalid verification code',
+        editPhone: 'Edit number',
+        passTitle: 'Cloud Password',
+        passSubtitle: 'Your account is protected with an additional cloud password.',
+        hintLabel: 'Hint:',
+        passErr: 'Enter your cloud password',
+        doneTitle: 'Connected to Spark'
+      },
+      ru: {
+        proceed: 'Продолжить',
+        loginByPhone: 'Вход по номеру телефона',
+        switchLang: 'Continue in English',
+        phoneTitle: 'Ваш номер телефона',
+        phoneSubtitle: 'Проверьте код страны и введите свой номер телефона.',
+        phoneErr: 'Введите корректный номер',
+        codeSubtitle: 'Мы отправили код подтверждения в приложение Telegram на другом устройстве.',
+        codeSubtitleSms: 'Мы отправили вам SMS с кодом подтверждения.',
+        codeErr: 'Неверный код подтверждения',
+        editPhone: 'Изменить номер',
+        passTitle: 'Облачный пароль',
+        passSubtitle: 'Ваш аккаунт защищён дополнительным облачным паролем.',
+        hintLabel: 'Подсказка:',
+        passErr: 'Введите облачный пароль',
+        doneTitle: 'Вход выполнен'
+      }
+    };
+
+    let currentLang = 'en';
+
+    // =========================================================================
+    // COMPONENT: CodeSlots (Vanilla JS Port of React Bits <CodeSlots />)
+    // =========================================================================
+    function createCodeSlots(mountEl, options = {}) {
+      const cfg = {
+        length: options.length ?? 5,
+        onChange: options.onChange || (() => {}),
+        onComplete: options.onComplete || (() => {}),
+        mask: options.mask ?? false,
+        caret: options.caret ?? true,
+        disabled: options.disabled ?? false,
+        accentColor: options.accentColor ?? '#f5f5f5',
+        inkColor: options.inkColor ?? '#f5f5f5',
+        slotColor: options.slotColor ?? 'rgba(10, 16, 32, 0.88)',
+        digitColor: options.digitColor ?? '#18181b',
+        dangerColor: options.dangerColor ?? '#ff3b30',
+        slotSize: options.slotSize ?? 46,
+        gap: options.gap ?? 8,
+        radius: options.radius ?? 10,
+        bounce: options.bounce ?? 0.2,
+        settle: options.settle ?? 0.3,
+        rise: options.rise ?? 8,
+        cascade: options.cascade ?? 20,
+        ariaLabel: options.ariaLabel ?? 'One-time code'
+      };
+
+      const WASH_IN = 0.3;
+      const WASH_OUT = 0.2;
+      const SINK_DELAY = 0.06;
+      const SINK_STEP = 0.03;
+      const CHECK_DELAY = 0.28;
+      const CHECK_RISE = 8;
+      const SINK_FADE = 0.6;
+
+      const clamp01 = v => Math.min(1, Math.max(0, v));
+      const digitsOf = raw => String(raw ?? '').replace(/\D/g, '');
+      const firstEmptyOf = arr => {
+        const i = arr.indexOf('');
+        return i === -1 ? arr.length - 1 : i;
+      };
+      const isFull = arr => arr.every(Boolean);
+
+      const reduce = window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches ?? false;
+      const n = cfg.length;
+      const pitch = cfg.slotSize + cfg.gap;
+      const height = Math.round(cfg.slotSize * 1.18);
+      const washRadius = Math.min(cfg.radius, cfg.slotSize / 2);
+      const sinkDist = Math.round(height * 0.5);
+      const iconSize = Math.round(cfg.slotSize * 0.58);
+
+      const root = document.createElement('div');
+      root.className = 'code-slots';
+      root.style.setProperty('--cs-accent', cfg.accentColor);
+      root.style.setProperty('--cs-ink', cfg.inkColor);
+      root.style.setProperty('--cs-slot', cfg.slotColor);
+      root.style.setProperty('--cs-digit', cfg.digitColor);
+      root.style.setProperty('--cs-danger', cfg.dangerColor);
+      root.style.setProperty('--cs-size', `${cfg.slotSize}px`);
+      root.style.setProperty('--cs-height', `${height}px`);
+      root.style.setProperty('--cs-gap', `${cfg.gap}px`);
+      root.style.setProperty('--cs-radius', `${washRadius}px`);
+      root.style.setProperty('--cs-font', `${Math.round(cfg.slotSize * 0.5)}px`);
+
+      const slotsHtml = Array.from({ length: n }, () => `
+        <span class="code-slots__slot" aria-hidden="true">
+          <span class="code-slots__fill"></span>
+          <span class="code-slots__digit"></span>
+        </span>
+      `).join('');
+
+      root.innerHTML = `
+        <div class="code-slots__row" data-status="idle">
+          <input
+            class="code-slots__input"
+            type="text"
+            inputmode="numeric"
+            autocomplete="one-time-code"
+            pattern="[0-9]*"
+            value=""
+            maxlength="${n}"
+            aria-label="${cfg.ariaLabel}"
+          />
+          ${slotsHtml}
+          <span class="code-slots__wash" aria-hidden="true">
+            <span class="code-slots__check">
+              <svg width="${iconSize}" height="${iconSize}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M5 13L9 17L19 7" />
+              </svg>
+            </span>
+          </span>
+          <span class="code-slots__caret" aria-hidden="true">
+            <span class="code-slots__caret-line"></span>
+          </span>
+        </div>
+      `;
+
+      mountEl.replaceWith(root);
+
+      const rowEl = root.querySelector('.code-slots__row');
+      const inputEl = root.querySelector('.code-slots__input');
+      const washEl = root.querySelector('.code-slots__wash');
+      const checkEl = root.querySelector('.code-slots__check');
+      const caretEl = root.querySelector('.code-slots__caret');
+      const slotEls = Array.from(root.querySelectorAll('.code-slots__slot'));
+      const fillEls = Array.from(root.querySelectorAll('.code-slots__fill'));
+      const digitEls = Array.from(root.querySelectorAll('.code-slots__digit'));
+
+      let slots = Array.from({ length: n }, () => '');
+      let shownChars = Array.from({ length: n }, () => '');
+      let active = 0;
+      let focused = false;
+      let veiled = false;
+      let status = 'idle';
+      let draining = false;
+      let drainTimer = 0;
+      const glide = new Set();
+
+      // Spring/tween state helper
+      const makeSpring = (initial = 0) => ({
+        val: initial,
+        vel: 0,
+        to: initial,
+        delay: 0,
+        mode: 'spring', // 'spring' | 'tween'
+        duration: cfg.settle,
+        bounce: cfg.bounce,
+        elapsed: 0,
+        startVal: initial,
+        done: true
+      });
+
+      const mvs = Array.from({ length: n }, () => makeSpring(0));
+      const drops = Array.from({ length: n }, () => makeSpring(0));
+      const openMv = makeSpring(0);
+      const checkMv = makeSpring(0);
+
+      let raf = 0;
+      let last = 0;
+
+      const setSpringTarget = (sp, to, { delayMs = 0, duration = cfg.settle, bounce = cfg.bounce, mode = 'spring' } = {}) => {
+        sp.to = to;
+        sp.delay = reduce ? 0 : delayMs / 1000;
+        sp.duration = duration;
+        sp.bounce = bounce;
+        sp.mode = mode;
+        sp.elapsed = 0;
+        sp.startVal = sp.val;
+        if (reduce) {
+          sp.val = to;
+          sp.vel = 0;
+          sp.done = true;
+        } else {
+          sp.done = false;
+          wake();
+        }
+      };
+
+      const drive = (i, to, delayMs = 0) => {
+        setSpringTarget(mvs[i], to, { delayMs, duration: cfg.settle, bounce: cfg.bounce, mode: 'spring' });
+      };
+
+      const land = (i, delayMs = 0) => {
+        if (mvs[i].val > 0) {
+          mvs[i].val = 0;
+          mvs[i].vel = 0;
+        }
+        drive(i, 1, delayMs);
+      };
+
+      const updateDOM = () => {
+        for (let i = 0; i < n; i++) {
+          const ch = slots[i];
+          if (ch) shownChars[i] = cfg.mask ? '•' : ch;
+          const t = mvs[i].val;
+          const d = drops[i].val;
+
+          slotEls[i].toggleAttribute('data-active', focused && i === active);
+          slotEls[i].toggleAttribute('data-filled', Boolean(ch));
+
+          fillEls[i].style.transform = `scale(${Math.max(t, 0).toFixed(4)})`;
+          digitEls[i].textContent = shownChars[i];
+          digitEls[i].style.transform = `translateY(${((1 - t) * cfg.rise + Math.max(d, 0) * sinkDist).toFixed(2)}px)`;
+          digitEls[i].style.opacity = String((clamp01(t) * (1 - clamp01(d / SINK_FADE))).toFixed(3));
+        }
+
+        // Caret position & visibility
+        let cx = active * pitch;
+        for (let j = 0; j < n; j++) {
+          const h = clamp01(mvs[j].val);
+          if (!glide.has(j)) continue;
+          if (mvs[j].done || Math.abs(h - clamp01(mvs[j].to)) < 0.005) {
+            glide.delete(j);
+            continue;
+          }
+          cx += j < active ? -(1 - h) * pitch : h * pitch;
+        }
+        cx = Math.min(Math.max(cx, 0), (n - 1) * pitch);
+        caretEl.style.transform = `translateX(${cx.toFixed(2)}px)`;
+
+        const showCaret = cfg.caret && focused && !cfg.disabled && !veiled && status !== 'success' && (status === 'error' || !slots[active]);
+        caretEl.toggleAttribute('data-show', showCaret);
+
+        // Success wash & checkmark
+        const o = clamp01(openMv.val);
+        washEl.style.clipPath = `inset(0 ${((1 - o) * 50).toFixed(2)}% round ${washRadius}px)`;
+        const c = checkMv.val;
+        checkEl.style.transform = `translateY(${((1 - c) * CHECK_RISE).toFixed(2)}px) scale(${(0.85 + 0.15 * Math.max(c, 0)).toFixed(3)})`;
+        checkEl.style.opacity = String(clamp01(c).toFixed(3));
+      };
+
+      const stepSpring = (sp, dt) => {
+        if (sp.done) return false;
+        if (sp.delay > 0) {
+          sp.delay -= dt;
+          return true;
+        }
+        if (sp.mode === 'tween') {
+          sp.elapsed += dt;
+          const u = clamp01(sp.elapsed / Math.max(0.01, sp.duration));
+          const eased = 1 - Math.pow(1 - u, 3);
+          sp.val = sp.startVal + (sp.to - sp.startVal) * eased;
+          if (u >= 1) {
+            sp.val = sp.to;
+            sp.done = true;
+            return false;
+          }
+          return true;
+        }
+        // Damped harmonic spring
+        const omega = (2 * Math.PI) / Math.max(0.12, sp.duration * 1.15);
+        const zeta = 1 - clamp01(sp.bounce) * 0.85;
+        let rem = dt;
+        while (rem > 0) {
+          const h = Math.min(0.008, rem);
+          rem -= h;
+          const acc = -omega * omega * (sp.val - sp.to) - 2 * zeta * omega * sp.vel;
+          sp.vel += acc * h;
+          sp.val += sp.vel * h;
+        }
+        if (Math.abs(sp.val - sp.to) < 0.002 && Math.abs(sp.vel) < 0.01) {
+          sp.val = sp.to;
+          sp.vel = 0;
+          sp.done = true;
+          return false;
+        }
+        return true;
+      };
+
+      const tick = now => {
+        raf = 0;
+        const dt = last ? Math.min(0.032, Math.max(0.001, (now - last) / 1000)) : 1 / 60;
+        last = now;
+        let anyActive = false;
+        for (const sp of [...mvs, ...drops, openMv, checkMv]) {
+          if (stepSpring(sp, dt)) anyActive = true;
+        }
+        updateDOM();
+        if (anyActive) raf = requestAnimationFrame(tick);
+        else last = 0;
+      };
+
+      function wake() {
+        if (!raf) {
+          last = performance.now();
+          raf = requestAnimationFrame(tick);
+        }
+      }
+
+      const moveActive = (next, crossed) => {
+        crossed.forEach(j => glide.add(j));
+        active = next;
+        updateDOM();
+      };
+
+      const jumpActive = next => {
+        glide.clear();
+        active = next;
+        updateDOM();
+      };
+
+      const commit = next => {
+        const prev = slots;
+        slots = next;
+        const code = next.join('');
+        updateDOM();
+        cfg.onChange(code);
+        if (!isFull(prev) && isFull(next)) cfg.onComplete(code);
+      };
+
+      const insert = (raw, from = active) => {
+        const digits = digitsOf(raw);
+        if (!digits) return;
+        const next = [...slots];
+        const crossed = [];
+        const step = reduce ? 0 : cfg.cascade;
+        let i = from;
+        for (const ch of digits) {
+          if (i >= n) break;
+          next[i] = ch;
+          land(i, (i - from) * step);
+          crossed.push(i);
+          i += 1;
+        }
+        if (!crossed.length) return;
+        commit(next);
+        moveActive(Math.min(i, n - 1), crossed);
+      };
+
+      const clearSlot = (i, stepBack = false) => {
+        if (!slots[i]) {
+          if (stepBack) jumpActive(i);
+          return;
+        }
+        const next = [...slots];
+        next[i] = '';
+        drive(i, 0);
+        commit(next);
+        if (stepBack) moveActive(i, [i]);
+      };
+
+      const setStatus = nextStatus => {
+        if (status === nextStatus) return;
+        const was = status;
+        status = nextStatus;
+        rowEl.setAttribute('data-status', status);
+        inputEl.setAttribute('aria-invalid', String(status === 'error'));
+        inputEl.readOnly = status === 'success';
+
+        if (status === 'success') {
+          veiled = true;
+          setSpringTarget(openMv, 1, { duration: WASH_IN, mode: 'tween' });
+          drops.forEach((d, k) => setSpringTarget(d, 1, { delayMs: (SINK_DELAY + k * SINK_STEP) * 1000, duration: 0.3, bounce: 0 }));
+          setSpringTarget(checkMv, 1, { delayMs: CHECK_DELAY * 1000, duration: 0.35, bounce: cfg.bounce });
+          updateDOM();
+          return;
+        }
+
+        if (was === 'success') {
+          setSpringTarget(checkMv, 0, { duration: 0.15, mode: 'tween' });
+          setSpringTarget(openMv, 0, { delayMs: 60, duration: WASH_OUT, mode: 'tween' });
+          drops.forEach(d => setSpringTarget(d, 0, { delayMs: 100, duration: 0.3, bounce: 0 }));
+          setTimeout(() => {
+            if (status !== 'success') {
+              veiled = false;
+              updateDOM();
+            }
+          }, 280);
+        }
+
+        if (status === 'error') {
+          const filled = slots.map((c, i) => (c ? i : -1)).filter(i => i >= 0);
+          if (!filled.length) return;
+          filled.reverse();
+          draining = true;
+          const step = reduce ? 0 : cfg.cascade;
+          filled.forEach((i, k) => drive(i, 0, k * step));
+          moveActive(0, slots.map((_, j) => j));
+          clearTimeout(drainTimer);
+          drainTimer = setTimeout(() => {
+            draining = false;
+            shownChars = Array.from({ length: n }, () => '');
+            commit(Array.from({ length: n }, () => ''));
+            setStatus('idle');
+          }, reduce ? 300 : (filled.length - 1) * step + cfg.settle * 1000);
+        }
+        updateDOM();
+      };
+
+      const isBusy = () => cfg.disabled || draining || status === 'success';
+
+      inputEl.addEventListener('keydown', e => {
+        if (isBusy() || e.metaKey || e.ctrlKey || e.altKey) return;
+        const k = e.key;
+        if (/^[0-9]$/.test(k)) {
+          e.preventDefault();
+          insert(k);
+        } else if (k === 'Backspace') {
+          e.preventDefault();
+          if (slots[active]) clearSlot(active);
+          else if (active > 0) clearSlot(active - 1, true);
+        } else if (k === 'Delete') {
+          e.preventDefault();
+          clearSlot(active);
+        } else if (k === 'ArrowLeft') {
+          e.preventDefault();
+          jumpActive(Math.max(active - 1, 0));
+        } else if (k === 'ArrowRight') {
+          e.preventDefault();
+          jumpActive(Math.min(active + 1, n - 1));
+        } else if (k === 'Home') {
+          e.preventDefault();
+          jumpActive(0);
+        } else if (k === 'End') {
+          e.preventDefault();
+          jumpActive(n - 1);
+        }
+      });
+
+      inputEl.addEventListener('paste', e => {
+        if (isBusy()) return;
+        e.preventDefault();
+        insert(e.clipboardData?.getData('text') || '');
+      });
+
+      inputEl.addEventListener('input', e => {
+        if (isBusy()) return;
+        const d = digitsOf(e.target.value);
+        e.target.value = '';
+        if (!d) return;
+        insert(d, d.length === 1 ? active : 0);
+      });
+
+      rowEl.addEventListener('mousedown', e => {
+        if (cfg.disabled) return;
+        e.preventDefault();
+        if (!draining && status !== 'success') {
+          const rect = rowEl.getBoundingClientRect();
+          const zoom = rect.width / (rowEl.offsetWidth || rect.width) || 1;
+          const i = Math.floor((e.clientX - rect.left) / zoom / pitch);
+          jumpActive(Math.max(0, Math.min(i, firstEmptyOf(slots))));
+        }
+        inputEl.focus();
+      });
+
+      inputEl.addEventListener('focus', () => {
+        focused = true;
+        rowEl.setAttribute('data-focused', '');
+        updateDOM();
+      });
+
+      inputEl.addEventListener('blur', () => {
+        focused = false;
+        rowEl.removeAttribute('data-focused');
+        updateDOM();
+      });
+
+      updateDOM();
+
+      return {
+        focus: () => inputEl.focus(),
+        getValue: () => slots.join(''),
+        setStatus,
+        reset: () => {
+          clearTimeout(drainTimer);
+          draining = false;
+          veiled = false;
+          status = 'idle';
+          rowEl.setAttribute('data-status', 'idle');
+          slots = Array.from({ length: n }, () => '');
+          shownChars = Array.from({ length: n }, () => '');
+          active = 0;
+          [...mvs, ...drops, openMv, checkMv].forEach(sp => {
+            sp.val = 0;
+            sp.vel = 0;
+            sp.to = 0;
+            sp.done = true;
+          });
+          updateDOM();
+        }
+      };
+    }
+
+    // =========================================================================
+    // COMPONENT: SlingButton (Vanilla JS Port of React Bits <SlingButton />)
+    // =========================================================================
+    function createSlingButton(mountEl, options = {}) {
+      const cfg = {
+        onSend: options.onSend || (() => {}),
+        padColor: options.padColor ?? '#f6f8ff',
+        iconColor: options.iconColor ?? '#070a13',
+        accentColor: options.accentColor ?? '#a5d8ff',
+        wellColor: options.wellColor ?? 'rgba(13, 20, 38, 0.92)',
+        bandColor: options.bandColor ?? 'rgba(165, 216, 255, 0.3)',
+        size: options.size ?? 56,
+        strokeWidth: options.strokeWidth ?? 3,
+        armAt: options.armAt ?? 48,
+        maxPull: options.maxPull ?? 160,
+        launchSpeed: options.launchSpeed ?? 2600,
+        recoil: options.recoil ?? 0.2,
+        flight: options.flight ?? 120,
+        particles: options.particles ?? 14,
+        spread: options.spread ?? 60,
+        axis: options.axis ?? 'any',
+        tapSends: options.tapSends ?? true,
+        ariaLabel: options.ariaLabel ?? 'Send'
+      };
+
+      const GAP = 4;
+      const SLOP = { fine: 4, coarse: 8 };
+      const FINGER_MAX = 3000;
+      const HAND_MAX = 6000;
+      const CANCEL = 0.5;
+      const POWER_CAP = 1.5;
+      const DOT_MS = 300;
+      const EASE_OUT = 'cubic-bezier(0.23, 1, 0.32, 1)';
+
+      const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+      const rubberband = (o, dim, c = 0.55) => (o * dim * c) / (dim + c * Math.abs(o));
+
+      const R = cfg.maxPull;
+      const ARM = Math.min(cfg.armAt, 0.8 * R);
+      const wellR = cfg.size / 2 + GAP + cfg.strokeWidth;
+      const padR = cfg.size / 2 - cfg.strokeWidth / 2;
+      const arcR = wellR;
+      const H = wellR + cfg.strokeWidth + 2;
+      const DOT = Math.max(6, Math.round(cfg.size / 7));
+      const count = Math.max(0, Math.round(cfg.particles));
+      const iconSize = Math.round(cfg.size * 0.4);
+
+      const reduce = window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches ?? false;
+
+      const root = document.createElement('span');
+      root.className = 'sling-button';
+      root.style.setProperty('--sl-size', `${cfg.size}px`);
+      root.style.setProperty('--sl-svg', `${2 * H}px`);
+      root.style.setProperty('--sl-pad', cfg.padColor);
+      root.style.setProperty('--sl-icon', cfg.iconColor);
+      root.style.setProperty('--sl-accent', cfg.accentColor);
+      root.style.setProperty('--sl-well', cfg.wellColor);
+      root.style.setProperty('--sl-band', cfg.bandColor);
+      root.style.setProperty('--sl-stroke', `${cfg.strokeWidth}px`);
+      root.style.setProperty('--sl-dot', `${DOT}px`);
+
+      const dotsHtml = Array.from({ length: count }, () => `<span class="sling-button__dot" aria-hidden="true"></span>`).join('');
+
+      root.innerHTML = `
+        <svg class="sling-button__fx" viewBox="${-H} ${-H} ${2 * H} ${2 * H}" aria-hidden="true">
+          <g class="sling-button__tension" style="opacity: 0">
+            <path class="sling-button__band" />
+            <path class="sling-button__band sling-button__band--hot" />
+          </g>
+          <circle class="sling-button__well" r="${wellR}" />
+          <circle class="sling-button__arc" r="${arcR}" pathLength="1" stroke-dasharray="0 1" style="opacity: 0" />
+        </svg>
+        ${dotsHtml}
+        <span class="sling-button__move">
+          <button type="button" class="sling-button__pad" aria-label="${cfg.ariaLabel}">
+            <span class="sling-button__face">
+              <span class="sling-button__icon">
+                <svg width="${iconSize}" height="${iconSize}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M12 4V20" />
+                  <path d="M6 10L12 4L18 10" />
+                </svg>
+              </span>
+            </span>
+          </button>
+        </span>
+      `;
+
+      mountEl.replaceWith(root);
+
+      const padEl = root.querySelector('.sling-button__pad');
+      const moveEl = root.querySelector('.sling-button__move');
+      const fxEl = root.querySelector('.sling-button__tension');
+      const bandEl = root.querySelector('.sling-button__band:not(.sling-button__band--hot)');
+      const hotEl = root.querySelector('.sling-button__band--hot');
+      const arcEl = root.querySelector('.sling-button__arc');
+      const iconEl = root.querySelector('.sling-button__icon');
+      const dotEls = Array.from(root.querySelectorAll('.sling-button__dot'));
+
+      let px = 0, py = 0, vx = 0, vy = 0;
+      let springRaf = 0, springLast = 0, grip = null;
+      let dir = { ux: 0, uy: -1 };
+      let armed = false, power = 0, dotPending = false, dotTimer = 0, skipClick = false;
+
+      const aimIcon = (ux, uy, dist) => {
+        const angle = (Math.atan2(-uy, -ux) * 180) / Math.PI + 90;
+        iconEl.style.transition = 'none';
+        iconEl.style.transform = `rotate(${angle * clamp(dist / 12, 0, 1)}deg)`;
+      };
+
+      const relaxIcon = () => {
+        iconEl.style.transition = reduce ? 'none' : 'transform 360ms cubic-bezier(0.23, 1, 0.32, 1)';
+        iconEl.style.transform = 'rotate(0deg)';
+      };
+
+      const launchDot = () => {
+        dotPending = false;
+        clearTimeout(dotTimer);
+        const { ux, uy } = dir;
+        relaxIcon();
+        const base = Math.atan2(-uy, -ux);
+        const cone = (cfg.spread * Math.PI) / 180;
+        const push = 0.85 + 0.35 * power;
+
+        dotEls.forEach((dot, i) => {
+          const lead = i === 0;
+          const angle = base + (lead ? 0 : (Math.random() + Math.random() - 1) * (cone / 2));
+          const cx = Math.cos(angle);
+          const cy = Math.sin(angle);
+          const reach = (lead ? cfg.flight : cfg.flight * (0.3 + Math.random())) * push;
+          const drift = lead ? 0 : (Math.random() - 0.5) * cfg.flight * 0.4;
+          const scale = lead ? 1 : 0.3 + Math.random() * 0.6;
+          const shrink = lead ? 0.6 : scale * (0.2 + Math.random() * 0.4);
+          const duration = lead ? DOT_MS : DOT_MS * (0.7 + Math.random());
+          const delay = lead ? 0 : Math.random() * 70;
+          const to = wellR + reach;
+
+          dot.animate(
+            [
+              { transform: `translate(${cx * wellR}px, ${cy * wellR}px) scale(${scale})` },
+              { transform: `translate(${cx * to - cy * drift}px, ${cy * to + cx * drift}px) scale(${shrink})` }
+            ],
+            { duration, delay, easing: EASE_OUT, fill: 'none' }
+          );
+          dot.animate(
+            [
+              { opacity: 1, offset: 0 },
+              { opacity: 1, offset: 0.55 },
+              { opacity: 0, offset: 1 }
+            ],
+            { duration, delay, easing: 'linear', fill: 'none' }
+          );
+        });
+      };
+
+      const paint = () => {
+        moveEl.style.transform = `translate(${px.toFixed(2)}px, ${py.toFixed(2)}px)`;
+        const { ux, uy } = dir;
+        const proj = px * ux + py * uy;
+        const p = clamp(proj / ARM, 0, 1);
+        const dist = Math.hypot(px, py);
+        let d = '';
+        if (dist > 0.5) {
+          const a = Math.atan2(py, px);
+          const b = Math.acos(clamp((wellR - padR) / dist, -1, 1));
+          d = [a + b, a - b]
+            .map(t => {
+              const cx = Math.cos(t);
+              const cy = Math.sin(t);
+              return `M${(wellR * cx).toFixed(2)},${(wellR * cy).toFixed(2)}L${(px + padR * cx).toFixed(2)},${(py + padR * cy).toFixed(2)}`;
+            })
+            .join('');
+        }
+        bandEl.setAttribute('d', d);
+        hotEl.setAttribute('d', d);
+        hotEl.style.opacity = String(p);
+        fxEl.style.opacity = String(clamp(proj / 6, 0, 1));
+        arcEl.setAttribute('stroke-dasharray', `${p} ${1 - p}`);
+        arcEl.setAttribute('stroke-dashoffset', String(p / 2));
+        arcEl.style.opacity = p > 0.01 ? '1' : '0';
+        if (grip) aimIcon(ux, uy, dist);
+        arcEl.setAttribute('transform', `rotate(${(Math.atan2(-uy, -ux) * 180) / Math.PI})`);
+        if (dotPending && proj <= cfg.size / 4) launchDot();
+      };
+
+      const stopSpring = () => {
+        if (springRaf) {
+          cancelAnimationFrame(springRaf);
+          springRaf = 0;
+        }
+      };
+
+      const startSpring = (v0x, v0y) => {
+        stopSpring();
+        if (reduce) {
+          px = 0; py = 0; vx = 0; vy = 0;
+          paint();
+          return;
+        }
+        vx = v0x; vy = v0y;
+        springLast = performance.now();
+        const omega = 22;
+        const zeta = 1 - clamp(cfg.recoil, 0, 1) * 0.75;
+
+        const step = now => {
+          const frameDt = Math.min(0.032, Math.max(0.001, (now - springLast) / 1000));
+          springLast = now;
+          let rem = frameDt;
+          while (rem > 0) {
+            const dt = Math.min(0.008, rem);
+            rem -= dt;
+            const ax = -omega * omega * px - 2 * zeta * omega * vx;
+            const ay = -omega * omega * py - 2 * zeta * omega * vy;
+            vx += ax * dt;
+            vy += ay * dt;
+            px += vx * dt;
+            py += vy * dt;
+          }
+          paint();
+          if (Math.hypot(px, py) < 0.15 && Math.hypot(vx, vy) < 2) {
+            px = 0; py = 0; vx = 0; vy = 0;
+            paint();
+            springRaf = 0;
+            return;
+          }
+          springRaf = requestAnimationFrame(step);
+        };
+        springRaf = requestAnimationFrame(step);
+      };
+
+      const setArmedState = next => {
+        if (armed === next) return;
+        armed = next;
+        if (armed) {
+          root.setAttribute('data-armed', '');
+          padEl.setAttribute('data-armed', '');
+        } else {
+          root.removeAttribute('data-armed');
+          padEl.removeAttribute('data-armed');
+        }
+      };
+
+      const triggerProgrammaticSend = () => {
+        dir = { ux: 0, uy: 1 };
+        power = 0.5;
+        dotPending = true;
+        dotTimer = setTimeout(launchDot, 80);
+        startSpring(0, -900);
+        cfg.onSend();
+      };
+
+      padEl.addEventListener('pointerdown', e => {
+        if (grip || e.button !== 0) return;
+        const rect = root.getBoundingClientRect();
+        const scale = rect.width / (root.offsetWidth || rect.width) || 1;
+        stopSpring();
+        const dNow = Math.hypot(px, py);
+        const dClamped = Math.min(dNow, 0.95 * R);
+        const rawNow = dNow > 0.5 ? (R * dClamped) / (R - dClamped) : 0;
+        grip = {
+          id: e.pointerId,
+          startX: e.clientX,
+          startY: e.clientY,
+          scale,
+          moved: false,
+          hist: [],
+          rawOrigin: dNow > 0.5 ? { x: (rawNow * px) / dNow, y: (rawNow * py) / dNow } : { x: 0, y: 0 },
+          slop: e.pointerType === 'touch' ? SLOP.coarse : SLOP.fine
+        };
+        try { padEl.setPointerCapture(e.pointerId); } catch {}
+        padEl.setAttribute('data-held', '');
+      });
+
+      padEl.addEventListener('pointermove', e => {
+        if (!grip || grip.id !== e.pointerId) return;
+        const dx = (e.clientX - grip.startX) / grip.scale;
+        const dy = (e.clientY - grip.startY) / grip.scale;
+        let rx = grip.rawOrigin.x + dx;
+        let ry = grip.rawOrigin.y + dy;
+        if (cfg.axis === 'horizontal') ry = rubberband(ry, cfg.size / 4);
+        else if (cfg.axis === 'vertical') rx = rubberband(rx, cfg.size / 4);
+        if (!grip.moved && Math.hypot(dx, dy) > grip.slop) grip.moved = true;
+        const raw = Math.hypot(rx, ry);
+        if (raw < 0.01) return;
+        const d = (R * raw) / (R + raw);
+        const ux = rx / raw;
+        const uy = ry / raw;
+        dir = { ux, uy };
+        px = d * ux;
+        py = d * uy;
+        paint();
+
+        const t = performance.now();
+        grip.hist.push({ x: px, y: py, t });
+        while (grip.hist.length > 4 || t - grip.hist[0].t > 80) grip.hist.shift();
+        setArmedState(d >= ARM);
+      });
+
+      const release = (pointerId, cancelled) => {
+        if (!grip || grip.id !== pointerId) return;
+        const g = grip;
+        grip = null;
+        skipClick = true;
+        try { padEl.releasePointerCapture(pointerId); } catch {}
+        const d = Math.hypot(px, py);
+        const p = d / ARM;
+        const { ux, uy } = dir;
+        let fvx = 0, fvy = 0;
+        if (!cancelled && g.hist.length > 1) {
+          const a = g.hist[0];
+          const b = g.hist[g.hist.length - 1];
+          const dt = b.t - a.t;
+          if (dt > 0 && performance.now() - b.t < 50) {
+            fvx = ((b.x - a.x) / dt) * 1000;
+            fvy = ((b.y - a.y) / dt) * 1000;
+          }
+        }
+        const fm = Math.hypot(fvx, fvy);
+        if (fm > FINGER_MAX) {
+          fvx *= FINGER_MAX / fm;
+          fvy *= FINGER_MAX / fm;
+        }
+        if (!g.moved) {
+          relaxIcon();
+          if (cfg.tapSends && !cancelled) triggerProgrammaticSend();
+        } else {
+          const fire = armed && !cancelled;
+          const launch = fire ? cfg.launchSpeed * Math.min(p, POWER_CAP) : CANCEL * cfg.launchSpeed * Math.min(p, 1);
+          let v0x = fvx - ux * launch;
+          let v0y = fvy - uy * launch;
+          const m = Math.hypot(v0x, v0y);
+          if (m > HAND_MAX) {
+            v0x *= HAND_MAX / m;
+            v0y *= HAND_MAX / m;
+          }
+          if (!fire) relaxIcon();
+          if (fire) {
+            cfg.onSend();
+            if (reduce) {
+              root.setAttribute('data-sent', '');
+              setTimeout(() => root.removeAttribute('data-sent'), 200);
+            } else {
+              power = clamp((Math.min(p, POWER_CAP) - 1) / (POWER_CAP - 1), 0, 1);
+              dotPending = true;
+              dotTimer = setTimeout(launchDot, 150);
+            }
+          }
+          startSpring(v0x, v0y);
+        }
+        setArmedState(false);
+        padEl.removeAttribute('data-held');
+      };
+
+      padEl.addEventListener('pointerup', e => release(e.pointerId, false));
+      padEl.addEventListener('pointercancel', e => release(e.pointerId, true));
+      padEl.addEventListener('lostpointercapture', e => release(e.pointerId, true));
+      padEl.addEventListener('keydown', e => {
+        if (e.key === 'Escape' && grip) release(grip.id, true);
+      });
+      padEl.addEventListener('click', () => {
+        if (skipClick) {
+          skipClick = false;
+          return;
+        }
+        triggerProgrammaticSend();
+      });
+
+      paint();
+      return { triggerSend: triggerProgrammaticSend };
+    }
 
     // =========================================================================
     // PLACEHOLDER QR CODE GENERATOR WITH EMBEDDED SPARK SVG LOGO
@@ -483,25 +2218,52 @@
       `;
     }
 
+    function renderSparkQrLoading(container) {
+      container.innerHTML = `
+        <svg class="qr-loading-emblem" viewBox="0 0 256 256" fill="none" xmlns="http://www.w3.org/2000/svg" aria-label="Loading Spark QR Code">
+          <defs>
+            <linearGradient id="qrl-bg" x1="36" y1="20" x2="220" y2="236" gradientUnits="userSpaceOnUse">
+              <stop offset="0%" stop-color="#171f36" />
+              <stop offset="52%" stop-color="#0d1222" />
+              <stop offset="100%" stop-color="#070a13" />
+            </linearGradient>
+            <linearGradient id="qrl-border" x1="28" y1="16" x2="228" y2="240" gradientUnits="userSpaceOnUse">
+              <stop offset="0%" stop-color="#6980d6" />
+              <stop offset="55%" stop-color="#415296" />
+              <stop offset="100%" stop-color="#283361" />
+            </linearGradient>
+            <linearGradient id="qrl-swoosh" x1="48" y1="184" x2="212" y2="72" gradientUnits="userSpaceOnUse">
+              <stop offset="0%" stop-color="#6c83d8" />
+              <stop offset="50%" stop-color="#8399e8" />
+              <stop offset="100%" stop-color="#768ce0" />
+            </linearGradient>
+          </defs>
+          <rect x="8" y="8" width="240" height="240" rx="56" fill="url(#qrl-bg)" stroke="url(#qrl-border)" stroke-width="5" />
+          <path d="M 144 84 C 169 65, 204 59, 212 75 C 219 89, 200 116, 174 134 C 188 112, 198 92, 192 82 C 186 73, 164 76, 144 84 Z" fill="url(#qrl-swoosh)" />
+          <path d="M 82 134 C 56 152, 42 172, 50 184 C 58 195, 84 192, 108 182 C 86 184, 68 183, 64 174 C 59 164, 68 148, 82 134 Z" fill="url(#qrl-swoosh)" />
+          <path d="M 128 38 C 131 96, 160 125, 218 128 C 160 131, 131 160, 128 218 C 125 160, 96 131, 38 128 C 96 125, 125 96, 128 38 Z" fill="#ffffff" />
+        </svg>
+      `;
+    }
+
     function renderSparkQrFromMatrix(container, N, bits) {
-      if (!container || !N || !bits || bits.length < N * N) return;
-      const logoBoxSize = Math.max(7.2, Math.round(N * 0.235 * 10) / 10);
-      const halfClear = logoBoxSize / 2 + 0.35;
-      const center = N / 2;
+      if (!N || !bits || bits.length < N * N) return;
+      const logoBoxSize = Math.max(6.4, Math.min(N * 0.255, 9.2));
+      const logoOffset = (N - logoBoxSize) / 2;
+      const clearMin = logoOffset - 0.55;
+      const clearMax = logoOffset + logoBoxSize + 0.55;
+      const scale = logoBoxSize / 256;
 
       let rects = '';
       for (let r = 0; r < N; r++) {
         for (let c = 0; c < N; c++) {
           if (bits.charCodeAt(r * N + c) !== 49) continue;
-          if (Math.abs(r + 0.5 - center) <= halfClear && Math.abs(c + 0.5 - center) <= halfClear) {
-            continue;
-          }
+          const cx = c + 0.43;
+          const cy = r + 0.43;
+          if (cx >= clearMin && cx <= clearMax && cy >= clearMin && cy <= clearMax) continue;
           rects += `<rect x="${c}" y="${r}" width="0.86" height="0.86" rx="0.18" fill="#f6f8ff" />`;
         }
       }
-
-      const logoOffset = (N - logoBoxSize) / 2;
-      const scale = logoBoxSize / 256;
 
       container.innerHTML = `
         <svg class="qr-svg" viewBox="0 0 ${N} ${N}" fill="none" xmlns="http://www.w3.org/2000/svg" aria-label="Spark QR Code">
@@ -534,7 +2296,7 @@
     }
 
     // =========================================================================
-    // COMPONENT 1: GradientASCII (Vanilla WebGL2)
+    // COMPONENT: GradientASCII (Vanilla WebGL2)
     // =========================================================================
     function initGradientASCII(container, userOptions = {}, onIntroComplete = () => {}) {
       const canvas = container.querySelector('.gradient-ascii-canvas');
@@ -687,41 +2449,6 @@
         return vec3(rim, sky, smoothstep(0.18, 0.62, edge));
       }
 
-      vec3 pinch(vec2 p, float time, out float order) {
-        float span = 0.5 * max(uAspect, 0.75);
-        float x = p.x / span;
-        float sway = 0.02 * sin(x * 1.7 + time * 0.55);
-        float breathe = 1.0 + 0.06 * sin(time * 0.8);
-        float width = (0.13 + 0.22 * x * x) * breathe * mix(0.85, 1.2, uSoftness);
-        float y = abs(p.y - sway) / width;
-        float t = exp(-pow(y, 2.2)) * (0.42 + 0.58 * exp(-x * x * 1.8));
-        order = clamp(abs(p.y - sway) * 2.4 + abs(x) * 0.3, 0.0, 1.0);
-        return vec3(t, t, 0.0);
-      }
-
-      vec3 rise(vec2 p, float time, out float order) {
-        float wide = max(uAspect, 0.9);
-        vec2 center = vec2(0.05 * sin(time * 0.45) * wide, -0.7);
-        vec2 radius = vec2(0.82 * wide, 0.64 * (1.0 + 0.04 * sin(time * 0.8)));
-        float d = length((p - center) / radius);
-        float soft = mix(0.6, 1.15, uSoftness);
-        float t = clamp(pow(clamp(1.0 - d, 0.0, 1.0), soft) * 1.35, 0.0, 1.0);
-        order = clamp((d - 0.2) * 1.3, 0.0, 1.0);
-        return vec3(t, t, 0.0);
-      }
-
-      vec3 eclipse(vec2 p, float time, out float order) {
-        float fit = min(1.0, uAspect * 1.25);
-        float r = 0.23 * fit * (1.0 + 0.015 * sin(time * 0.9));
-        float angle = atan(p.y, p.x);
-        float rays = noise(vec2(cos(angle), sin(angle)) * 2.2 + time * 0.08) * 0.8 + 0.6;
-        float d = length(p) - r;
-        float reach = mix(0.07, 0.15, uSoftness) * rays * fit;
-        float t = smoothstep(-0.006, 0.006 + 0.02 * uSoftness, d) * exp(-max(d, 0.0) / reach);
-        order = clamp(d * 2.0, 0.0, 1.0);
-        return vec3(t, t, 0.0);
-      }
-
       vec4 tone(float t) {
         float x = smoothstep(0.3, 1.0, t) * float(uCount - 1);
         int index = int(floor(x));
@@ -736,13 +2463,9 @@
           noise(q * 1.6 + uSeed + vec2(0.0, time * 0.3)),
           noise(q * 1.6 + uSeed.yx + vec2(4.3, -time * 0.24))
         ) - 0.5;
-        q += warp * uFlow * (uShape == 3 ? 0.04 : 0.18);
+        q += warp * uFlow * 0.18;
         float order = 0.0;
-        vec3 shape;
-        if (uShape == 0) shape = horizon(q, time, order);
-        else if (uShape == 1) shape = pinch(q, time, order);
-        else if (uShape == 2) shape = rise(q, time, order);
-        else shape = eclipse(q, time, order);
+        vec3 shape = horizon(q, time, order);
 
         float reveal = clamp((uIntro * 1.45 - order) / 0.45, 0.0, 1.0);
         reveal = reveal * reveal * (3.0 - 2.0 * reveal);
@@ -826,12 +2549,8 @@
         float focus = step(hash12(cell * 0.71 + 9.2 + uSeedValue), uDepth);
         float coverage = sampleGlyph(index, local, coord, focus * 1.2);
         float alpha = uOpacity * present * cutoff * coverage * mix(1.0, 0.35 + 0.65 * level, 0.55) * (1.0 - focus * 0.5);
-        if (uLight < 0.5) {
-          vec3 light = field.rgb * 0.55 + vec3(0.03) * field.a;
-          return vec4(light * alpha, 0.6 * field.a * alpha);
-        }
-        vec3 ink = visible * 0.8;
-        return vec4(ink * alpha, alpha);
+        vec3 light = field.rgb * 0.55 + vec3(0.03) * field.a;
+        return vec4(light * alpha, 0.6 * field.a * alpha);
       }
       `;
 
@@ -874,13 +2593,7 @@
         vec4 base = texture(uField, vUv) * uGradient;
         vec4 glyph = glyphAt(gl_FragCoord.xy);
         vec4 halo = texture(uHalo, vUv) * uGlow;
-        vec4 color;
-        if (uLight < 0.5) {
-          color = base + glyph + halo;
-        } else {
-          color = glyph + base * (1.0 - glyph.a);
-          color += halo * 0.6 * (1.0 - color.a);
-        }
+        vec4 color = base + glyph + halo;
         float grain = (hash12(gl_FragCoord.xy + uFrame * vec2(17.0, 59.0)) + hash12(gl_FragCoord.xy * 1.31 + uFrame * 7.0) - 1.0) * uGrain;
         float body = clamp(color.a, 0.0, 1.0);
         color.rgb += grain * (0.25 + body) * 0.5;
@@ -1045,34 +2758,16 @@
       const trailData = new Float32Array(MAX_TRAIL * 4);
       const trail = [];
       const pointer = { x: 0, y: 0, inside: false };
-      let atlas = null;
-      let atlasKey = '';
-      let paletteKey = '';
-      let time = 0;
-      let glyphTime = 0;
+      let atlas = null, atlasKey = '', paletteKey = '';
+      let time = 0, glyphTime = 0;
       let introClock = s.intro && !reduce ? 0 : 1;
       let introDoneNotified = introClock >= 1;
       if (introDoneNotified) onIntroComplete();
 
-      let frameSeed = 0;
-      let grainClock = 0;
-      let raf = 0;
-      let last = 0;
-      let visible = true;
-      let disposed = false;
-      let ready = !parallel;
+      let frameSeed = 0, grainClock = 0, raf = 0, last = 0, visible = true, disposed = false, ready = !parallel;
 
       const linked = () =>
         !parallel || programs.every(item => gl.getProgramParameter(item.program, parallel.COMPLETION_STATUS_KHR));
-
-      const release = () => {
-        if (gl.isContextLost()) return;
-        if (!ready && !linked()) {
-          requestAnimationFrame(release);
-          return;
-        }
-        programs.forEach(item => gl.deleteProgram(item.program));
-      };
 
       const syncAtlas = () => {
         const key = `${s.fontFamily}|${s.characters}`;
@@ -1204,11 +2899,7 @@
         view.ratio = Math.min(s.dpr || window.devicePixelRatio || 1, 2);
         canvas.width = Math.max(1, Math.round(view.width * view.ratio));
         canvas.height = Math.max(1, Math.round(view.height * view.ratio));
-        sizeTarget(
-          fieldTarget,
-          Math.max(1, Math.round(canvas.width / 2)),
-          Math.max(1, Math.round(canvas.height / 2))
-        );
+        sizeTarget(fieldTarget, Math.max(1, Math.round(canvas.width / 2)), Math.max(1, Math.round(canvas.height / 2)));
         const haloWidth = Math.max(1, Math.round(canvas.width / 4));
         const haloHeight = Math.max(1, Math.round(canvas.height / 4));
         sizeTarget(haloA, haloWidth, haloHeight);
@@ -1218,9 +2909,7 @@
       };
 
       const updateInput = dt => {
-        trail.forEach(point => {
-          point.age += dt;
-        });
+        trail.forEach(point => { point.age += dt; });
         while (trail.length && trail[trail.length - 1].age > TRAIL_LIFE) trail.pop();
         for (let i = 0; i < MAX_TRAIL; i++) {
           const point = trail[i];
@@ -1231,9 +2920,7 @@
           const k = 1 - point.age / TRAIL_LIFE;
           trailData.set([point.x, point.y, k * k, 0], i * 4);
         }
-        clicks.forEach(click => {
-          click.age += dt;
-        });
+        clicks.forEach(click => { click.age += dt; });
         while (clicks.length && clicks[clicks.length - 1].age > CLICK_LIFE) clicks.pop();
         for (let i = 0; i < MAX_CLICKS; i++) {
           const click = clicks[i];
@@ -1247,29 +2934,6 @@
         }
       };
 
-      function dispose() {
-        if (disposed) return;
-        disposed = true;
-        cancelAnimationFrame(raf);
-        resizeObserver.disconnect();
-        intersection.disconnect();
-        window.removeEventListener('pointermove', onPointerMove);
-        window.removeEventListener('pointerdown', onPointerDown);
-        document.removeEventListener('visibilitychange', onVisibility);
-        [fieldTarget, haloA, haloB].forEach(target => {
-          target.textures.forEach(texture => gl.deleteTexture(texture));
-          gl.deleteFramebuffer(target.framebuffer);
-        });
-        if (atlas) gl.deleteTexture(atlas.texture);
-        gl.deleteVertexArray(vao);
-        if (canvas.isConnected) {
-          release();
-        } else {
-          programs.forEach(item => gl.deleteProgram(item.program));
-          gl.getExtension('WEBGL_lose_context')?.loseContext();
-        }
-      }
-
       const frame = now => {
         raf = 0;
         if (disposed || !visible || document.hidden) return;
@@ -1278,10 +2942,7 @@
             raf = requestAnimationFrame(frame);
             return;
           }
-          if (!programs.every(item => resolve(item))) {
-            dispose();
-            return;
-          }
+          if (!programs.every(item => resolve(item))) return;
           ready = true;
         }
         const dt = last ? clamp((now - last) / 1000, 0.001, 0.05) : 1 / 60;
@@ -1323,7 +2984,7 @@
         pointer.y = y - 0.5;
       };
 
-      const onPointerMove = event => {
+      window.addEventListener('pointermove', event => {
         locate(event);
         if (!pointer.inside || !s.mouseInteraction || reduce) return;
         const head = trail[0];
@@ -1339,41 +3000,27 @@
         trail.unshift({ x: pointer.x, y: pointer.y, age: 0 });
         trail.length = Math.min(trail.length, MAX_TRAIL);
         wake();
-      };
+      }, { passive: true });
 
-      const onPointerDown = event => {
+      window.addEventListener('pointerdown', event => {
         locate(event);
         if (!pointer.inside || !s.clickEffect || reduce) return;
         clicks.unshift({ x: pointer.x, y: pointer.y, age: 0 });
         if (clicks.length > MAX_CLICKS) clicks.pop();
         wake();
-      };
+      }, { passive: true });
 
-      const onVisibility = () => {
-        last = 0;
-        wake();
-      };
-
-      const resizeObserver = new ResizeObserver(resize);
-      resizeObserver.observe(container);
-      const intersection = new IntersectionObserver(entries => {
+      new ResizeObserver(resize).observe(container);
+      new IntersectionObserver(entries => {
         visible = entries.some(entry => entry.isIntersecting);
-        if (visible) {
-          last = 0;
-          wake();
-        }
-      });
-      intersection.observe(container);
-      window.addEventListener('pointermove', onPointerMove, { passive: true });
-      window.addEventListener('pointerdown', onPointerDown, { passive: true });
-      document.addEventListener('visibilitychange', onVisibility);
+        if (visible) { last = 0; wake(); }
+      }).observe(container);
+      document.addEventListener('visibilitychange', () => { last = 0; wake(); });
       resize();
-
-      return dispose;
     }
 
     // =========================================================================
-    // COMPONENT 2: TechText + Spark Vector Glyph + Dissolve Transition
+    // COMPONENT: TechText + Spark Vector Glyph + Dissolve Transition
     // =========================================================================
     function initTechText(container, userOptions = {}, onIntroComplete = () => {}) {
       const canvas = container.querySelector('.tech-text-canvas');
@@ -1382,54 +3029,38 @@
       const scratchCtx = scratch.getContext('2d');
       if (!container || !canvas || !ctx || !scratchCtx) {
         onIntroComplete();
-        return { destroy: () => {}, dissolve: () => {} };
+        return { dissolve: () => {} };
       }
 
       const LABEL_FONT = '10px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
-      const FALLOFF_STEPS = 8;
-      const SPRING = 320;
       const INHERIT = /^(currentcolor|inherit)$/i;
       const INTRO_DELAY = 0.15;
-      const KICK_DECAY = 0.62;
 
-      const RAW_STAR = new Path2D(
-        'M 128 38 C 131 96, 160 125, 218 128 C 160 131, 131 160, 128 218 C 125 160, 96 131, 38 128 C 96 125, 125 96, 128 38 Z'
-      );
-      const RAW_SWOOSH_TOP = new Path2D(
-        'M 144 84 C 169 65, 204 59, 212 75 C 219 89, 200 116, 174 134 C 188 112, 198 92, 192 82 C 186 73, 164 76, 144 84 Z'
-      );
-      const RAW_SWOOSH_BOTTOM = new Path2D(
-        'M 82 134 C 56 152, 42 172, 50 184 C 58 195, 84 192, 108 182 C 86 184, 68 183, 64 174 C 59 164, 68 148, 82 134 Z'
-      );
+      const RAW_STAR = new Path2D('M 128 38 C 131 96, 160 125, 218 128 C 160 131, 131 160, 128 218 C 125 160, 96 131, 38 128 C 96 125, 125 96, 128 38 Z');
+      const RAW_SWOOSH_TOP = new Path2D('M 144 84 C 169 65, 204 59, 212 75 C 219 89, 200 116, 174 134 C 188 112, 198 92, 192 82 C 186 73, 164 76, 144 84 Z');
+      const RAW_SWOOSH_BOTTOM = new Path2D('M 82 134 C 56 152, 42 172, 50 184 C 58 195, 84 192, 108 182 C 86 184, 68 183, 64 174 C 59 164, 68 148, 82 134 Z');
 
       const s = {
-        text: userOptions.text ?? 'React Bits',
+        text: userOptions.text ?? 'Spark',
         fontFamily: userOptions.fontFamily ?? '',
         fontWeight: userOptions.fontWeight ?? 600,
-        fontSize: userOptions.fontSize ?? 150,
+        fontSize: userOptions.fontSize ?? 110,
         letterSpacing: userOptions.letterSpacing ?? -0.05,
         color: userOptions.color ?? 'currentColor',
         accentColor: userOptions.accentColor ?? 'currentColor',
         swooshColor: userOptions.swooshColor ?? '#8399e8',
         align: userOptions.align ?? 'center',
-        reach: userOptions.reach ?? 200,
-        softness: userOptions.softness ?? 0.7,
         dashLength: userOptions.dashLength ?? 4,
         dashGap: userOptions.dashGap ?? 2,
-        strokeWidth: userOptions.strokeWidth ?? 1.5,
+        strokeWidth: userOptions.strokeWidth ?? 1.25,
         lineStyle: userOptions.lineStyle ?? 'dashed',
         reveal: userOptions.reveal ?? 'letter',
         specks: userOptions.specks ?? 15,
         selection: userOptions.selection ?? true,
         labels: userOptions.labels ?? true,
-        draggable: userOptions.draggable ?? true,
-        bounce: userOptions.bounce ?? 0.4,
-        sweep: userOptions.sweep ?? true,
         speed: userOptions.speed ?? 1,
-        clickKick: userOptions.clickKick ?? true,
-        intro: userOptions.intro ?? 'none',
+        intro: userOptions.intro ?? 'metrics',
         introDuration: userOptions.introDuration ?? 2,
-        guides: userOptions.guides ?? false,
         showLogo: userOptions.showLogo ?? true,
         logoSize: userOptions.logoSize ?? 68,
         logoGap: userOptions.logoGap ?? 26
@@ -1453,53 +3084,19 @@
         return (h >>> 0) / 4294967296;
       };
 
-      const signed = value => (value > 0 ? `+${value}` : value < 0 ? `−${-value}` : '0');
-
       const reducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches;
-      let width = 1;
-      let height = 1;
-      let dpr = 1;
-      let raf = 0;
-      let last = performance.now();
-      let visible = false;
-      let alive = true;
-      let layoutKey = '';
-      let sizeDirty = true;
-      let requestedFont = '';
-      let word = null;
-      let glyphs = [];
-      let presence = 0;
-      let clock = 0;
-      let pulse = 0;
-      let placed = false;
-      let dragging = -1;
-      let cursor = '';
-      let introClock = 0;
-      let introKind = '';
-      let introducing = false;
-      let introDoneNotified = false;
-      let dissolving = false;
-      let dissolved = false;
-      let dissolveClock = 0;
+
+      let width = 1, height = 1, dpr = 1, raf = 0, last = performance.now();
+      let visible = false, alive = true, layoutKey = '', sizeDirty = true, requestedFont = '';
+      let word = null, glyphs = [], pulse = 0;
+      let introClock = 0, introKind = '', introducing = false;
+      let introDoneNotified = false, dissolving = false, dissolved = false, dissolveClock = 0;
       let fontsReady = !document.fonts;
-      let guideAlpha = 0;
-      const kicks = [];
-      const press = { x: 0, y: 0, time: 0, index: -1 };
-      const pointer = { x: 0, y: 0, inside: false };
-      const grab = { x: 0, y: 0 };
-      const lens = { x: 0, y: 0 };
+      const pointer = { x: 0, y: 0, inside: false }, lens = { x: 0, y: 0 };
       const frame = { x1: 0, y1: 0, x2: 0, y2: 0, alpha: 0, index: -1 };
 
-      const invalidateLayout = () => {
-        layoutKey = '';
-        wake();
-      };
-
-      const fontsLoaded = () => {
-        fontsReady = true;
-        invalidateLayout();
-      };
-
+      const invalidateLayout = () => { layoutKey = ''; wake(); };
+      const fontsLoaded = () => { fontsReady = true; invalidateLayout(); };
       const family = () => s.fontFamily || getComputedStyle(container).fontFamily || 'sans-serif';
       const fontFor = size => `${s.fontWeight} ${size}px ${family()}`;
 
@@ -1519,12 +3116,9 @@
       const buildLogoPaths = (x, y, size) => {
         const k = size / 180;
         const m = new DOMMatrix().translate(x - 38 * k, y - 38 * k).scale(k, k);
-        const star = new Path2D();
-        star.addPath(RAW_STAR, m);
-        const swooshTop = new Path2D();
-        swooshTop.addPath(RAW_SWOOSH_TOP, m);
-        const swooshBottom = new Path2D();
-        swooshBottom.addPath(RAW_SWOOSH_BOTTOM, m);
+        const star = new Path2D(); star.addPath(RAW_STAR, m);
+        const swooshTop = new Path2D(); swooshTop.addPath(RAW_SWOOSH_TOP, m);
+        const swooshBottom = new Path2D(); swooshBottom.addPath(RAW_SWOOSH_BOTTOM, m);
         return { star, swooshTop, swooshBottom };
       };
 
@@ -1535,7 +3129,6 @@
         const w = glyph.box.x2 - glyph.box.x1 + pad * 2;
         const h = glyph.box.y2 - glyph.box.y1 + pad * 2;
         const image = document.createElement('canvas');
-        image.addEventListener('contextrestored', invalidateLayout);
         image.width = Math.max(1, Math.ceil(w * dpr));
         image.height = Math.max(1, Math.ceil(h * dpr));
         const c = image.getContext('2d');
@@ -1550,22 +3143,15 @@
             c.lineCap = 'butt';
             c.strokeStyle = ink;
             if (s.lineStyle !== 'solid') c.setLineDash([Math.max(1, s.dashLength), Math.max(1, s.dashGap)]);
-            c.stroke(swooshTop);
-            c.stroke(swooshBottom);
-            c.stroke(star);
+            c.stroke(swooshTop); c.stroke(swooshBottom); c.stroke(star);
             c.setLineDash([]);
             c.globalCompositeOperation = 'destination-out';
             c.fillStyle = '#000000';
-            c.fill(swooshTop);
-            c.fill(swooshBottom);
-            c.fill(star);
+            c.fill(swooshTop); c.fill(swooshBottom); c.fill(star);
             c.globalCompositeOperation = 'source-over';
           } else {
-            c.fillStyle = swoosh;
-            c.fill(swooshTop);
-            c.fill(swooshBottom);
-            c.fillStyle = ink;
-            c.fill(star);
+            c.fillStyle = swoosh; c.fill(swooshTop); c.fill(swooshBottom);
+            c.fillStyle = ink; c.fill(star);
           }
           return { image, left, top };
         }
@@ -1592,24 +3178,9 @@
 
       const ensureLayout = (ink, swoosh) => {
         const key = [
-          s.text,
-          family(),
-          s.fontWeight,
-          s.fontSize,
-          s.letterSpacing,
-          s.align,
-          ink,
-          swoosh,
-          s.dashLength,
-          s.dashGap,
-          s.strokeWidth,
-          s.lineStyle,
-          s.showLogo,
-          s.logoSize,
-          s.logoGap,
-          width,
-          height,
-          dpr
+          s.text, family(), s.fontWeight, s.fontSize, s.letterSpacing, s.align,
+          ink, swoosh, s.dashLength, s.dashGap, s.strokeWidth, s.lineStyle,
+          s.showLogo, s.logoSize, s.logoGap, width, height, dpr
         ].join('|');
         if (key === layoutKey && word) return word;
         layoutKey = key;
@@ -1633,8 +3204,7 @@
         const inkWidth = m.actualBoundingBoxLeft + m.actualBoundingBoxRight;
         const inkHeight = m.actualBoundingBoxAscent + m.actualBoundingBoxDescent;
         const margin = width * 0.05;
-        const start =
-          s.align === 'left' ? margin : s.align === 'right' ? width - margin - inkWidth : (width - inkWidth) / 2;
+        const start = s.align === 'left' ? margin : s.align === 'right' ? width - margin - inkWidth : (width - inkWidth) / 2;
         const x = start + m.actualBoundingBoxLeft;
 
         const verticalShift = s.showLogo ? Math.round(44 * Math.max(0.65, fit)) : 0;
@@ -1657,15 +3227,11 @@
         container.parentElement?.style.setProperty('--content-bottom', `${Math.round(contentBottom)}px`);
 
         const next = {
-          size,
-          baseline,
+          size, baseline,
           left: x - m.actualBoundingBoxLeft,
           right: x + m.actualBoundingBoxRight,
-          top,
-          bottom,
-          logoBox: s.showLogo
-            ? { x1: logoLeft, y1: logoTop, x2: logoLeft + logoSize, y2: logoTop + logoSize }
-            : null,
+          top, bottom,
+          logoBox: s.showLogo ? { x1: logoLeft, y1: logoTop, x2: logoLeft + logoSize, y2: logoTop + logoSize } : null,
           lines: [
             { y: baseline, label: 'baseline' },
             { y: xHeight, label: 'x-height' },
@@ -1692,9 +3258,7 @@
           const gx = x + probe.measureText(prefix).width - own.width;
           if (!char.trim()) return;
           const base = {
-            char,
-            x: gx,
-            isLogo: false,
+            char, x: gx, isLogo: false,
             box: {
               x1: gx - own.actualBoundingBoxLeft,
               y1: baseline - own.actualBoundingBoxAscent,
@@ -1706,13 +3270,9 @@
           const sameGlyph = kept?.char === char && kept.index === i && !kept.isLogo;
           glyphs.push({
             ...base,
-            offset: sameGlyph ? kept.offset : { x: 0, y: 0 },
-            velocity: sameGlyph ? kept.velocity : { x: 0, y: 0 },
+            offset: { x: 0, y: 0 },
             outline: sameGlyph ? kept.outline : 0,
-            shown: sameGlyph ? kept.shown : 1,
-            cells: null,
-            assembled: 0,
-            index: i,
+            cells: null, index: i,
             fill: sprite(next, base, false, ink, swoosh),
             dashes: sprite(next, base, true, ink, swoosh)
           });
@@ -1722,9 +3282,7 @@
           const logoIndex = chars.length;
           const kept = previous.find(item => item.isLogo);
           const logoBase = {
-            char: '✦',
-            x: logoLeft,
-            isLogo: true,
+            char: '✦', x: logoLeft, isLogo: true,
             box: next.logoBox,
             paths: buildLogoPaths(logoLeft, logoTop, logoSize),
             bands: [
@@ -1735,99 +3293,30 @@
           };
           glyphs.push({
             ...logoBase,
-            offset: kept ? kept.offset : { x: 0, y: 0 },
-            velocity: kept ? kept.velocity : { x: 0, y: 0 },
+            offset: { x: 0, y: 0 },
             outline: kept ? kept.outline : 0,
-            shown: kept ? kept.shown : 1,
-            cells: null,
-            assembled: 0,
-            index: logoIndex,
+            cells: null, index: logoIndex,
             fill: sprite(next, logoBase, false, ink, swoosh),
             dashes: sprite(next, logoBase, true, ink, swoosh)
           });
         }
-
-        if (dragging >= 0 && glyphs[dragging]?.index !== previous[dragging]?.index) dragging = -1;
-        if (frame.index >= 0 && glyphs[frame.index]?.char !== previous[frame.index]?.char) frame.index = -1;
         return next;
       };
 
       const glyphAt = (x, y) => {
         if (!glyphs.length || dissolving || dissolved) return -1;
-        let best = -1;
-        let bestDistance = Infinity;
+        let best = -1, bestDistance = Infinity;
         glyphs.forEach((glyph, i) => {
-          const x1 = glyph.box.x1 + glyph.offset.x;
-          const y1 = glyph.box.y1 + glyph.offset.y;
-          const x2 = glyph.box.x2 + glyph.offset.x;
-          const y2 = glyph.box.y2 + glyph.offset.y;
-          const dx = x < x1 ? x1 - x : x > x2 ? x - x2 : 0;
-          const dy = y < y1 ? y1 - y : y > y2 ? y - y2 : 0;
+          const dx = x < glyph.box.x1 ? glyph.box.x1 - x : x > glyph.box.x2 ? x - glyph.box.x2 : 0;
+          const dy = y < glyph.box.y1 ? glyph.box.y1 - y : y > glyph.box.y2 ? y - glyph.box.y2 : 0;
           const d = Math.hypot(dx, dy);
-          if (d < bestDistance) {
-            bestDistance = d;
-            best = i;
-          }
+          if (d < bestDistance) { bestDistance = d; best = i; }
         });
         return bestDistance < 24 ? best : -1;
       };
 
-      const falloff = (target, cx, cy, radius, strength, softness) => {
-        const inner = Math.min(1, Math.max(0, 1 - softness));
-        const gradient = target.createRadialGradient(cx, cy, 0, cx, cy, radius);
-        gradient.addColorStop(0, `rgba(0, 0, 0, ${strength})`);
-        if (inner > 0.995) {
-          gradient.addColorStop(0.995, `rgba(0, 0, 0, ${strength})`);
-          gradient.addColorStop(1, 'rgba(0, 0, 0, 0)');
-          return gradient;
-        }
-        for (let i = 0; i <= FALLOFF_STEPS; i++) {
-          const t = i / FALLOFF_STEPS;
-          const eased = t * t * (3 - 2 * t);
-          gradient.addColorStop(inner + (1 - inner) * t, `rgba(0, 0, 0, ${strength * (1 - eased)})`);
-        }
-        return gradient;
-      };
-
       const blit = (target, art, dx, dy, originX, originY) => {
-        target.drawImage(
-          art.image,
-          Math.round((art.left + dx) * dpr - originX),
-          Math.round((art.top + dy) * dpr - originY)
-        );
-      };
-
-      const drawReveal = () => {
-        const radius = s.reach * dpr;
-        const cx = lens.x * dpr;
-        const cy = lens.y * dpr;
-        ctx.globalCompositeOperation = 'destination-out';
-        ctx.fillStyle = falloff(ctx, cx, cy, radius, presence, s.softness);
-        ctx.fillRect(cx - radius, cy - radius, radius * 2, radius * 2);
-        ctx.globalCompositeOperation = 'source-over';
-
-        const x0 = Math.max(0, Math.floor(cx - radius));
-        const y0 = Math.max(0, Math.floor(cy - radius));
-        const x1 = Math.min(canvas.width, Math.ceil(cx + radius));
-        const y1 = Math.min(canvas.height, Math.ceil(cy + radius));
-        if (x1 <= x0 || y1 <= y0) return;
-        const w = x1 - x0;
-        const h = y1 - y0;
-        if (scratch.width < w || scratch.height < h) {
-          scratch.width = Math.max(scratch.width, w);
-          scratch.height = Math.max(scratch.height, h);
-        }
-        scratchCtx.setTransform(1, 0, 0, 1, 0, 0);
-        scratchCtx.globalCompositeOperation = 'source-over';
-        scratchCtx.clearRect(0, 0, w, h);
-        for (const glyph of glyphs) blit(scratchCtx, glyph.dashes, glyph.offset.x, glyph.offset.y, x0, y0);
-        scratchCtx.globalCompositeOperation = 'destination-in';
-        scratchCtx.fillStyle = falloff(scratchCtx, cx - x0, cy - y0, radius, 1, s.softness);
-        scratchCtx.fillRect(0, 0, w, h);
-        scratchCtx.globalCompositeOperation = 'source-over';
-        ctx.globalAlpha = presence;
-        ctx.drawImage(scratch, 0, 0, w, h, x0, y0, w, h);
-        ctx.globalAlpha = 1;
+        target.drawImage(art.image, Math.round((art.left + dx) * dpr - originX), Math.round((art.top + dy) * dpr - originY));
       };
 
       const crisp = value => (Math.round(value * dpr) + 0.5) / dpr;
@@ -1844,14 +3333,10 @@
       };
 
       const drawSpecks = (a, accent) => {
-        const w = frame.x2 - frame.x1;
-        const h = frame.y2 - frame.y1;
+        const w = frame.x2 - frame.x1, h = frame.y2 - frame.y1;
         if (w < 2 || h < 2) return;
-        const perimeter = 2 * (w + h);
-        const seed = frame.index + 1;
-        const grid = 3;
-        ctx.fillStyle = accent;
-        ctx.strokeStyle = accent;
+        const perimeter = 2 * (w + h), seed = frame.index + 1, grid = 3;
+        ctx.fillStyle = accent; ctx.strokeStyle = accent;
 
         for (let k = 0; k < s.specks; k++) {
           const period = 0.5 + noise(seed, k, 11) * 1.2;
@@ -1869,8 +3354,7 @@
           const tone = noise(seed, k, cycle, 3);
           const blink = life < 0.06 || (life > 0.32 && life < 0.36) ? 0.35 : 1;
           const alpha = a * (large ? 0.3 + 0.4 * tone : 0.3 + 0.6 * tone) * blink;
-          const left = Math.round(x - size / 2);
-          const top = Math.round(y - size / 2);
+          const left = Math.round(x - size / 2), top = Math.round(y - size / 2);
           ctx.globalAlpha = alpha;
           if (tone < 0.26 || (large && tone < 0.78)) {
             ctx.strokeRect(left + 0.5, top + 0.5, size, size);
@@ -1896,31 +3380,9 @@
         const glyph = glyphs[frame.index];
         if (!glyph || frame.alpha < 0.01) return;
         const a = frame.alpha;
-        const x1 = crisp(frame.x1);
-        const y1 = crisp(frame.y1);
-        const x2 = crisp(frame.x2);
-        const y2 = crisp(frame.y2);
+        const x1 = crisp(frame.x1), y1 = crisp(frame.y1), x2 = crisp(frame.x2), y2 = crisp(frame.y2);
         ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-        ctx.fillStyle = accent;
-        ctx.strokeStyle = accent;
-        ctx.lineWidth = 1;
-
-        const moved = Math.hypot(glyph.offset.x, glyph.offset.y);
-        if (moved > 1) {
-          const hx = (glyph.box.x1 + glyph.box.x2) / 2;
-          const hy = (glyph.box.y1 + glyph.box.y2) / 2;
-          ctx.beginPath();
-          ctx.moveTo(hx, hy);
-          ctx.lineTo(hx + glyph.offset.x, hy + glyph.offset.y);
-          ctx.setLineDash([3, 4]);
-          ctx.globalAlpha = 0.45 * a;
-          ctx.stroke();
-          ctx.setLineDash([]);
-          ctx.beginPath();
-          ctx.rect(Math.round(hx) - 2, Math.round(hy) - 2, 4, 4);
-          ctx.globalAlpha = 0.7 * a;
-          ctx.fill();
-        }
+        ctx.fillStyle = accent; ctx.strokeStyle = accent; ctx.lineWidth = 1;
 
         ctx.beginPath();
         ctx.rect(x1, y1, x2 - x1, y2 - y1);
@@ -1928,12 +3390,7 @@
         ctx.stroke();
 
         ctx.beginPath();
-        for (const [cx, cy] of [
-          [x1, y1],
-          [x2, y1],
-          [x2, y2],
-          [x1, y2]
-        ]) {
+        for (const [cx, cy] of [[x1, y1], [x2, y1], [x2, y2], [x1, y2]]) {
           ctx.rect(Math.round(cx) - 2, Math.round(cy) - 2, 5, 5);
         }
         ctx.globalAlpha = 0.95 * a;
@@ -1948,36 +3405,25 @@
         ctx.textBaseline = 'bottom';
         ctx.fillStyle = accent;
         ctx.globalAlpha = 0.62 * a;
-        const label =
-          moved > 1
-            ? `${signed(Math.round(glyph.offset.x))}, ${signed(Math.round(-glyph.offset.y))}`
-            : `${glyph.char}  ${Math.round(glyph.box.x2 - glyph.box.x1)} × ${Math.round(glyph.box.y2 - glyph.box.y1)}`;
+        const label = `${glyph.char}  ${Math.round(glyph.box.x2 - glyph.box.x1)} × ${Math.round(glyph.box.y2 - glyph.box.y1)}`;
         ctx.fillText(label, Math.round(frame.x1), Math.round(frame.y1) - 7);
         ctx.globalAlpha = 1;
       };
 
       const drawLines = (view, accent, alpha, growth) => {
         const pad = Math.max(12, view.size * 0.12);
-        const x1 = Math.round(view.left - pad);
-        const x2 = Math.round(view.right + pad);
+        const x1 = Math.round(view.left - pad), x2 = Math.round(view.right + pad);
         const room = width - x2 > x1;
         ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-        ctx.strokeStyle = accent;
-        ctx.fillStyle = accent;
-        ctx.lineWidth = 1;
-        ctx.font = LABEL_FONT;
-        ctx.textBaseline = 'middle';
-        ctx.textAlign = room ? 'left' : 'right';
+        ctx.strokeStyle = accent; ctx.fillStyle = accent; ctx.lineWidth = 1;
+        ctx.font = LABEL_FONT; ctx.textBaseline = 'middle'; ctx.textAlign = room ? 'left' : 'right';
+
         view.lines.forEach((line, k) => {
           const grow = growth(k);
           if (grow <= 0.001) return;
-          const y = crisp(line.y);
-          const end = x1 + (x2 - x1) * grow;
+          const y = crisp(line.y), end = x1 + (x2 - x1) * grow;
           ctx.globalAlpha = alpha * 0.4;
-          ctx.beginPath();
-          ctx.moveTo(x1, y);
-          ctx.lineTo(end, y);
-          ctx.stroke();
+          ctx.beginPath(); ctx.moveTo(x1, y); ctx.lineTo(end, y); ctx.stroke();
           ctx.globalAlpha = alpha * 0.9;
           ctx.fillRect(x1 - 1, Math.round(line.y) - 1, 3, 3);
           ctx.fillRect(Math.round(end) - 1, Math.round(line.y) - 1, 3, 3);
@@ -1988,25 +3434,18 @@
         });
 
         if (view.logoBox) {
-          const lb = view.logoBox;
-          const lPad = 14;
-          const lx1 = Math.round(lb.x1 - lPad);
-          const lx2 = Math.round(lb.x2 + lPad);
-          const logoLines = [
+          const lb = view.logoBox, lPad = 14;
+          const lx1 = Math.round(lb.x1 - lPad), lx2 = Math.round(lb.x2 + lPad);
+          [
             { y: lb.y1, label: 'top' },
             { y: (lb.y1 + lb.y2) / 2, label: 'axis' },
             { y: lb.y2, label: 'base' }
-          ];
-          logoLines.forEach((line, k) => {
+          ].forEach((line, k) => {
             const grow = growth(k + 2);
             if (grow <= 0.001) return;
-            const y = crisp(line.y);
-            const end = lx1 + (lx2 - lx1) * grow;
+            const y = crisp(line.y), end = lx1 + (lx2 - lx1) * grow;
             ctx.globalAlpha = alpha * 0.34;
-            ctx.beginPath();
-            ctx.moveTo(lx1, y);
-            ctx.lineTo(end, y);
-            ctx.stroke();
+            ctx.beginPath(); ctx.moveTo(lx1, y); ctx.lineTo(end, y); ctx.stroke();
             ctx.globalAlpha = alpha * 0.85;
             ctx.fillRect(lx1 - 1, Math.round(line.y) - 1, 3, 3);
             ctx.fillRect(Math.round(end) - 1, Math.round(line.y) - 1, 3, 3);
@@ -2016,96 +3455,48 @@
             }
           });
         }
-
-        ctx.textAlign = 'left';
-        ctx.setTransform(1, 0, 0, 1, 0, 0);
-        ctx.globalAlpha = 1;
+        ctx.textAlign = 'left'; ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = 1;
       };
 
       const ensureCells = (glyph, view) => {
         if (glyph.cells) return glyph.cells;
-        const art = glyph.fill;
-        const size = Math.max(3, Math.round(view.size / 26));
-        const w = art.image.width;
-        const h = art.image.height;
+        const art = glyph.fill, size = Math.max(3, Math.round(view.size / 26));
+        const w = art.image.width, h = art.image.height;
         const source = art.image.getContext('2d');
         const cells = [];
         glyph.cells = cells;
-        glyph.assembled = 0;
         if (!source || w < 2 || h < 2) return cells;
         const data = source.getImageData(0, 0, w, h).data;
-        const gx = Math.floor(art.left / size) * size;
-        const gy = Math.floor(art.top / size) * size;
+        const gx = Math.floor(art.left / size) * size, gy = Math.floor(art.top / size) * size;
         const cols = Math.ceil((art.left + w / dpr - gx) / size) + 1;
         const rows = Math.ceil((art.top + h / dpr - gy) / size) + 1;
         const hit = new Uint8Array(cols * rows);
         for (let py = 0; py < h; py++) {
           for (let px = 0; px < w; px++) {
             if (data[(py * w + px) * 4 + 3] < 24) continue;
-            const cx = Math.floor((art.left + px / dpr - gx) / size);
-            const cy = Math.floor((art.top + py / dpr - gy) / size);
-            hit[cy * cols + cx] = 1;
+            hit[Math.floor((art.top + py / dpr - gy) / size) * cols + Math.floor((art.left + px / dpr - gx) / size)] = 1;
           }
         }
-        const center = (glyph.box.x1 + glyph.box.x2) / 2;
-        const along = clamp01((center - view.left) / Math.max(1, view.right - view.left));
         for (let k = 0; k < hit.length; k++) {
           if (!hit[k]) continue;
           const angle = noise(glyph.index, k, 1) * Math.PI * 2;
           const distance = view.size * (0.25 + 0.6 * noise(glyph.index, k, 2));
-          const start = 0.03 + 0.36 * along + 0.12 * noise(glyph.index, k, 3);
-          const land = start + 0.3 + 0.14 * noise(glyph.index, k, 4);
           cells.push({
             x: gx + (k % cols) * size,
             y: gy + Math.floor(k / cols) * size,
             size,
             dx: Math.cos(angle) * distance,
             dy: Math.sin(angle) * distance * 0.7,
-            start,
-            land,
             leaveStart: 0.02 + 0.28 * noise(glyph.index, k, 5),
             leaveEnd: 0.55 + 0.45 * noise(glyph.index, k, 6)
           });
-          glyph.assembled = Math.max(glyph.assembled, land);
         }
         return cells;
       };
 
       const cellRect = (x, y, size) => {
-        const left = Math.round(x * dpr);
-        const top = Math.round(y * dpr);
+        const left = Math.round(x * dpr), top = Math.round(y * dpr);
         return [left, top, Math.round((x + size) * dpr) - left, Math.round((y + size) * dpr) - top];
-      };
-
-      const drawAssembling = (glyph, progress, accent) => {
-        const cells = glyph.cells || [];
-        ctx.save();
-        ctx.beginPath();
-        let landed = 0;
-        for (const cell of cells) {
-          if (progress < cell.land) continue;
-          const [x, y, w, h] = cellRect(cell.x, cell.y, cell.size);
-          ctx.rect(x, y, w, h);
-          landed++;
-        }
-        if (landed) {
-          ctx.clip();
-          blit(ctx, glyph.fill, 0, 0, 0, 0);
-        }
-        ctx.restore();
-        ctx.fillStyle = accent;
-        for (const cell of cells) {
-          if (progress < cell.start || progress >= cell.land) continue;
-          const u = (progress - cell.start) / (cell.land - cell.start);
-          const eased = 1 - Math.pow(1 - u, 4);
-          const size = cell.size * (0.4 + 0.6 * eased);
-          const x = cell.x + (cell.size - size) / 2 + cell.dx * (1 - eased);
-          const y = cell.y + (cell.size - size) / 2 + cell.dy * (1 - eased);
-          const [left, top, w, h] = cellRect(x, y, size);
-          ctx.globalAlpha = Math.min(1, u * 4) * (0.55 + 0.45 * eased);
-          ctx.fillRect(left, top, Math.max(1, w), Math.max(1, h));
-        }
-        ctx.globalAlpha = 1;
       };
 
       const drawDissolving = (glyph, progress, accent, ink) => {
@@ -2119,10 +3510,7 @@
           ctx.rect(x, y, w, h);
           intact++;
         }
-        if (intact) {
-          ctx.clip();
-          blit(ctx, glyph.fill, glyph.offset.x, glyph.offset.y, 0, 0);
-        }
+        if (intact) { ctx.clip(); blit(ctx, glyph.fill, 0, 0, 0, 0); }
         ctx.restore();
 
         for (const cell of cells) {
@@ -2130,8 +3518,8 @@
           const u = (progress - cell.leaveStart) / (cell.leaveEnd - cell.leaveStart);
           const eased = u * u * u;
           const size = cell.size * (1 - 0.55 * eased);
-          const x = cell.x + glyph.offset.x + (cell.size - size) / 2 + cell.dx * 0.55 * eased;
-          const y = cell.y + glyph.offset.y + (cell.size - size) / 2 + (cell.dy * 0.45 - 24) * eased;
+          const x = cell.x + (cell.size - size) / 2 + cell.dx * 0.55 * eased;
+          const y = cell.y + (cell.size - size) / 2 + (cell.dy * 0.45 - 24) * eased;
           const [left, top, w, h] = cellRect(x, y, size);
           ctx.fillStyle = u > 0.35 ? accent : ink;
           ctx.globalAlpha = (1 - eased) * 0.9;
@@ -2142,10 +3530,8 @@
 
       const drawFilling = (glyph, lead, progress, view) => {
         const art = glyph.fill;
-        const left = Math.floor(art.left * dpr);
-        const top = Math.floor(art.top * dpr);
-        const w = art.image.width + 2;
-        const h = art.image.height + 2;
+        const left = Math.floor(art.left * dpr), top = Math.floor(art.top * dpr);
+        const w = art.image.width + 2, h = art.image.height + 2;
         const fill = clamp01((progress - 0.24 - 0.28 * lead) / 0.48);
         const rects = [];
         const bands = glyph.bands || view.bands;
@@ -2159,37 +3545,18 @@
         }
         const outline = smoothstep(0.08 + 0.2 * lead, 0.22 + 0.2 * lead, progress);
         if (outline > 0.001) {
-          ctx.save();
-          ctx.beginPath();
+          ctx.save(); ctx.beginPath();
           ctx.rect(left - 2, top - 2, w + 2, h + 2);
           for (const [y, span] of rects) ctx.rect(left - 2, y, w + 2, span);
-          ctx.clip('evenodd');
-          ctx.globalAlpha = outline;
-          blit(ctx, glyph.dashes, 0, 0, 0, 0);
-          ctx.restore();
+          ctx.clip('evenodd'); ctx.globalAlpha = outline;
+          blit(ctx, glyph.dashes, 0, 0, 0, 0); ctx.restore();
         }
         if (rects.length) {
-          ctx.save();
-          ctx.beginPath();
+          ctx.save(); ctx.beginPath();
           for (const [y, span] of rects) ctx.rect(left - 2, y, w + 2, span);
-          ctx.clip();
-          blit(ctx, glyph.fill, 0, 0, 0, 0);
-          ctx.restore();
+          ctx.clip(); blit(ctx, glyph.fill, 0, 0, 0, 0); ctx.restore();
         }
         ctx.globalAlpha = 1;
-      };
-
-      const kick = index => {
-        const strength = (word ? word.size : 120) * 11;
-        kicks.push({ index, at: pulse, velocity: strength });
-        for (let d = 1; d < glyphs.length; d++) {
-          const velocity = strength * Math.pow(KICK_DECAY, d);
-          if (velocity < 30) break;
-          for (const j of [index - d, index + d]) {
-            if (j >= 0 && j < glyphs.length) kicks.push({ index: j, at: pulse + d * 0.055, velocity });
-          }
-        }
-        wake();
       };
 
       const tick = now => {
@@ -2204,21 +3571,15 @@
           width = Math.max(1, container.clientWidth);
           height = Math.max(1, container.clientHeight);
           dpr = Math.min(window.devicePixelRatio || 1, 2);
-          const pixelWidth = Math.round(width * dpr);
-          const pixelHeight = Math.round(height * dpr);
-          if (canvas.width !== pixelWidth) canvas.width = pixelWidth;
-          if (canvas.height !== pixelHeight) canvas.height = pixelHeight;
+          canvas.width = Math.round(width * dpr);
+          canvas.height = Math.round(height * dpr);
         }
         const dt = Math.min(0.05, Math.max(0.001, (now - last) / 1000));
         last = now;
         const { ink, accent, swoosh } = palette();
         const view = ensureLayout(ink, swoosh);
-        const damping = 2 * Math.sqrt(SPRING) * (1 - clamp01(s.bounce) * 0.96);
 
-        if (s.intro !== introKind) {
-          introKind = s.intro;
-          introClock = 0;
-        }
+        if (s.intro !== introKind) { introKind = s.intro; introClock = 0; }
         const introOn = introKind !== 'none' && !reducedMotion && glyphs.length > 0;
         if (introOn && fontsReady) introClock += dt;
         const progress = introOn ? clamp01((introClock - INTRO_DELAY) / Math.max(0.3, s.introDuration)) : 1;
@@ -2232,164 +3593,58 @@
         if (dissolving) {
           dissolveClock += dt / (reducedMotion ? 0.35 : 0.85);
           if (dissolveClock >= 1) {
-            dissolved = true;
-            dissolving = false;
+            dissolved = true; dissolving = false;
             container.classList.add('is-dissolved');
-            container.style.cursor = '';
             ctx.setTransform(1, 0, 0, 1, 0, 0);
             ctx.clearRect(0, 0, canvas.width, canvas.height);
             return;
           }
         }
 
-        const sweeping = !introducing && !dissolving && s.sweep && !reducedMotion && !pointer.inside && dragging < 0;
-        if (sweeping) clock += dt * s.speed;
         pulse += dt;
-        let targetX = pointer.x;
-        let targetY = pointer.y;
-        if (sweeping) {
-          targetX = view.left + (view.right - view.left) * (0.5 - 0.5 * Math.cos(clock * 0.45));
-          targetY = view.top + (view.bottom - view.top) * (0.45 + 0.1 * Math.sin(clock * 0.8));
-        }
-        const active = !introducing && !dissolving && (pointer.inside || sweeping || dragging >= 0);
-        if (active && !placed) {
-          lens.x = targetX;
-          lens.y = targetY;
-        }
+        const active = !introducing && !dissolving && pointer.inside;
         if (active) {
-          const lag = pointer.inside ? 0.05 : 0.22;
-          lens.x = approach(lens.x, targetX, dt, lag);
-          lens.y = approach(lens.y, targetY, dt, lag);
-        }
-        placed = active;
-        presence = approach(presence, s.reveal === 'area' && active && dragging < 0 ? 1 : 0, dt, 0.16);
-
-        for (let k = kicks.length - 1; k >= 0; k--) {
-          if (kicks[k].at > pulse) continue;
-          const glyph = glyphs[kicks[k].index];
-          if (glyph) glyph.velocity.y -= kicks[k].velocity;
-          kicks.splice(k, 1);
+          lens.x = approach(lens.x, pointer.x, dt, 0.05);
+          lens.y = approach(lens.y, pointer.y, dt, 0.05);
         }
 
-        let moving = false;
-        glyphs.forEach((glyph, i) => {
-          if (i === dragging) {
-            glyph.offset.x = approach(glyph.offset.x, pointer.x - grab.x, dt, 0.03);
-            glyph.offset.y = approach(glyph.offset.y, pointer.y - grab.y, dt, 0.03);
-            glyph.velocity.x = 0;
-            glyph.velocity.y = 0;
-            moving = true;
-            return;
-          }
-          const { offset, velocity } = glyph;
-          if (Math.abs(offset.x) < 0.05 && Math.abs(offset.y) < 0.05 && Math.hypot(velocity.x, velocity.y) < 0.5) {
-            offset.x = 0;
-            offset.y = 0;
-            velocity.x = 0;
-            velocity.y = 0;
-            return;
-          }
-          velocity.x += (-SPRING * offset.x - damping * velocity.x) * dt;
-          velocity.y += (-SPRING * offset.y - damping * velocity.y) * dt;
-          offset.x += velocity.x * dt;
-          offset.y += velocity.y * dt;
-          moving = true;
-        });
-
-        let typing = -1;
-        if (introducing && introKind === 'type') {
-          const step = 0.86 / glyphs.length;
-          const cursorAt = Math.min(glyphs.length - 1, Math.floor(progress / step));
-          typing = progress < 0.93 ? cursorAt : -1;
-          glyphs.forEach((glyph, i) => {
-            glyph.shown = i < cursorAt ? 1 : i === cursorAt ? smoothstep(0, step * 0.3, progress - i * step) : 0;
-          });
-        } else {
-          glyphs.forEach(glyph => {
-            glyph.shown = 1;
-          });
-        }
-
-        const focus = dissolving ? -1 : introducing ? typing : dragging >= 0 ? dragging : active ? glyphAt(lens.x, lens.y) : -1;
+        const focus = dissolving ? -1 : introducing ? -1 : active ? glyphAt(lens.x, lens.y) : -1;
         if (focus >= 0 && s.selection) {
           const glyph = glyphs[focus];
-          const bx1 = glyph.box.x1 + glyph.offset.x - 6;
-          const by1 = glyph.box.y1 + glyph.offset.y - 6;
-          const bx2 = glyph.box.x2 + glyph.offset.x + 6;
-          const by2 = glyph.box.y2 + glyph.offset.y + 6;
+          const bx1 = glyph.box.x1 - 6, by1 = glyph.box.y1 - 6, bx2 = glyph.box.x2 + 6, by2 = glyph.box.y2 + 6;
           if (frame.index < 0 || frame.alpha < 0.02) {
-            frame.x1 = bx1;
-            frame.y1 = by1;
-            frame.x2 = bx2;
-            frame.y2 = by2;
+            frame.x1 = bx1; frame.y1 = by1; frame.x2 = bx2; frame.y2 = by2;
           }
-          const glide = focus === dragging ? 0.02 : 0.08;
-          frame.x1 = approach(frame.x1, bx1, dt, glide);
-          frame.y1 = approach(frame.y1, by1, dt, glide);
-          frame.x2 = approach(frame.x2, bx2, dt, glide);
-          frame.y2 = approach(frame.y2, by2, dt, glide);
+          frame.x1 = approach(frame.x1, bx1, dt, 0.08);
+          frame.y1 = approach(frame.y1, by1, dt, 0.08);
+          frame.x2 = approach(frame.x2, bx2, dt, 0.08);
+          frame.y2 = approach(frame.y2, by2, dt, 0.08);
           frame.index = focus;
         }
         frame.alpha = approach(frame.alpha, focus >= 0 && s.selection ? 1 : 0, dt, 0.08);
 
+        let moving = false;
         glyphs.forEach((glyph, i) => {
-          const target = introducing
-            ? introKind === 'type' && (i === typing || (typing >= 0 && i > typing))
-              ? 1
-              : 0
-            : s.reveal === 'letter' && i === focus && i !== dragging
-              ? 1
-              : 0;
-          if (introducing && glyph.shown === 0) glyph.outline = target;
+          const target = !introducing && s.reveal === 'letter' && i === focus ? 1 : 0;
           glyph.outline = approach(glyph.outline, target, dt, 0.09);
           if (Math.abs(glyph.outline - target) > 0.002) moving = true;
           else glyph.outline = target;
         });
-
-        guideAlpha = approach(guideAlpha, s.guides && !introducing && !dissolving && (focus >= 0 || presence > 0.4) ? 1 : 0, dt, 0.14);
-
-        const hovering = !introducing && !dissolving && focus >= 0 && pointer.inside;
-        const nextCursor =
-          dragging >= 0 ? 'grabbing' : hovering && s.draggable ? 'grab' : hovering && s.clickKick ? 'pointer' : '';
-        if (nextCursor !== cursor) {
-          cursor = nextCursor;
-          container.style.cursor = nextCursor;
-        }
 
         ctx.setTransform(1, 0, 0, 1, 0, 0);
         ctx.globalCompositeOperation = 'source-over';
         ctx.globalAlpha = 1;
         ctx.clearRect(0, 0, canvas.width, canvas.height);
 
-        if (!dissolving) {
-          for (const glyph of glyphs) {
-            const moved = Math.hypot(glyph.offset.x, glyph.offset.y);
-            if (moved > 1) {
-              ctx.globalAlpha = Math.min(1, moved / 24) * 0.55;
-              blit(ctx, glyph.dashes, 0, 0, 0, 0);
-              ctx.globalAlpha = 1;
-            }
-          }
-        }
         if (introducing && introKind === 'metrics') {
-          drawLines(view, accent, 1 - smoothstep(0.84, 1, progress), k =>
-            smoothstep(0.02 + 0.04 * k, 0.2 + 0.04 * k, progress)
-          );
-        } else if (guideAlpha > 0.005) {
-          drawLines(view, accent, guideAlpha * 0.6, () => 1);
+          drawLines(view, accent, 1 - smoothstep(0.84, 1, progress), k => smoothstep(0.02 + 0.04 * k, 0.2 + 0.04 * k, progress));
         }
+
         glyphs.forEach((glyph, i) => {
           if (dissolving) {
             ensureCells(glyph, view);
             drawDissolving(glyph, clamp01(dissolveClock), accent, ink);
             return;
-          }
-          if (introducing && introKind === 'assemble') {
-            ensureCells(glyph, view);
-            if (progress < glyph.assembled) {
-              drawAssembling(glyph, progress, accent);
-              return;
-            }
           }
           if (introducing && introKind === 'metrics') {
             const lead = glyph.isLogo ? 0.5 : glyphs.length > 1 ? i / (glyphs.length - 1) : 0;
@@ -2398,29 +3653,21 @@
               return;
             }
           }
-          if (glyph.shown < 0.001) return;
           if (glyph.outline < 0.999) {
-            ctx.globalAlpha = (1 - glyph.outline) * glyph.shown;
-            blit(ctx, glyph.fill, glyph.offset.x, glyph.offset.y, 0, 0);
+            ctx.globalAlpha = 1 - glyph.outline;
+            blit(ctx, glyph.fill, 0, 0, 0, 0);
           }
           if (glyph.outline > 0.001) {
-            ctx.globalAlpha = glyph.outline * glyph.shown;
-            blit(ctx, glyph.dashes, glyph.offset.x, glyph.offset.y, 0, 0);
+            ctx.globalAlpha = glyph.outline;
+            blit(ctx, glyph.dashes, 0, 0, 0, 0);
           }
           ctx.globalAlpha = 1;
         });
-        if (!dissolving && presence > 0.001) drawReveal();
         drawFrame(accent);
 
-        const settling =
-          moving ||
-          introducing ||
-          dissolving ||
-          kicks.length > 0 ||
-          (guideAlpha > 0.005 && guideAlpha < 0.995) ||
-          Math.abs(presence - (s.reveal === 'area' && active && dragging < 0 ? 1 : 0)) > 0.002 ||
-          (frame.alpha > 0.01 && frame.alpha < 0.99);
-        if ((active || settling) && visible && alive) raf = requestAnimationFrame(tick);
+        if ((active || moving || introducing || dissolving || (frame.alpha > 0.01 && frame.alpha < 0.99)) && visible && alive) {
+          raf = requestAnimationFrame(tick);
+        }
       };
 
       function wake() {
@@ -2429,249 +3676,799 @@
         raf = requestAnimationFrame(tick);
       }
 
-      const resize = () => {
-        sizeDirty = true;
-        wake();
-      };
-
-      const locate = e => {
+      const resize = () => { sizeDirty = true; wake(); };
+      container.addEventListener('pointermove', e => {
+        if (dissolving || dissolved) return;
         const rect = container.getBoundingClientRect();
         pointer.x = e.clientX - rect.left;
         pointer.y = e.clientY - rect.top;
-      };
-      const onMove = e => {
-        if (dissolving || dissolved) return;
-        locate(e);
         pointer.inside = true;
         wake();
-      };
-      const onLeave = () => {
-        if (dragging >= 0) return;
-        pointer.inside = false;
-        wake();
-      };
-      const onDown = e => {
-        if (dissolving || dissolved) return;
-        locate(e);
-        pointer.inside = true;
-        const primary = e.pointerType !== 'mouse' || e.button === 0;
-        const index = introducing || !primary ? -1 : glyphAt(pointer.x, pointer.y);
-        press.x = pointer.x;
-        press.y = pointer.y;
-        press.time = performance.now();
-        press.index = index;
-        if (s.draggable && index >= 0) {
-          dragging = index;
-          grab.x = pointer.x - glyphs[index].offset.x;
-          grab.y = pointer.y - glyphs[index].offset.y;
-          container.setPointerCapture?.(e.pointerId);
-        }
-        wake();
-      };
-      const onUp = e => {
-        if (dragging >= 0) {
-          dragging = -1;
-          container.releasePointerCapture?.(e.pointerId);
-          const rect = container.getBoundingClientRect();
-          pointer.inside =
-            e.clientX >= rect.left && e.clientX <= rect.right && e.clientY >= rect.top && e.clientY <= rect.bottom;
-        }
-        if (
-          e.type === 'pointerup' &&
-          press.index >= 0 &&
-          s.clickKick &&
-          !reducedMotion &&
-          !dissolving &&
-          performance.now() - press.time < 450
-        ) {
-          const rect = container.getBoundingClientRect();
-          if (Math.hypot(e.clientX - rect.left - press.x, e.clientY - rect.top - press.y) < 6) kick(press.index);
-        }
-        press.index = -1;
-        wake();
-      };
+      }, { passive: true });
+      container.addEventListener('pointerleave', () => { pointer.inside = false; wake(); }, { passive: true });
 
-      container.addEventListener('pointermove', onMove, { passive: true });
-      container.addEventListener('pointerenter', onMove, { passive: true });
-      container.addEventListener('pointerdown', onDown, { passive: true });
-      container.addEventListener('pointerup', onUp, { passive: true });
-      container.addEventListener('pointercancel', onUp, { passive: true });
-      container.addEventListener('pointerleave', onLeave, { passive: true });
-      canvas.addEventListener('contextrestored', invalidateLayout);
-
-      const resizeObserver = new ResizeObserver(resize);
-      resizeObserver.observe(container);
-      window.addEventListener('resize', resize, { passive: true });
-      const intersectionObserver = new IntersectionObserver(([entry]) => {
-        visible = entry.isIntersecting;
-        wake();
-      });
-      intersectionObserver.observe(container);
-      const themeObserver = new MutationObserver(wake);
-      for (const node of [document.documentElement, document.body]) {
-        if (node) themeObserver.observe(node, { attributes: true, attributeFilter: ['class', 'style', 'data-theme'] });
-      }
-      const schemeQuery = window.matchMedia?.('(prefers-color-scheme: dark)');
-      schemeQuery?.addEventListener?.('change', wake);
+      new ResizeObserver(resize).observe(container);
+      new IntersectionObserver(([entry]) => { visible = entry.isIntersecting; wake(); }).observe(container);
       if (document.fonts) {
         Promise.race([
           document.fonts.ready,
           new Promise(resolve => setTimeout(resolve, 450))
         ]).then(fontsLoaded, fontsLoaded);
-      } else {
-        fontsLoaded();
       }
-
       resize();
 
-      const dissolve = () => {
-        if (dissolving || dissolved) return;
-        dissolving = true;
-        dissolveClock = 0;
-        dragging = -1;
-        pointer.inside = false;
-        wake();
+      return {
+        dissolve: () => {
+          if (dissolving || dissolved) return;
+          dissolving = true; dissolveClock = 0; pointer.inside = false; wake();
+        },
+        dissolveImmediate: () => {
+          dissolving = false; dissolved = true; pointer.inside = false;
+          container.classList.add('is-dissolved');
+          ctx.setTransform(1, 0, 0, 1, 0, 0);
+          ctx.clearRect(0, 0, canvas.width, canvas.height);
+        }
       };
-
-      const destroy = () => {
-        alive = false;
-        cancelAnimationFrame(raf);
-        resizeObserver.disconnect();
-        window.removeEventListener('resize', resize);
-        intersectionObserver.disconnect();
-        themeObserver.disconnect();
-        schemeQuery?.removeEventListener?.('change', wake);
-        container.style.cursor = '';
-        container.removeEventListener('pointermove', onMove);
-        container.removeEventListener('pointerenter', onMove);
-        container.removeEventListener('pointerdown', onDown);
-        container.removeEventListener('pointerup', onUp);
-        container.removeEventListener('pointercancel', onUp);
-        container.removeEventListener('pointerleave', onLeave);
-        canvas.removeEventListener('contextrestored', invalidateLayout);
-      };
-
-      return { destroy, dissolve };
     }
 
     // =========================================================================
-    // BOOTSTRAP & INTRO -> PROCEED -> QR FLOW
+    // NATIVE SPARK BRIDGE & COUNTRY DATA
     // =========================================================================
-    const proceedBtn = document.getElementById('proceed-btn');
-    const qrStage = document.getElementById('qr-stage');
-    const qrBox = document.getElementById('qr-box');
-
-    renderSparkQR(qrBox, Math.floor(1000 + Math.random() * 9000));
-
-    let asciiIntroDone = false;
-    let textIntroDone = false;
-    let proceedScheduled = false;
-
-    const tryScheduleProceed = () => {
-      if (proceedScheduled || !asciiIntroDone || !textIntroDone) return;
-      proceedScheduled = true;
-      setTimeout(() => {
-        proceedBtn.classList.add('is-visible');
-      }, 2000);
-    };
-
-    const destroyAscii = initGradientASCII(
-      document.getElementById('ascii-layer'),
-      ASCII_CONFIG,
-      () => {
-        asciiIntroDone = true;
-        tryScheduleProceed();
-      }
-    );
-
-    const textCtrl = initTechText(
-      document.getElementById('text-layer'),
-      TEXT_CONFIG,
-      () => {
-        textIntroDone = true;
-        tryScheduleProceed();
-      }
-    );
-
-    const qrErrorEl = document.getElementById('qr-error');
-    const phoneBtn = document.getElementById('phone-btn');
-    const settingsBtn = document.getElementById('settings-btn');
-    const topSettingsBtn = document.getElementById('top-settings-btn');
-    let currentStage = 'start';
+    const isNativeHost = Boolean(window.external && typeof window.external.invoke === 'function');
 
     function postNative(payload) {
       try {
         if (window.external && typeof window.external.invoke === 'function') {
           window.external.invoke(JSON.stringify(payload));
         }
-      } catch (e) {}
+      } catch {}
     }
 
-    function showQrStage(immediate) {
-      if (currentStage === 'qr' && qrStage.classList.contains('is-visible')) return;
-      currentStage = 'qr';
+    function escapeHtml(str) {
+      return String(str ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+    }
+
+    const DEFAULT_COUNTRIES = [
+      { iso: 'RU', name: 'Russian Federation', code: '+7', placeholder: '999 000-00-00', max: 10 },
+      { iso: 'US', name: 'United States', code: '+1', placeholder: '555 000-0000', max: 10 },
+      { iso: 'KZ', name: 'Kazakhstan', code: '+7', placeholder: '701 000-00-00', max: 10 },
+      { iso: 'BY', name: 'Belarus', code: '+375', placeholder: '29 000-00-00', max: 9 },
+      { iso: 'UA', name: 'Ukraine', code: '+380', placeholder: '50 000-00-00', max: 9 },
+      { iso: 'DE', name: 'Germany', code: '+49', placeholder: '151 00000000', max: 11 },
+      { iso: 'GB', name: 'United Kingdom', code: '+44', placeholder: '7700 000000', max: 10 },
+      { iso: 'AE', name: 'United Arab Emirates', code: '+971', placeholder: '50 000-0000', max: 9 },
+      { iso: 'GE', name: 'Georgia', code: '+995', placeholder: '555 00-00-00', max: 9 },
+      { iso: 'VN', name: 'Vietnam', code: '+84', placeholder: '90 000-00-00', max: 9 }
+    ];
+
+    let COUNTRIES = [...DEFAULT_COUNTRIES];
+    let selectedCountry = COUNTRIES[0];
+    let userPickedCountry = false;
+
+    function formatPhoneDigits(raw, country) {
+      let cleaned = String(raw ?? '');
+      const trimmed = cleaned.trim();
+      if (trimmed.startsWith('+') && country && country.code && trimmed.startsWith(country.code)) {
+        cleaned = trimmed.slice(country.code.length);
+      }
+      const maxLen = Math.max(country?.max || 12, 10);
+      const digits = cleaned.replace(/\D/g, '').slice(0, maxLen);
+      if (country.code === '+7' || country.code === '+1') {
+        const a = digits.slice(0, 3);
+        const b = digits.slice(3, 6);
+        const c = digits.slice(6, 8);
+        const d = digits.slice(8, 10);
+        if (country.code === '+1') {
+          return [a, b, digits.slice(6, 10)].filter(Boolean).join(digits.length > 6 ? '-' : ' ');
+        }
+        let out = a;
+        if (b) out += ' ' + b;
+        if (c) out += '-' + c;
+        if (d) out += '-' + d;
+        return out;
+      }
+      const a = digits.slice(0, 2);
+      const b = digits.slice(2, 5);
+      const c = digits.slice(5, 7);
+      const d = digits.slice(7, maxLen);
+      let out = a;
+      if (b) out += ' ' + b;
+      if (c) out += '-' + c;
+      if (d) out += '-' + d;
+      return out;
+    }
+
+    // =========================================================================
+    // INIT & INTERACTIONS
+    // =========================================================================
+    const proceedBtn = document.getElementById('proceed-btn');
+    const backBtn = document.getElementById('back-btn');
+    const qrBox = document.getElementById('qr-box');
+    const qrError = document.getElementById('qr-error');
+    const codeSubtitleEl = document.getElementById('code-subtitle');
+    const passwordHintEl = document.getElementById('password-hint');
+    const passwordHintValueEl = document.getElementById('password-hint-value');
+    const stages = {
+      qr: document.getElementById('stage-qr'),
+      phone: document.getElementById('stage-phone'),
+      code: document.getElementById('stage-code'),
+      password: document.getElementById('stage-password'),
+      done: document.getElementById('stage-done')
+    };
+
+    let activeStage = null;
+    let canBackNative = null;
+    let hasLiveQr = false;
+    let qrSlowTimer = 0;
+    let dissolveWaitUntil = 0;
+    let pendingStageTimer = 0;
+    let langInitialized = false;
+    let codeByTelegram = true;
+    let codeSubtitleOverride = '';
+    let submittingPhone = false;
+    let submittingPassword = false;
+
+    function updateBackButton(stageName) {
+      if (stageName === 'done' || stageName === 'start' || !stageName) {
+        backBtn.classList.remove('is-visible');
+        return;
+      }
+      if (isNativeHost && canBackNative !== null) {
+        backBtn.classList.toggle('is-visible', Boolean(canBackNative));
+        return;
+      }
+      const hasBack = stageName === 'phone' || stageName === 'code' || stageName === 'password';
+      backBtn.classList.toggle('is-visible', hasBack);
+    }
+
+    function updateCodeSubtitleText() {
+      if (!codeSubtitleEl) return;
+      if (codeSubtitleOverride) {
+        codeSubtitleEl.textContent = codeSubtitleOverride;
+        return;
+      }
+      const dict = I18N[currentLang] || I18N.en;
+      codeSubtitleEl.textContent = codeByTelegram ? dict.codeSubtitle : dict.codeSubtitleSms;
+    }
+
+    function showStage(name) {
+      if (name === 'start') {
+        activeStage = null;
+        updateBackButton(null);
+        return;
+      }
+      if (activeStage === name) {
+        updateBackButton(name);
+        return;
+      }
+      submittingPhone = false;
+      verifyingCode = false;
+      submittingPassword = false;
+
+      if (activeStage && stages[activeStage]) {
+        const prev = stages[activeStage];
+        prev.classList.remove('is-visible');
+        prev.classList.add('is-leaving');
+        prev.setAttribute('aria-hidden', 'true');
+        setTimeout(() => prev.classList.remove('is-leaving'), 400);
+      }
+      activeStage = name;
+      updateBackButton(name);
+      const next = stages[name];
+      if (!next) return;
+      next.classList.remove('is-leaving');
+      next.classList.add('is-visible');
+      next.setAttribute('aria-hidden', 'false');
+
+      if (name === 'phone') {
+        phoneField.classList.remove('is-error');
+        phoneError.classList.remove('is-visible');
+      } else if (name === 'code') {
+        codeError.classList.remove('is-visible');
+      } else if (name === 'password') {
+        passwordField.classList.remove('is-error');
+        passwordError.classList.remove('is-visible');
+      }
+
+      setTimeout(() => {
+        if (activeStage !== name) return;
+        if (name === 'phone') phoneInput?.focus();
+        if (name === 'code') codeSlotsCtrl?.focus();
+        if (name === 'password') passwordInput?.focus();
+      }, 280);
+    }
+
+    backBtn.addEventListener('click', () => {
+      if (isNativeHost) {
+        postNative({ type: 'back' });
+        return;
+      }
+      if (activeStage === 'phone') {
+        renderSparkQR(qrBox, Math.floor(1000 + Math.random() * 9000));
+        showStage('qr');
+      } else if (activeStage === 'code') {
+        showStage('phone');
+      } else if (activeStage === 'password') {
+        codeSlotsCtrl.reset();
+        showStage('code');
+      }
+    });
+
+    function applyLanguage(lang) {
+      currentLang = lang === 'ru' ? 'ru' : 'en';
+      const dict = I18N[currentLang];
+      document.querySelectorAll('[data-i18n]').forEach(el => {
+        const key = el.getAttribute('data-i18n');
+        if (dict[key]) el.textContent = dict[key];
+      });
+      updateCodeSubtitleText();
+    }
+
+    if (isNativeHost) {
+      renderSparkQrLoading(qrBox);
+    } else {
+      renderSparkQR(qrBox, Math.floor(1000 + Math.random() * 9000));
+    }
+
+    let asciiIntroDone = false;
+    let textIntroDone = false;
+    let proceedScheduled = false;
+    let splashDismissed = false;
+
+    const tryScheduleProceed = () => {
+      if (splashDismissed || proceedScheduled || !asciiIntroDone || !textIntroDone) return;
+      proceedScheduled = true;
+      setTimeout(() => {
+        if (!splashDismissed) proceedBtn.classList.add('is-visible');
+      }, 2000);
+    };
+
+    initGradientASCII(document.getElementById('ascii-layer'), ASCII_CONFIG, () => {
+      asciiIntroDone = true;
+      tryScheduleProceed();
+    });
+
+    const textCtrl = initTechText(document.getElementById('text-layer'), TEXT_CONFIG, () => {
+      textIntroDone = true;
+      tryScheduleProceed();
+    });
+
+    function dismissSplashImmediate() {
+      splashDismissed = true;
       proceedBtn.classList.remove('is-visible');
       proceedBtn.classList.add('is-hiding');
-      textCtrl.dissolve();
-      const reveal = () => {
-        qrStage.classList.add('is-visible');
-        qrStage.setAttribute('aria-hidden', 'false');
-      };
-      if (immediate) {
-        reveal();
-      } else {
-        setTimeout(reveal, 420);
-      }
+      proceedBtn.style.display = 'none';
+      textCtrl.dissolveImmediate();
     }
 
     proceedBtn.addEventListener('click', () => {
-      showQrStage(false);
-      postNative({ type: 'proceed' });
+      splashDismissed = true;
+      proceedBtn.classList.remove('is-visible');
+      proceedBtn.classList.add('is-hiding');
+      textCtrl.dissolve();
+      dissolveWaitUntil = performance.now() + 420;
+      if (isNativeHost) {
+        postNative({ type: 'proceed' });
+        clearTimeout(pendingStageTimer);
+        pendingStageTimer = setTimeout(() => {
+          if (!activeStage) showStage('qr');
+        }, 420);
+      } else {
+        setTimeout(() => showStage('qr'), 420);
+      }
     });
 
-    phoneBtn.addEventListener('click', () => {
-      postNative({ type: 'phone' });
+    document.querySelectorAll('[data-goto]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const target = btn.getAttribute('data-goto');
+        if (isNativeHost) {
+          if (target === 'phone' && activeStage === 'code') {
+            postNative({ type: 'back' });
+          } else {
+            postNative({ type: 'goto', stage: target });
+          }
+          return;
+        }
+        if (target === 'qr') renderSparkQR(qrBox, Math.floor(1000 + Math.random() * 9000));
+        if (target === 'phone') codeSlotsCtrl.reset();
+        showStage(target);
+      });
     });
 
-    settingsBtn.addEventListener('click', () => {
-      postNative({ type: 'settings' });
+    document.querySelectorAll('[data-toggle-lang]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const nextLang = currentLang === 'en' ? 'ru' : 'en';
+        langInitialized = true;
+        applyLanguage(nextLang);
+        if (isNativeHost) {
+          postNative({ type: 'setLang', lang: nextLang });
+        }
+      });
     });
 
-    topSettingsBtn.addEventListener('click', () => {
-      postNative({ type: 'settings' });
+    // Country selector setup
+    const countryField = document.getElementById('country-field');
+    const countryTrigger = document.getElementById('country-trigger');
+    const countrySearch = document.getElementById('country-search');
+    const countryList = document.getElementById('country-list');
+    const countryIso = document.getElementById('country-iso');
+    const countryName = document.getElementById('country-name');
+    const dialCode = document.getElementById('dial-code');
+    const phoneInput = document.getElementById('phone-input');
+    const phoneField = document.getElementById('phone-field');
+    const phoneError = document.getElementById('phone-error');
+
+    function selectCountry(country) {
+      if (!country) return;
+      selectedCountry = country;
+      countryIso.textContent = country.iso;
+      countryName.textContent = country.name;
+      dialCode.textContent = country.code;
+      phoneInput.placeholder = country.placeholder || '--- --- -- --';
+      phoneInput.value = formatPhoneDigits(phoneInput.value, country);
+      renderCountries(countrySearch.value);
+    }
+
+    function renderCountries(filter = '') {
+      const q = filter.trim().toLowerCase();
+      const filtered = COUNTRIES.filter(
+        c => c.name.toLowerCase().includes(q) || c.code.includes(q) || c.iso.toLowerCase().includes(q)
+      );
+      countryList.innerHTML = filtered
+        .map(
+          c => `
+          <button type="button" class="country-option ${c.iso === selectedCountry.iso && c.code === selectedCountry.code ? 'is-active' : ''}" data-iso="${escapeHtml(c.iso)}" data-code="${escapeHtml(c.code)}">
+            <span>${escapeHtml(c.name)}</span>
+            <span class="country-option-code">${escapeHtml(c.code)}</span>
+          </button>
+        `
+        )
+        .join('');
+
+      countryList.querySelectorAll('.country-option').forEach(opt => {
+        opt.addEventListener('click', e => {
+          e.stopPropagation();
+          const iso = opt.getAttribute('data-iso');
+          const code = opt.getAttribute('data-code');
+          const found = COUNTRIES.find(c => c.iso === iso && c.code === code) || COUNTRIES.find(c => c.iso === iso);
+          if (!found) return;
+          userPickedCountry = true;
+          selectCountry(found);
+          closeCountryDropdown();
+          phoneInput.focus();
+        });
+      });
+    }
+
+    function closeCountryDropdown() {
+      countryField.classList.remove('is-open');
+      countryTrigger.setAttribute('aria-expanded', 'false');
+    }
+
+    countryTrigger.addEventListener('click', e => {
+      e.stopPropagation();
+      const isOpen = countryField.classList.toggle('is-open');
+      countryTrigger.setAttribute('aria-expanded', String(isOpen));
+      if (isOpen) {
+        countrySearch.value = '';
+        renderCountries();
+        setTimeout(() => countrySearch.focus(), 30);
+      }
     });
 
-    window.sparkSetQr = (size, bits) => {
-      renderSparkQrFromMatrix(qrBox, size, bits);
-      qrBox.classList.remove('is-loading');
-      if (qrErrorEl) {
-        qrErrorEl.textContent = '';
-        qrErrorEl.classList.remove('is-visible');
+    countrySearch.addEventListener('input', e => renderCountries(e.target.value));
+    countrySearch.addEventListener('keydown', e => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        closeCountryDropdown();
+      }
+    });
+    document.addEventListener('pointerdown', e => {
+      if (!countryField.contains(e.target)) closeCountryDropdown();
+    });
+    document.addEventListener('keydown', e => {
+      if (e.key === 'Escape' && isNativeHost && !countryField.classList.contains('is-open')) {
+        if (backBtn.classList.contains('is-visible')) {
+          postNative({ type: 'back' });
+        }
+      }
+    });
+    renderCountries();
+
+    phoneInput.addEventListener('input', () => {
+      submittingPhone = false;
+      phoneField.classList.remove('is-error');
+      phoneError.classList.remove('is-visible');
+      phoneInput.value = formatPhoneDigits(phoneInput.value, selectedCountry);
+    });
+
+    // SlingButton #1: Phone Submit
+    const submitPhone = () => {
+      if (submittingPhone) return;
+      const digits = phoneInput.value.replace(/\D/g, '');
+      if (digits.length < 5) {
+        phoneError.textContent = (I18N[currentLang] || I18N.en).phoneErr;
+        phoneField.classList.remove('is-error');
+        void phoneField.offsetWidth;
+        phoneField.classList.add('is-error');
+        phoneError.classList.add('is-visible');
+        phoneInput.focus();
+        return;
+      }
+      document.getElementById('code-phone-display').textContent = `${selectedCountry.code} ${phoneInput.value}`;
+      if (isNativeHost) {
+        submittingPhone = true;
+        phoneField.classList.remove('is-error');
+        phoneError.classList.remove('is-visible');
+        postNative({
+          type: 'submitPhone',
+          dialCode: selectedCountry.code,
+          phone: digits,
+          iso: selectedCountry.iso
+        });
+        return;
+      }
+      codeSlotsCtrl.reset();
+      setTimeout(() => showStage('code'), 260);
+    };
+
+    const phoneSling = createSlingButton(document.getElementById('sling-phone'), {
+      onSend: submitPhone
+    });
+
+    phoneInput.addEventListener('keydown', e => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        phoneSling.triggerSend();
+      }
+    });
+
+    // CodeSlots + SlingButton #2: Verification Code
+    const codeError = document.getElementById('code-error');
+    const codeSlotsHost = document.getElementById('code-slots-host');
+    let verifyingCode = false;
+    let currentCodeLength = 5;
+    let codeSlotsCtrl = null;
+
+    const verifyCode = code => {
+      if (verifyingCode) return;
+      if (code.length < currentCodeLength) {
+        codeError.textContent = (I18N[currentLang] || I18N.en).codeErr;
+        codeError.classList.add('is-visible');
+        codeSlotsCtrl.focus();
+        return;
+      }
+      if (isNativeHost) {
+        verifyingCode = true;
+        codeError.classList.remove('is-visible');
+        postNative({ type: 'submitCode', code });
+        return;
+      }
+      if (code === '00000') {
+        codeError.classList.add('is-visible');
+        codeSlotsCtrl.setStatus('error');
+        return;
+      }
+      verifyingCode = true;
+      codeSlotsCtrl.setStatus('success');
+      setTimeout(() => {
+        verifyingCode = false;
+        showStage('password');
+      }, 720);
+    };
+
+    const codeSling = createSlingButton(document.getElementById('sling-code'), {
+      onSend: () => verifyCode(codeSlotsCtrl ? codeSlotsCtrl.getValue() : '')
+    });
+
+    function mountCodeSlots(len) {
+      const safeLen = Math.max(4, Math.min(8, Number(len) || 5));
+      currentCodeLength = safeLen;
+      codeSlotsHost.innerHTML = '<div id="code-slots-mount"></div>';
+      const slotSize = safeLen > 5 ? 42 : 46;
+      codeSlotsCtrl = createCodeSlots(document.getElementById('code-slots-mount'), {
+        length: safeLen,
+        accentColor: '#f6f8ff',
+        inkColor: '#f6f8ff',
+        slotColor: 'rgba(10, 16, 32, 0.88)',
+        digitColor: '#070a13',
+        dangerColor: '#ff3b30',
+        slotSize,
+        gap: 8,
+        radius: 10,
+        bounce: 0.2,
+        settle: 0.3,
+        rise: 8,
+        cascade: 20,
+        onChange: () => {
+          codeError.classList.remove('is-visible');
+        },
+        onComplete: () => {
+          codeSling.triggerSend();
+        }
+      });
+    }
+
+    mountCodeSlots(5);
+
+    // SlingButton #3: Cloud Password (2FA) Submit
+    const passwordField = document.getElementById('password-field');
+    const passwordInput = document.getElementById('password-input');
+    const passwordError = document.getElementById('password-error');
+
+    const submitPassword = () => {
+      if (submittingPassword) return;
+      if (!passwordInput.value.length) {
+        passwordError.textContent = (I18N[currentLang] || I18N.en).passErr;
+        passwordField.classList.remove('is-error');
+        void passwordField.offsetWidth;
+        passwordField.classList.add('is-error');
+        passwordError.classList.add('is-visible');
+        passwordInput.focus();
+        return;
+      }
+      if (isNativeHost) {
+        submittingPassword = true;
+        passwordField.classList.remove('is-error');
+        passwordError.classList.remove('is-visible');
+        postNative({ type: 'submitPassword', password: passwordInput.value });
+        return;
+      }
+      setTimeout(() => showStage('done'), 280);
+    };
+
+    const passSling = createSlingButton(document.getElementById('sling-pass'), {
+      onSend: submitPassword
+    });
+
+    passwordInput.addEventListener('input', () => {
+      submittingPassword = false;
+      passwordField.classList.remove('is-error');
+      passwordError.classList.remove('is-visible');
+    });
+
+    passwordInput.addEventListener('keydown', e => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        passSling.triggerSend();
+      }
+    });
+
+    const eyeBtn = document.getElementById('eye-btn');
+    const eyeShow = document.getElementById('eye-icon-show');
+    const eyeHide = document.getElementById('eye-icon-hide');
+    eyeBtn.addEventListener('click', () => {
+      const hidden = passwordInput.type === 'password';
+      passwordInput.type = hidden ? 'text' : 'password';
+      eyeShow.style.display = hidden ? 'none' : 'block';
+      eyeHide.style.display = hidden ? 'block' : 'none';
+      passwordInput.focus();
+    });
+
+    // =========================================================================
+    // C++ -> WEBVIEW BRIDGE API
+    // =========================================================================
+    function armQrSlowHint() {
+      clearTimeout(qrSlowTimer);
+      if (!isNativeHost || hasLiveQr) return;
+      qrSlowTimer = setTimeout(() => {
+        if (activeStage === 'qr' && !hasLiveQr && qrError) {
+          qrError.textContent = currentLang === 'ru'
+            ? 'Подключение к Telegram… (нажмите для повтора)'
+            : 'Connecting to Telegram… (click to retry)';
+          qrError.classList.add('is-visible', 'is-muted');
+        }
+      }, 4500);
+    }
+
+    qrBox.addEventListener('click', () => {
+      if (isNativeHost && !hasLiveQr) {
+        postNative({ type: 'retryQr' });
+      }
+    });
+
+    qrError.addEventListener('click', () => {
+      if (isNativeHost && !hasLiveQr) {
+        postNative({ type: 'retryQr' });
+      }
+    });
+
+    window.sparkSetQr = function (size, bits) {
+      hasLiveQr = true;
+      clearTimeout(qrSlowTimer);
+      if (qrError) {
+        qrError.classList.remove('is-visible', 'is-muted');
+        qrError.textContent = '';
+      }
+      renderSparkQrFromMatrix(qrBox, Number(size), String(bits || ''));
+    };
+
+    window.sparkSetCountries = function (list, defaultIso) {
+      if (Array.isArray(list) && list.length) {
+        const merged = [];
+        const seen = new Set();
+        const addItem = item => {
+          if (!item || !item.iso || !item.code) return;
+          const key = `${item.iso}:${item.code}`;
+          if (seen.has(key)) return;
+          seen.add(key);
+          merged.push({
+            iso: String(item.iso).toUpperCase(),
+            name: String(item.name || item.iso),
+            code: String(item.code).startsWith('+') ? String(item.code) : `+${item.code}`,
+            placeholder: String(item.placeholder || '--- --- -- --'),
+            max: Number(item.max) > 0 ? Number(item.max) : 12
+          });
+        };
+        DEFAULT_COUNTRIES.forEach(addItem);
+        list.forEach(addItem);
+        COUNTRIES = merged;
+      }
+      if (!userPickedCountry && !phoneInput.value.trim() && defaultIso) {
+        const isoUpper = String(defaultIso).toUpperCase();
+        const match = COUNTRIES.find(c => c.iso === isoUpper);
+        if (match) {
+          selectCountry(match);
+          return;
+        }
+      }
+      renderCountries(countrySearch.value);
+    };
+
+    window.sparkSyncState = function (state) {
+      if (!state || typeof state !== 'object') return;
+      if (state.lang && (!langInitialized || state.forceLang)) {
+        langInitialized = true;
+        applyLanguage(state.lang);
+      }
+      if (typeof state.canBack === 'boolean') {
+        canBackNative = state.canBack;
+      }
+      if (state.countryIso && !userPickedCountry && !phoneInput.value.trim()) {
+        const match = COUNTRIES.find(c => c.iso === String(state.countryIso).toUpperCase());
+        if (match) selectCountry(match);
+      }
+      if (state.phoneDisplay) {
+        const el = document.getElementById('code-phone-display');
+        if (el) el.textContent = String(state.phoneDisplay);
+      }
+      if (typeof state.codeByTelegram === 'boolean') {
+        codeByTelegram = state.codeByTelegram;
+      }
+      if (typeof state.codeSubtitleOverride === 'string') {
+        codeSubtitleOverride = state.codeSubtitleOverride;
+      }
+      updateCodeSubtitleText();
+
+      if (typeof state.codeLength === 'number' && state.codeLength >= 4 && state.codeLength <= 8) {
+        if (state.codeLength !== currentCodeLength) {
+          mountCodeSlots(state.codeLength);
+        }
+      }
+
+      if (typeof state.passwordHint === 'string') {
+        const hint = state.passwordHint.trim();
+        if (hint) {
+          passwordHintValueEl.textContent = hint;
+          passwordHintEl.style.display = '';
+        } else {
+          passwordHintValueEl.textContent = '';
+          passwordHintEl.style.display = 'none';
+        }
+      }
+
+      const stage = state.stage;
+      if (!stage) return;
+
+      if (stage === 'start') {
+        updateBackButton(null);
+        return;
+      }
+
+      if (stage === 'qr' && !hasLiveQr && isNativeHost) {
+        renderSparkQrLoading(qrBox);
+        armQrSlowHint();
+      } else {
+        clearTimeout(qrSlowTimer);
+      }
+
+      if (stage === 'code' && activeStage !== 'code') {
+        codeSlotsCtrl.reset();
+      }
+      if (stage === 'password' && activeStage !== 'password') {
+        passwordInput.value = '';
+        passwordInput.type = 'password';
+        eyeShow.style.display = 'block';
+        eyeHide.style.display = 'none';
+      }
+
+      clearTimeout(pendingStageTimer);
+
+      const enterStage = () => {
+        if (!splashDismissed) {
+          dismissSplashImmediate();
+        }
+        showStage(stage);
+      };
+
+      if (activeStage === 'code' && (stage === 'password' || stage === 'done')) {
+        codeSlotsCtrl.setStatus('success');
+        pendingStageTimer = setTimeout(enterStage, 540);
+        return;
+      }
+
+      if (activeStage === null && dissolveWaitUntil > performance.now()) {
+        pendingStageTimer = setTimeout(enterStage, Math.max(0, dissolveWaitUntil - performance.now()));
+        return;
+      }
+
+      enterStage();
+    };
+
+    window.sparkShowError = function (stage, message) {
+      const msg = String(message || '').trim();
+      const targetStage = stage || activeStage;
+      if (targetStage === 'qr') {
+        if (!msg) {
+          qrError.classList.remove('is-visible', 'is-muted');
+          qrError.textContent = '';
+        } else {
+          qrError.classList.remove('is-muted');
+          qrError.textContent = msg;
+          qrError.classList.add('is-visible');
+        }
+        return;
+      }
+      if (targetStage === 'phone') {
+        submittingPhone = false;
+        if (!msg) {
+          phoneField.classList.remove('is-error');
+          phoneError.classList.remove('is-visible');
+          return;
+        }
+        phoneError.textContent = msg;
+        phoneField.classList.remove('is-error');
+        void phoneField.offsetWidth;
+        phoneField.classList.add('is-error');
+        phoneError.classList.add('is-visible');
+        phoneInput.focus();
+        return;
+      }
+      if (targetStage === 'code') {
+        verifyingCode = false;
+        if (!msg) {
+          codeError.classList.remove('is-visible');
+          return;
+        }
+        codeError.textContent = msg;
+        codeError.classList.add('is-visible');
+        codeSlotsCtrl.setStatus('error');
+        return;
+      }
+      if (targetStage === 'password') {
+        submittingPassword = false;
+        if (!msg) {
+          passwordField.classList.remove('is-error');
+          passwordError.classList.remove('is-visible');
+          return;
+        }
+        passwordError.textContent = msg;
+        passwordField.classList.remove('is-error');
+        void passwordField.offsetWidth;
+        passwordField.classList.add('is-error');
+        passwordError.classList.add('is-visible');
+        passwordInput.select();
+        passwordInput.focus();
       }
     };
 
-    window.sparkSetStage = (stage) => {
-      if (stage === 'qr') {
-        showQrStage(true);
-      }
-    };
-
-    window.sparkSetError = (msg) => {
-      if (!qrErrorEl) return;
-      qrErrorEl.textContent = msg || '';
-      qrErrorEl.classList.toggle('is-visible', Boolean(msg));
-    };
-
-    window.sparkSetLocale = (loc) => {
-      if (!loc) return;
-      if (loc.phone && phoneBtn) phoneBtn.textContent = loc.phone;
-      if (loc.settings) {
-        if (settingsBtn) settingsBtn.textContent = loc.settings;
-        if (topSettingsBtn) topSettingsBtn.textContent = loc.settings;
-      }
-    };
-
-    postNative({ type: 'ready' });
+    if (isNativeHost) {
+      postNative({ type: 'ready' });
+    }
   </script>
 </body>
 </html>
